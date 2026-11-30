@@ -1334,7 +1334,9 @@ export function createStudio(onExit, onProfile) {
         LIVE.personal.assumptions = d;
         const pr = d.params || {};
         const cur = (LIVE.personal.card || {}).currency || 'USD';
-        if (d.template === 'generic') {
+        if (d.template === 'experiment') {
+          bubble('sys', '✓ Controlled experiment pool ready — subjects balanced across factor cells and randomly shuffled per evaluator. Running independent blind screenings…');
+        } else if (d.template === 'generic') {
           const est = Object.values(pr).filter((p) => p.source_kind !== 'user').length;
           bubble('sys', `✓ Decision model built — ${Object.keys(pr).length} parameters (${est} estimated), `
             + `${(d.events || []).length} uncertain events, looking ${d.horizon_months} months ahead`
@@ -1351,7 +1353,12 @@ export function createStudio(onExit, onProfile) {
       }
       case 'decision_ready': {
         LIVE.personal.decision = d;
-        if (d.template === 'generic') {
+        if (d.template === 'experiment') {
+          const t = d.totals || {};
+          bubble('sys', `✓ Aggregated <strong>${(t.applications || 0).toLocaleString()}</strong> shuffled applications across `
+            + `<strong>${t.evaluators || 0}</strong> independent evaluators — `
+            + `<strong>${(t.stage1 || 0).toLocaleString()}</strong> stage-1${t.stage2 ? ` and <strong>${(t.stage2 || 0).toLocaleString()}</strong> stage-2` : ''} picks. Writing the report…`);
+        } else if (d.template === 'generic') {
           const lbl = Object.fromEntries((d.options || []).map((o) => [o.id, o.label]));
           const pb = d.p_best || {};
           const most = Object.keys(pb).sort((a, b) => pb[b] - pb[a])[0];

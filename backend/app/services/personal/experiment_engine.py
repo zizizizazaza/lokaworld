@@ -1001,28 +1001,134 @@ def build_experiment_report(
         )
     lines.append("")
 
-    # ── 附录 (matches Personal Decision Appendix) ──
+    # ── 附录 (full audit trail, matching Personal Decision Appendix depth) ──
     lines.append("## 附录" if zh else "## Appendix")
+    lines.append("")
+
+    # A1. Experimental design & parameters
+    lines.append("### 实验设计与参数口径" if zh else "### Experimental Protocol & Parameters")
     lines.append("")
     if zh:
         lines.append(
-            f"- **实验口径**：{tot['subjects']:,} 名虚构样本均匀分配至 {tot['cells']} 个变量组合，每名样本随机投递 "
-            f"{spec['apps_per_subject']} 个岗位，每个岗位收到的候选人顺序独立随机打乱，由独立虚拟评审选出 "
-            f"{spec['stage1_quota']} 人进入「{s1_lbl}」"
-            + (f"、{spec['stage2_quota']} 人获得「{s2_lbl}」。" if has_s2 else "。")
+            f"- **样本与投递**：{tot['subjects']:,} 名虚构样本均匀分配至 {tot['cells']} 个变量组合，"
+            f"每名样本随机投递 {spec['apps_per_subject']} 个岗位（总投递 {tot['applications']:,} 次），"
+            f"每个岗位收到的候选人顺序独立随机打乱。"
         )
         lines.append(
-            f"- **评审完成度**：共 {tot['evaluators']} 个独立岗位评审，其中 {tot['llm_ok_evaluators']}/{tot['evaluators']} "
-            f"由独立 AI 评审实时盲筛完成。"
+            f"- **筛选配额与完成度**：共 {tot['evaluators']} 个独立岗位评审，每岗选出 {spec['stage1_quota']} 人进入「{s1_lbl}」"
+            + (f"、{spec['stage2_quota']} 人获得「{s2_lbl}」" if has_s2 else "")
+            + f"；其中 **{tot['llm_ok_evaluators']}/{tot['evaluators']}** 由独立 AI 评审实时盲筛完成。"
         )
+        lines.append(f"- **基准一致条件**：{spec['baseline_profile']}")
+        if plan.get("seed") is not None:
+            lines.append(f"- **随机种子**：`{plan['seed']}`（用于样本分配与顺序打乱，保证可复现）")
         lines.append("- **合规与隐私**：全部候选人姓名与公司名称均为程序生成的虚构名称，不涉及任何真实个人或真实企业。")
     else:
         lines.append(
             f"- **Protocol**: {tot['subjects']:,} fictional subjects evenly assigned across {tot['cells']} cells; "
-            f"each applied to {spec['apps_per_subject']} random evaluators with per-evaluator order shuffling."
+            f"each applied to {spec['apps_per_subject']} random evaluators ({tot['applications']:,} shuffled applications)."
         )
         lines.append(f"- **Evaluator completion**: {tot['llm_ok_evaluators']}/{tot['evaluators']} blind AI screenings completed.")
+        lines.append(f"- **Baseline profile**: {spec['baseline_profile']}")
         lines.append("- **Fictional only**: All candidate and company names are synthetic; no real individuals or companies are rated.")
+    lines.append("")
+
+    # A2. Controlled factors & cues table
+    lines.append("### 变量因子与呈现线索" if zh else "### Controlled Factors & Cues")
+    lines.append("")
+    lines.append("| 维度 | 水平 | 简历/样本呈现线索 |" if zh else "| Factor | Level | Presentation Cue |")
+    lines.append("|---|---|---|")
+    for f in spec["factors"]:
+        for lv in f["levels"]:
+            lines.append(f"| {f['label']} | {lv['label']} | {lv['cue']} |")
+    lines.append("")
+
+    # A3. Full cross-combination table (all 27 cells)
+    if cells:
+        lines.append(
+            f"### 全部 {len(cells)} 组交叉组合完整统计"
+            if zh else f"### Complete Cross-Factor Table ({len(cells)} Cells)"
+        )
+        lines.append("")
+        if zh:
+            if has_s2:
+                lines.append(f"| 排名 | 组合 | 候选人数 | 投递次数 | {s1_lbl}次数 | 投递{s1_lbl}率 | {s2_lbl}次数 | 投递{s2_lbl}率 |")
+                lines.append("|---:|---|---:|---:|---:|---:|---:|---:|")
+                for rank, c in enumerate(cells, 1):
+                    lines.append(
+                        f"| {rank} | {c['cell']} | {c['candidates']} | {c['applications']} | "
+                        f"{c['stage1_count']} | {_pct(c['stage1_rate'])} | {c['stage2_count']} | {_pct(c['stage2_rate'])} |"
+                    )
+            else:
+                lines.append(f"| 排名 | 组合 | 候选人数 | 投递次数 | {s1_lbl}次数 | 投递{s1_lbl}率 |")
+                lines.append("|---:|---|---:|---:|---:|---:|")
+                for rank, c in enumerate(cells, 1):
+                    lines.append(
+                        f"| {rank} | {c['cell']} | {c['candidates']} | {c['applications']} | "
+                        f"{c['stage1_count']} | {_pct(c['stage1_rate'])} |"
+                    )
+        else:
+            if has_s2:
+                lines.append(f"| Rank | Combination | Subjects | Apps | {s1_lbl} | Rate | {s2_lbl} | Rate |")
+                lines.append("|---:|---|---:|---:|---:|---:|---:|---:|")
+                for rank, c in enumerate(cells, 1):
+                    lines.append(
+                        f"| {rank} | {c['cell']} | {c['candidates']} | {c['applications']} | "
+                        f"{c['stage1_count']} | {_pct(c['stage1_rate'])} | {c['stage2_count']} | {_pct(c['stage2_rate'])} |"
+                    )
+            else:
+                lines.append(f"| Rank | Combination | Subjects | Apps | {s1_lbl} | Rate |")
+                lines.append("|---:|---|---:|---:|---:|---:|")
+                for rank, c in enumerate(cells, 1):
+                    lines.append(
+                        f"| {rank} | {c['cell']} | {c['candidates']} | {c['applications']} | "
+                        f"{c['stage1_count']} | {_pct(c['stage1_rate'])} |"
+                    )
+        lines.append("")
+
+    # A4. Sample fictional subject cards
+    subjects = plan.get("subjects") or []
+    if subjects:
+        step = max(1, len(subjects) // 6)
+        samples = subjects[::step][:6]
+        lines.append("### 虚拟样本卡片抽样" if zh else "### Sample Fictional Subject Cards")
+        lines.append("")
+        for s in samples:
+            lines.append(f"- `#{s['id']}` {s['card_line']}")
+        lines.append("")
+
+    # A5. Sample independent evaluator decisions log
+    decisions = (eval_rec or {}).get("decisions") or []
+    if decisions:
+        lines.append(
+            f"### 独立评审筛选日志抽样（展示前 {min(15, len(decisions))} / {len(decisions)} 岗）"
+            if zh else f"### Sample Evaluator Decisions (First {min(15, len(decisions))} / {len(decisions)})"
+        )
+        lines.append("")
+        if zh:
+            lines.append(f"| 岗位 | 评审人设 | 收到份数 | {s1_lbl}入选编号 | {s2_lbl}编号 | 筛选理由 |" if has_s2 else f"| 岗位 | 评审人设 | 收到份数 | {s1_lbl}入选编号 | 筛选理由 |")
+            lines.append("|---|---|---:|---|---|---|" if has_s2 else "|---|---|---:|---|---|")
+            for dec in decisions[:15]:
+                s1_ids = ", ".join(f"#{x}" for x in (dec.get("stage1") or []))
+                s2_ids = ", ".join(f"#{x}" for x in (dec.get("stage2") or []))
+                rsn = (dec.get("reason") or "—").replace("|", "/")
+                pers = (dec.get("persona") or "").replace("|", "/")[:24]
+                if has_s2:
+                    lines.append(f"| {dec['company']} | {pers} | {dec['pool_size']} | {s1_ids} | {s2_ids} | {rsn} |")
+                else:
+                    lines.append(f"| {dec['company']} | {pers} | {dec['pool_size']} | {s1_ids} | {rsn} |")
+        else:
+            lines.append(f"| Evaluator | Pool | {s1_lbl} IDs | {s2_lbl} IDs | Rationale |" if has_s2 else f"| Evaluator | Pool | {s1_lbl} IDs | Rationale |")
+            lines.append("|---|---:|---|---|---|" if has_s2 else "|---|---:|---|---|")
+            for dec in decisions[:15]:
+                s1_ids = ", ".join(f"#{x}" for x in (dec.get("stage1") or []))
+                s2_ids = ", ".join(f"#{x}" for x in (dec.get("stage2") or []))
+                rsn = (dec.get("reason") or "—").replace("|", "/")
+                if has_s2:
+                    lines.append(f"| {dec['company']} | {dec['pool_size']} | {s1_ids} | {s2_ids} | {rsn} |")
+                else:
+                    lines.append(f"| {dec['company']} | {dec['pool_size']} | {s1_ids} | {rsn} |")
+        lines.append("")
 
     md = "\n".join(lines).strip() + "\n"
     return {
