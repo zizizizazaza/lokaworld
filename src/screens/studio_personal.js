@@ -155,6 +155,7 @@ export function personalPayload(card) {
     answer_requests: c.answer_requests || [],
     shared_conditions: c.shared_conditions || [],
     ...(c.cash_plan ? { cash_plan: c.cash_plan } : {}),
+    ...(c.experiment ? { experiment: c.experiment } : {}),
     variants: (c.variants || []).filter((v) => v && (Object.keys(v.change || {}).length || v.pending_share != null))
       .map((v) => ({ ...v, confirmed: Object.keys(v.change || {}).length > 0 })),
     sim,
@@ -478,7 +479,15 @@ export function personalRunHtml(P, stageIdx, phase, NS, esc) {
 
   let dec = '';
   const D = P.decision;
-  if (D && D.template === 'generic') {
+  if (D && D.template === 'experiment') {
+    const t = D.totals || {};
+    dec = `<div class="${NS}-pr-kpis">
+        <div><b>${esc((t.subjects || 0).toLocaleString())}</b><span>subjects (${esc(String(t.cells || 0))} cells)</span></div>
+        <div><b>${esc((t.applications || 0).toLocaleString())}</b><span>shuffled applications</span></div>
+        <div><b>${esc((t.stage1 || 0).toLocaleString())}${t.stage2 ? ` / ${esc((t.stage2 || 0).toLocaleString())}` : ''}</b><span>stage-1${t.stage2 ? ' / stage-2' : ''} picks</span></div>
+      </div>
+      <p class="${NS}-pr-note">Full factor breakdowns and cross-cell tables are in the <b>Report</b> tab.</p>`;
+  } else if (D && D.template === 'generic') {
     const lbl = Object.fromEntries((D.options || []).map((o) => [o.id, o.label]));
     const bars = (D.options || []).map((o) => `<div class="${NS}-pr-opt${o.id === D.best ? ' is-best' : ''}">
         <span>${esc(o.label)}</span><i style="width:${(((D.p_best || {})[o.id] || 0) * 100).toFixed(1)}%"></i><b>${esc(fmtPct((D.p_best || {})[o.id]))}</b></div>`).join('');
@@ -563,7 +572,9 @@ export function personalFromBundle(decision) {
   const card = intake ? normalizeCard(intake) : (decision.profile ? cardFromV1(decision.profile) : null);
   const a = decision.assumptions || null;
   let assumptions = null;
-  if (a && a.template === 'generic' && a.model) {
+  if (a && a.template === 'experiment') {
+    assumptions = { template: 'experiment', params: {}, sources: 0 };
+  } else if (a && a.template === 'generic' && a.model) {
     const params = {};
     Object.entries(a.model.params || {}).forEach(([k, v]) => {
       params[k] = { ...v, before: v.value_before_agents };
@@ -583,7 +594,9 @@ export function personalFromBundle(decision) {
     calibration: ag.calibration || {}, exploration: Boolean(ag.exploration), verification: ag.verification || [],
   } : {};
   let dec = null;
-  if (r.template === 'generic') {
+  if (r.template === 'experiment') {
+    dec = { template: 'experiment', totals: r.totals || {}, factors: (r.factor_tables || []).map((f) => ({ id: f.factor_id, label: f.label })) };
+  } else if (r.template === 'generic') {
     dec = { template: 'generic', best: r.best, runner_up: r.runner_up, options: r.options,
       p_best: Object.fromEntries(Object.entries(r.per_option || {}).map(([o, v]) => [o, v.p_best])),
       flips: (r.flips || []).slice(0, 3), variants: (r.variants || []).map((v) => ({ key: v.key, label: v.label, best: v.best })),

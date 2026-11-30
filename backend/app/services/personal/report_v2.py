@@ -1787,6 +1787,12 @@ def build_any_report(question: str, intake: Dict[str, Any], world: Dict[str, Any
                      assm_info: Dict[str, Any], agents_rec: Optional[Dict[str, Any]],
                      res: Dict[str, Any], complete_fn: Optional[CompleteFn] = None,
                      use_llm: bool = True) -> Dict[str, Any]:
+    if intake["template"] == "experiment":
+        try:
+            from . import experiment_engine as _ee
+        except ImportError:
+            import experiment_engine as _ee  # type: ignore
+        return _ee.build_experiment_report(question, intake, world, assm_info.get("plan") or {}, agents_rec, res, complete_fn)
     if intake["template"] == "repeat_attempt":
         return build_startup_report(question, intake, world, assm_info, agents_rec, res, complete_fn, use_llm)
     return build_generic_report(question, intake, world, assm_info, agents_rec, res, complete_fn, use_llm)

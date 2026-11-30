@@ -2889,15 +2889,24 @@ def handle_decision_assumptions(ctx: NodeContext, node: WorkflowNode) -> None:
 
     intake = _personal_artifact(ctx, "intake", p2.F_INTAKE)
     world = _personal_artifact(ctx, "self_world", pp.F_WORLD)
-    generic = intake["template"] == "generic"
-    ctx.emit(node.id, 10, "Building the decision model" if generic else "Setting base rates and payoffs")
+    tmpl = intake["template"]
+    generic = tmpl == "generic"
+    if tmpl == "experiment":
+        ctx.emit(node.id, 10, "Generating controlled factorial subjects & shuffled pools")
+    else:
+        ctx.emit(node.id, 10, "Building the decision model" if generic else "Setting base rates and payoffs")
     info = p2.build_inputs(ctx.requirement, intake, world,
                            _personal_llm(6000, 0.2) if generic else _personal_llm(3000, 0.2),
                            _personal_search_fn(node))
     ctx.save(pp.F_ASSUMPTIONS, info)
     ctx.artifacts["assumptions"] = info
     ctx.emit_event("assumptions_ready", _assumptions_event(info))
-    if generic:
+    if tmpl == "experiment":
+        pl = info["plan"]
+        ctx.emit(node.id, 100,
+                 f"Experiment pool ready · {len(pl['subjects']):,} subjects, "
+                 f"{pl['n_cells']} cells, {pl['total_applications']:,} shuffled applications")
+    elif generic:
         m = info["model"]
         k = 1 + len(m.get("members") or [])
         ctx.emit(node.id, 100, f"Decision model ready · {len(m['params'])} parameters, "
@@ -2917,15 +2926,22 @@ def handle_life_agents(ctx: NodeContext, node: WorkflowNode) -> None:
     world = _personal_artifact(ctx, "self_world", pp.F_WORLD)
     info = _personal_artifact(ctx, "assumptions", pp.F_ASSUMPTIONS)
     cfg = intake.get("sim") or {}
-    ctx.emit(node.id, 5, f"Casting {cfg.get('agents', 10)} agents")
+    is_exp = intake["template"] == "experiment"
+    if is_exp:
+        n_ev = len((info.get("plan") or {}).get("evaluators") or [])
+        ctx.emit(node.id, 5, f"Running {n_ev} independent blind evaluators")
+    else:
+        ctx.emit(node.id, 5, f"Casting {cfg.get('agents', 10)} agents")
 
     def emit(kind, data):
         ctx.emit_event(kind, data)
         if kind == "round_progress":
-            ctx.emit(node.id, 10 + int(85 * data["round"] / max(1, data["total"])),
-                     f"Round {data['round']}/{data['total']}")
+            lbl = (f"Evaluators {data['round']}/{data['total']}" if is_exp
+                   else f"Round {data['round']}/{data['total']}")
+            ctx.emit(node.id, 10 + int(85 * data["round"] / max(1, data["total"])), lbl)
 
-    rec = p2.run_agent_layer(ctx.requirement, intake, world, info, _agent_llm(),
+    llm_fn = _personal_llm(2400, 0.55) if is_exp else _agent_llm()
+    rec = p2.run_agent_layer(ctx.requirement, intake, world, info, llm_fn,
                              emit=emit, cancel_check=ctx.check_cancel)
     ctx.save(p2.F_AGENTS, rec)
     if info.get("agent_calibrated"):
@@ -2941,10 +2957,13 @@ def handle_life_agents(ctx: NodeContext, node: WorkflowNode) -> None:
         "exploration": bool(rec.get("exploration")),
         "verification": rec.get("verification") or [],
     })
-    action_count = (f"{len(rec.get('verification') or [])} checks to verify" if rec.get("exploration") else
-                    f"{len(rec.get('calibration') or {})} assumptions moved")
-    ctx.emit(node.id, 100, f"Agents done · {rec['stats']['calls']} turns, "
-                            f"{action_count}")
+    if is_exp:
+        ctx.emit(node.id, 100,
+                 f"Evaluators done · {rec['stats'].get('llm_ok', 0)}/{rec['stats']['calls']} blind AI screenings")
+    else:
+        action_count = (f"{len(rec.get('verification') or [])} checks to verify" if rec.get("exploration") else
+                        f"{len(rec.get('calibration') or {})} assumptions moved")
+        ctx.emit(node.id, 100, f"Agents done · {rec['stats']['calls']} turns, {action_count}")
 
 
 def handle_decision_engine(ctx: NodeContext, node: WorkflowNode) -> None:
@@ -2953,6 +2972,22 @@ def handle_decision_engine(ctx: NodeContext, node: WorkflowNode) -> None:
 
     intake = _personal_artifact(ctx, "intake", p2.F_INTAKE)
     info = _personal_artifact(ctx, "assumptions", pp.F_ASSUMPTIONS)
+    if intake["template"] == "experiment":
+        rec = _personal_artifact(ctx, "life_agents", p2.F_AGENTS)
+        ctx.emit(node.id, 20, "Aggregating controlled experiment statistics")
+        res = p2.run_any_engine(intake, info, cancel_check=ctx.check_cancel, eval_rec=rec)
+        ctx.save(pp.F_DECISION, res)
+        ctx.artifacts["decision"] = res
+        tot = res["totals"]
+        ctx.emit_event("decision_ready", {
+            "template": "experiment",
+            "totals": tot,
+            "factors": [{"id": f["factor_id"], "label": f["label"]} for f in res["factor_tables"]],
+        })
+        ctx.emit(node.id, 100,
+                 f"Aggregated {tot['applications']:,} applications · {tot['stage1']:,} stage-1, {tot['stage2']:,} stage-2")
+        return
+
     fixed = (info.get("model") or {}).get("fixed_cash_schedule")
     ctx.emit(node.id, 10, "Calculating confirmed cash flows" if fixed else "Simulating parallel lives")
     res = p2.run_any_engine(intake, info, cancel_check=ctx.check_cancel)
@@ -3010,15 +3045,16 @@ def handle_decision_report(ctx: NodeContext, node: WorkflowNode) -> None:
     # What a reader would see wrong (wide tables, stray **, swapped labels …).
     # Never blocks the report; logged and kept next to it for diagnosis.
     lint = []
-    try:
-        from .personal import report_lint as rl
-        model = info.get("model") if intake["template"] == "generic" else None
-        lint = rl.lint_report(md, model, intake.get("lang") or "en")
-        if lint:
-            logger.warning(f"{node.id} report lint: {rl.summary(lint)} — "
-                           + "; ".join(f"[{i['code']}] {i['section']}: {i['msg']}" for i in lint[:6]))
-    except Exception as e:  # noqa: BLE001
-        logger.warning(f"{node.id} report lint skipped: {e}")
+    if intake["template"] != "experiment":
+        try:
+            from .personal import report_lint as rl
+            model = info.get("model") if intake["template"] == "generic" else None
+            lint = rl.lint_report(md, model, intake.get("lang") or "en")
+            if lint:
+                logger.warning(f"{node.id} report lint: {rl.summary(lint)} — "
+                               + "; ".join(f"[{i['code']}] {i['section']}: {i['msg']}" for i in lint[:6]))
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"{node.id} report lint skipped: {e}")
     ctx.save("05b_report.json", {
         "outline": {"title": rep["title"], "summary": rep["summary"]},
         "markdown_content": md, "sim_kind": "personal", "template": intake["template"],

@@ -381,7 +381,7 @@ def workflow_analyze_personal():
         from ..services.personal import decision_model as _dm
         from ..services.llm_adapter import complete as _complete
         info = _dm.analyze(
-            question, lambda s, u: _complete(s, u, temperature=0.1, max_tokens=1800))
+            question, lambda s, u: _complete(s, u, temperature=0.1, max_tokens=2800))
         return jsonify({"success": True, "data": info})
     except Exception as e:  # noqa: BLE001
         logger.error(f"analyze-personal failed: {e}", exc_info=True)

@@ -44,7 +44,7 @@ except ImportError:  # standalone
 
 CompleteFn = Callable[[str, str], str]
 
-TEMPLATES = ("repeat_attempt", "generic")
+TEMPLATES = ("repeat_attempt", "generic", "experiment")
 PARAM_KINDS = ("money", "prob", "days", "weeks", "months", "years", "score", "ratio", "count", "number", "fx")
 
 # Currency names the LLM writes → ISO codes. Amounts keep the currency they
@@ -886,6 +886,13 @@ def safety_message(lang: str, category: Optional[str]) -> str:
 def analyze(question: str, complete_fn: Optional[CompleteFn] = None) -> Dict[str, Any]:
     """Intake for the card. Never raises; on model failure it returns a
     generic, empty card the user can fill by hand."""
+    try:
+        from . import experiment_engine as _ee
+    except ImportError:
+        import experiment_engine as _ee  # type: ignore
+    if _ee.is_experiment_question(question):
+        return _ee.analyze_experiment(question, complete_fn)
+
     lang = pf.detect_lang(question)
     if complete_fn is None:
         try:
@@ -947,6 +954,13 @@ def is_thin(question: str, inputs: List[Dict[str, Any]]) -> bool:
 def normalize_card(card: Dict[str, Any], question: str) -> Dict[str, Any]:
     """Coerce what the card sent back (or analyze() output) into the shape the
     run uses. Validates again — the card is user input."""
+    if card.get("template") == "experiment" or isinstance(card.get("experiment"), dict):
+        try:
+            from . import experiment_engine as _ee
+        except ImportError:
+            import experiment_engine as _ee  # type: ignore
+        return _ee.normalize_experiment_card(card, question)
+
     lang = card.get("lang") or pf.detect_lang(question)
     if card.get("template") == "repeat_attempt" and not card.get("inputs"):
         profile = card.get("profile_info") or card

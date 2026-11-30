@@ -19,6 +19,7 @@ from typing import Any, Callable, Dict, Optional
 try:
     from . import decision_engine as de
     from . import decision_model as dm
+    from . import experiment_engine as ee
     from . import generic_engine as ge
     from . import life_agents as la
     from . import assumptions as asm
@@ -26,6 +27,7 @@ try:
 except ImportError:  # standalone
     import decision_engine as de  # type: ignore
     import decision_model as dm  # type: ignore
+    import experiment_engine as ee  # type: ignore
     import generic_engine as ge  # type: ignore
     import life_agents as la  # type: ignore
     import assumptions as asm  # type: ignore
@@ -102,7 +104,10 @@ def startup_param_table(assm_info: Dict[str, Any], lang: str) -> Dict[str, Dict[
 
 def build_inputs(question: str, intake: Dict[str, Any], world: Dict[str, Any],
                  complete_fn: Optional[CompleteFn] = None, search_fn=None) -> Dict[str, Any]:
-    """Startup → the v1 assumptions; generic → a decision model."""
+    """Startup → the v1 assumptions; experiment → factorial pool & routing; generic → a decision model."""
+    if intake["template"] == "experiment":
+        plan = ee.build_experiment_plan(question, intake, world)
+        return {"template": "experiment", "plan": plan, "params": {}, "sources": [], "searched": False, "filled_profile": {}}
     if intake["template"] == "repeat_attempt":
         info = asm.build_assumptions(question, intake["profile_info"], world, complete_fn, search_fn)
         info["template"] = "repeat_attempt"
@@ -139,7 +144,12 @@ def _apply_startup_calibration(assm_info: Dict[str, Any], cal: Dict[str, Any]) -
 def run_agent_layer(question: str, intake: Dict[str, Any], world: Dict[str, Any],
                     assm_info: Dict[str, Any], complete_fn: Optional[CompleteFn] = None, *,
                     emit=None, cancel_check=None) -> Dict[str, Any]:
-    """Explore decisions along sample paths; retain calibration for the startup template."""
+    """Explore decisions along sample paths; run independent evaluators for experiments."""
+    if intake["template"] == "experiment":
+        return ee.run_experiment_evaluators(
+            question, intake, assm_info["plan"], complete_fn,
+            emit=emit, cancel_check=cancel_check,
+        )
     cfg = intake.get("sim") or dict(dm.DEFAULT_SIM)
     lang = intake["lang"]
     if intake["template"] == "repeat_attempt":
@@ -167,7 +177,10 @@ def run_agent_layer(question: str, intake: Dict[str, Any], world: Dict[str, Any]
 
 
 def run_any_engine(intake: Dict[str, Any], assm_info: Dict[str, Any], *,
-                   sims: int = de.DEFAULT_SIMS, cancel_check=None) -> Dict[str, Any]:
+                   sims: int = de.DEFAULT_SIMS, cancel_check=None,
+                   eval_rec: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    if intake["template"] == "experiment":
+        return ee.aggregate_experiment(intake, assm_info["plan"], eval_rec or {})
     if intake["template"] == "repeat_attempt":
         res = run_engine(intake["profile_info"], assm_info, sims=sims, cancel_check=cancel_check)
         res["template"] = "repeat_attempt"
