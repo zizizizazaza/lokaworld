@@ -1313,13 +1313,22 @@ export function createStudio(onExit, onProfile) {
         break;
       case 'agents_done': {
         LIVE.personal.agents = { ...(LIVE.personal.agents || {}), ...d, done: true };
-        const moved = Object.values(d.calibration || {}).filter((c) => Math.abs(c.after - c.before) > 1e-9).length;
-        const checks = (d.verification || []).length;
-        const result = d.exploration
-          ? `${checks} condition${checks === 1 ? '' : 's'} to verify`
-          : `${moved} assumption${moved === 1 ? '' : 's'} adjusted`;
-        bubble('sys', `✓ ${d.agents} agents played ${d.rounds} rounds in ${d.storylines} storylines (${d.calls} model calls)`
-          + ` · ${result}. See the <strong>Agents</strong> and <strong>Discussion</strong> tabs.`);
+        const tmpl = (LIVE.personal.card || {}).template || (LIVE.personal.assumptions || {}).template;
+        if (tmpl === 'experiment') {
+          bubble('sys', `✓ Independent blind evaluators finished (${d.calls} screenings). Aggregating factor statistics…`);
+        } else if (tmpl === 'survey') {
+          bubble('sys', `✓ Synthetic audience panel finished (${d.calls} response batches across ${d.agents} segments). Aggregating intent & WTP…`);
+        } else if (tmpl === 'sandbox') {
+          bubble('sys', `✓ Interactive sandbox finished (${d.rounds || d.calls} rounds across ${d.agents} strategic actors). Settling final state…`);
+        } else {
+          const moved = Object.values(d.calibration || {}).filter((c) => Math.abs(c.after - c.before) > 1e-9).length;
+          const checks = (d.verification || []).length;
+          const result = d.exploration
+            ? `${checks} condition${checks === 1 ? '' : 's'} to verify`
+            : `${moved} assumption${moved === 1 ? '' : 's'} adjusted`;
+          bubble('sys', `✓ ${d.agents} agents played ${d.rounds} rounds in ${d.storylines} storylines (${d.calls} model calls)`
+            + ` · ${result}. See the <strong>Agents</strong> and <strong>Discussion</strong> tabs.`);
+        }
         bumpPersonal(4);
         break;
       }
@@ -4609,9 +4618,20 @@ export function createStudio(onExit, onProfile) {
     state.tab = 'report';
     el.classList.remove(`${NS}-running`); // run done → restore the composer
     renderWork();
-    bubble('sys', isPersonal()
-      ? `Simulated <strong>${personalLives()} parallel lives</strong>${personalModels()} for the decision and each what-if. The report is open on the right — the step-by-step numbers are in the <strong>Run</strong> tab.`
-      : `Ran <strong>${agentTotalNow()} agents</strong> across ${totalRoundsNow()} rounds. The report is open on the right — their debates are in the <strong>Discussion</strong> tab.`);
+    const pTmpl = (LIVE.personal.card || {}).template || (LIVE.personal.decision || {}).template;
+    let doneMsg;
+    if (!isPersonal()) {
+      doneMsg = `Ran <strong>${agentTotalNow()} agents</strong> across ${totalRoundsNow()} rounds. The report is open on the right — their debates are in the <strong>Discussion</strong> tab.`;
+    } else if (pTmpl === 'experiment') {
+      doneMsg = 'Controlled experiment complete. The report with factor breakdowns, charts and appendix is open on the right.';
+    } else if (pTmpl === 'survey') {
+      doneMsg = 'Synthetic audience survey complete. The report with segment breakdowns, price elasticity and verbatim quotes is open on the right.';
+    } else if (pTmpl === 'sandbox') {
+      doneMsg = 'Multi-round interactive sandbox complete. The report with round trajectories, scorecard and actor logs is open on the right.';
+    } else {
+      doneMsg = `Simulated <strong>${personalLives()} parallel lives</strong>${personalModels()} for the decision and each what-if. The report is open on the right — the step-by-step numbers are in the <strong>Run</strong> tab.`;
+    }
+    bubble('sys', doneMsg);
     recordReport();             // drop the report card into the conversation, right after the summary
   }
 

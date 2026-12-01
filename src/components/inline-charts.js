@@ -1135,7 +1135,7 @@ function _exhibitOption(echarts, spec) {
     const cats = spec.categories && spec.categories.length ? spec.categories : (series[0].data || []).map((_, i) => 'T' + (i + 1));
     return {
       ...base, graphic: deltaGraphic, tooltip: { ...base.tooltip, trigger: 'axis' },
-      grid: { left: 6, right: 100, top: 16, bottom: 22, containLabel: true },
+      grid: { left: 6, right: 124, top: 16, bottom: 22, containLabel: true },
       xAxis: { type: 'category', data: cats, boundaryGap: false, axisLine: { lineStyle: { color: 'rgba(28,37,48,0.16)' } }, axisTick: { show: false }, axisLabel },
       yAxis: { type: 'value', scale: true, axisLine: { show: false }, axisTick: { show: false }, axisLabel: { show: false }, splitLine: { lineStyle: { color: _GRID } } },
       series: series.map((s, i) => { const lead = s.lead || i === 0; return {
