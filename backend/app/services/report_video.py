@@ -167,7 +167,7 @@ def _storyboard_sys(lang: str) -> str:
             "2. **总口播字数严格控制在 350–410 个汉字**（共 6–7 幕，每幕 narration 约 48–68 字，最后一幕 outro 约 25–40 字），确保按正常语速刚好约 1 分 30 秒。\n"
             "3. 每幕必须有简短的顶部章节标签 `chapter`（3–5 字），用于顶部进度导航条。\n"
             "4. **画面多样性硬规则**（相邻两幕绝不重复同一种 type；必须包含至少 1 幕 `photo_split`、至少 1 幕 `chart`、至少 1 幕 `evidence`；最后一幕必须是 `outro`）：\n"
-            "   - `photo_split`：实景摄影图文分屏（最适合第 1 幕开场），字段 `kicker`(<=12字)、`headline`(<=18字)、`sub`(<=36字)、`photo_query`(2–4个英文摄影搜索词，如 `modern apartment skyline` 或 `dog owner collar`)、`align`(`left`|`right`)、可选 `prop_prompt`(英文3D单个物体描述)\n"
+            "   - `photo_split`：实景摄影图文分屏（最适合第 1 幕开场），字段 `kicker`(<=12字)、`headline`(<=18字)、`sub`(<=36字)、`photo_query`(仅写 2 个简单具体的英文名词，如 `city skyline`、`dog home`、`coffee shop`，绝不写长短语)、`align`(`left`|`right`)、可选 `prop_prompt`(英文3D单个物体描述)\n"
             "   - `chart`：动态生长数据图（把报告真实数据画成柱状图或折线图），字段 `title`(<=22字)、`sub`(<=32字)、`chart`: `{kind:'bar'|'hbar'|'line', unit:'万元'|'%'|..., bars:[{label,value,display?}] 或 x:[...], series:[{name,values:[...]}]}`\n"
             "   - `evidence`：杂志剪报/荧光笔划词证据卡（优先用提供给你的真实受访者/讨论原话），字段 `speaker`(说话人)、`role`(身份标签<=16字)、`source`(来源如「模拟访谈」)、`quote`(原话<=72字)、`highlight`(quote里最关键的6–16字，画面上会用荧光笔动画划出)\n"
             "   - `prop_spotlight`：3D 道具视觉锚点 + 大字排版，字段 `kicker`(<=12字)、`headline`(<=18字)、`bullets`(2–3条短要点，每条<=20字)、`prop_prompt`(英文单个3D物体描述，如 `minimalist miniature house model with brass key`)、`photo_query`(备用英文配图词)\n"

@@ -479,6 +479,63 @@ def _fetch_wikimedia(query: str) -> Optional[Tuple[bytes, str]]:
     return None
 
 
+def _fetch_openverse(query: str) -> Optional[Tuple[bytes, str]]:
+    """Zero-key free photography via Openverse (Flickr / WordPress / CC photos)."""
+    try:
+        r = requests.get(
+            "https://api.openverse.org/v1/images/",
+            params={
+                "q": query,
+                "aspect_ratio": "wide",
+                "category": "photograph",
+                "page_size": 6,
+            },
+            headers={"User-Agent": _UA},
+            timeout=10,
+        )
+        if r.status_code != 200:
+            return None
+        results = r.json().get("results") or []
+        for item in results:
+            w = int(item.get("width") or 0)
+            h = int(item.get("height") or 0)
+            if w and h and (w < 640 or h < 360 or (w / max(1, h)) < 1.05):
+                continue
+            url = item.get("url") or item.get("thumbnail")
+            if not url:
+                continue
+            try:
+                img_r = requests.get(url, headers={"User-Agent": _UA}, timeout=12)
+                ctype = (img_r.headers.get("content-type") or "").lower()
+                if img_r.status_code == 200 and len(img_r.content) > 8000 and ("image" in ctype or url.lower().endswith((".jpg", ".jpeg", ".png", ".webp"))):
+                    creator = str(item.get("creator") or item.get("source") or "Openverse").strip()[:28]
+                    return img_r.content, f"CC Photo · {creator}"
+            except Exception:
+                continue
+    except Exception as e:
+        logger.debug(f"video_assets: openverse failed for {query!r}: {e}")
+    return None
+
+
+def _query_variants(query: str) -> List[str]:
+    """Build progressively broader search queries so 4-5 word prompts still hit real photos."""
+    words = [w for w in re.findall(r"[A-Za-z0-9]+", query) if len(w) >= 2]
+    if not words:
+        return [query.strip()] if query.strip() else []
+    variants: List[str] = []
+    def _push(v: str):
+        v = v.strip()
+        if v and v.lower() not in {x.lower() for x in variants}:
+            variants.append(v)
+    _push(" ".join(words))
+    if len(words) > 2:
+        _push(" ".join(words[:2]))
+        _push(" ".join(words[-2:]))
+    if len(words) > 1:
+        _push(words[0])
+    return variants
+
+
 def fetch_stock_photo(query: str, cache_dir: Path) -> Optional[Dict[str, str]]:
     """Fetch and cache a landscape editorial photo; returns {data_uri, credit} or None."""
     q = re.sub(r"\s+", " ", str(query or "")).strip()
@@ -502,13 +559,19 @@ def fetch_stock_photo(query: str, cache_dir: Path) -> Optional[Dict[str, str]]:
     res: Optional[Tuple[bytes, str]] = None
     pexels_key = os.environ.get("PEXELS_API_KEY", "").strip()
     unsplash_key = os.environ.get("UNSPLASH_ACCESS_KEY", "").strip()
+    variants = _query_variants(q)
 
-    if pexels_key:
-        res = _fetch_pexels(q, pexels_key)
-    if res is None and unsplash_key:
-        res = _fetch_unsplash(q, unsplash_key)
-    if res is None:
-        res = _fetch_wikimedia(q)
+    for vq in variants:
+        if pexels_key and res is None:
+            res = _fetch_pexels(vq, pexels_key)
+        if unsplash_key and res is None:
+            res = _fetch_unsplash(vq, unsplash_key)
+        if res is None:
+            res = _fetch_openverse(vq)
+        if res is None:
+            res = _fetch_wikimedia(vq)
+        if res is not None:
+            break
 
     if res is None:
         return None
