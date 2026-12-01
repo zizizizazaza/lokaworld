@@ -69,7 +69,7 @@ MAX_DIMS = 4
 MAX_EVENTS = 12
 MAX_PARAMS = 30
 DEFAULT_SIM = {"agents": 50, "rounds": 6, "storylines": 3, "models": 3}
-SIM_BOUNDS = {"agents": (5, 200), "rounds": (3, 8), "storylines": (1, 4), "models": (1, 10)}
+SIM_BOUNDS = {"agents": (5, 500), "rounds": (3, 8), "storylines": (1, 4), "models": (1, 10)}
 MAX_PARALLEL_MODEL_BUILDS = 5
 
 _JSON_RE = re.compile(r"\{.*\}", re.DOTALL)
