@@ -23,9 +23,9 @@ import {
   fetchRunTimeline, cancelWorkflowRun,
 } from '../lib/workflow_client.js';
 import {
-  PERSONAL_STAGES, SURVEY_STAGES, PERSONAL_EXAMPLE, PERSONAL_EXAMPLES, PERSONAL_EXAMPLE_CARDS, PERSONAL_CSS, emptyPersonal, personalBlocking,
+  PERSONAL_STAGES, SURVEY_STAGES, SANDBOX_STAGES, PERSONAL_EXAMPLE, PERSONAL_EXAMPLES, PERSONAL_EXAMPLE_CARDS, PERSONAL_CSS, emptyPersonal, personalBlocking,
   personalPayload, variantPresets, personalCardHtml, personalRunHtml, personalFromBundle,
-  normalizeCard, inputParsed, simEstimate, fmtPct, fmtMoney, fmtParam, isSurveyRun, surveyAudience,
+  normalizeCard, inputParsed, simEstimate, fmtPct, fmtMoney, fmtParam, isSurveyRun, surveyAudience, isSandboxRun, sandboxOverview,
 } from './studio_personal.js';
 import { renderInlineChart, CHART_TITLES, hasChartData, renderExhibit } from '../components/inline-charts.js';
 import { buildReportChatPayload, streamReportChat } from '../lib/report_chat.js';
@@ -1337,6 +1337,7 @@ export function createStudio(onExit, onProfile) {
         const n = (d.nodes || []).filter((x) => x.kind !== 'self').length;
         bubble('sys', isSurveyRun(LIVE.personal)
           ? '✓ Mapped the context that may shape survey responses.'
+          : isSandboxRun(LIVE.personal) ? '✓ Mapped the context that may shape the sandbox rounds.'
           : `✓ Mapped the person's world — ${n} people, organisations and forces around the decision.`);
         bumpPersonal(2);
         break;
@@ -2786,10 +2787,12 @@ export function createStudio(onExit, onProfile) {
     const cardTitle = isReal
       ? (state.realReport.title || state.scenario || 'Analysis report')
       : SIM.topic;
+    const personalHeadline = isSurveyRun(LIVE.personal) ? surveySampleLabel()
+      : isSandboxRun(LIVE.personal) ? sandboxRunLabel() : `${personalLives()} simulated lives`;
     const S5 = SIM.step5_distill_the_insights;
     const headline = isReal
       ? (isPersonal()
-        ? `${isSurveyRun(LIVE.personal) ? surveySampleLabel() : `${personalLives()} simulated lives`} · ${(state.realReport.sections || []).length} sections`
+        ? `${personalHeadline} · ${(state.realReport.sections || []).length} sections`
         : `${agentTotalNow()} agents · ${totalRoundsNow()} rounds · ${(state.realReport.sections || []).length} sections`)
       : S5.stat_strip.slice(0, 3).map((s) => `${s.label} ${s.value}`).join(' · ');
     const row = document.createElement('div');
@@ -3216,6 +3219,13 @@ export function createStudio(onExit, onProfile) {
   }
   function surveyDoneMessage() {
     return `Survey complete · <strong>${_esc(surveySampleLabel())}</strong>. See <strong>Agents</strong> for respondent profiles and <strong>Discussion</strong> for individual answers.`;
+  }
+  function sandboxRunLabel() {
+    const { rounds } = sandboxOverview(LIVE.personal);
+    return rounds == null ? 'Interactive sandbox' : `${rounds} interactive ${rounds === 1 ? 'round' : 'rounds'}`;
+  }
+  function sandboxDoneMessage() {
+    return `Sandbox complete · <strong>${_esc(sandboxRunLabel())}</strong>. See <strong>Agents</strong> for participants and <strong>Discussion</strong> for their recorded decisions.`;
   }
   function setSimKind(kind) {
     state.simKind = kind === 'personal' ? 'personal' : 'economic';
@@ -3903,6 +3913,7 @@ export function createStudio(onExit, onProfile) {
   }
   function populationAgents() {
     if (isPersonal() && isSurveyRun(LIVE.personal)) return LIVE.personal.respondentAgents || [];
+    if (isPersonal() && isSandboxRun(LIVE.personal)) return sandboxOverview(LIVE.personal).actors;
     // Real run: the Population tab shows the actual spawned agents.
     if (LIVE.active && LIVE.agents.length) return LIVE.agents;
     if (_population) return _population;
@@ -3956,7 +3967,7 @@ export function createStudio(onExit, onProfile) {
     return parts.length > 1 ? parts[parts.length - 1].trim() : n;
   }
   function agentCardKey(a) {
-    return a.respondent ? a.id : a.name;
+    return a.respondent || a.sandboxActor ? a.id : a.name;
   }
   function surveyAnswerTags(a) {
     const { answer, currency } = a.respondent;
@@ -3966,12 +3977,22 @@ export function createStudio(onExit, onProfile) {
       answer.wtp == null ? '' : `Willing to pay ${fmtMoney(answer.wtp, currency)}`,
     ].filter(Boolean);
   }
+  function sandboxActorFacts(a) {
+    const actor = a.sandboxActor;
+    if (actor.submode !== 'game') return [];
+    return [
+      ['Starting price', actor.initial_price == null ? '' : fmtMoney(actor.initial_price, actor.currency)],
+      ['Initial share', actor.initial_share == null ? '' : fmtPct(actor.initial_share)],
+      ['Cash reserve', actor.cash_reserve == null ? '' : fmtMoney(actor.cash_reserve, actor.currency)],
+    ].filter(([, value]) => value);
+  }
   function agentProfileHtml(a) {
     // MirrorFace-style card: name + @org handle, a short description, and a few
     // tags (type + focus topics). Demographics (age/gender/MBTI/country) are
     // intentionally dropped — they cluttered the card without adding meaning.
     const topics = a.respondent ? surveyAnswerTags(a)
-      : (Array.isArray(a.topics) && a.topics.length) ? a.topics : agentFocus(a);
+      : a.sandboxActor ? sandboxActorFacts(a).map(([label, value]) => `${label} ${value}`)
+        : (Array.isArray(a.topics) && a.topics.length) ? a.topics : agentFocus(a);
     const shown = (topics || []).slice(0, 3);
     const extra = Math.max(0, (topics || []).length - shown.length);
     const typeLabel = (a.type || '').trim();
@@ -4078,6 +4099,7 @@ export function createStudio(onExit, onProfile) {
     const facColor = agentColor(a);
     const live = liveOn();
     const respondent = a.respondent;
+    const sandboxActor = a.sandboxActor;
     // World-derived agents (type institution/group/public) carry a REAL
     // age/country but their gender ('other') and mbti ('ISTJ') are backend
     // defaults required by the OASIS engine — not data. Show the real
@@ -4093,7 +4115,7 @@ export function createStudio(onExit, onProfile) {
     const grid = (respondent ? [
       ['Age band', respondent.ageBand],
       ['Income band', respondent.incomeBand],
-    ] : [
+    ] : sandboxActor ? sandboxActorFacts(a) : [
       ['Age', a.age ? `${a.age}` : ''],
       ['Gender', (live && worldDerived) ? '' : (genderLabel === '—' ? '' : genderLabel)],
       ['Country / Region', a.country || ''],
@@ -4127,6 +4149,8 @@ export function createStudio(onExit, onProfile) {
         <div class="${NS}-pm-sec-t">Survey response</div>
         ${answer.quote ? `<div class="${NS}-pm-persona">${_esc(answer.quote)}</div>` : ''}
         ${details.length ? `<p class="${NS}-pm-role">${_esc(details.join(' · '))}</p>` : ''}` : '';
+    } else if (sandboxActor) {
+      detailHtml = '';
     } else if (rp) {
       const cards = [
         rp.objective && { t: 'Objective', d: 'What this role pursues on this topic', body: rp.objective },
@@ -4171,7 +4195,7 @@ export function createStudio(onExit, onProfile) {
         <span class="${NS}-pm-av" style="--c:${facColor}"><img src="${AVATAR_URL(a.name)}" alt=""></span>
         <div class="${NS}-pm-hd-main">
           <div class="${NS}-pm-name">${_esc(a.name)}${a.is_core ? `<span class="${NS}-pm-core">core</span>` : ''}</div>
-          <div class="${NS}-pm-fac">@${_esc(facShort(a.faction))}</div>
+          ${a.faction ? `<div class="${NS}-pm-fac">@${_esc(facShort(a.faction))}</div>` : ''}
         </div>
       </div>
       <div class="${NS}-pm-role">${_esc(a.type)}${a.profession ? ` · ${_esc(a.profession)}` : ''}</div>
@@ -4179,7 +4203,7 @@ export function createStudio(onExit, onProfile) {
       ${grid.length ? `<div class="${NS}-pm-grid">
         ${grid.map(([k, v]) => `<div class="${NS}-pm-cell"><div class="${NS}-pm-cell-k">${_esc(k)}</div><div class="${NS}-pm-cell-v">${_esc(v)}</div></div>`).join('')}
       </div>` : ''}
-      ${a.bio || !respondent ? `<div class="${NS}-pm-sec-t">${respondent ? 'Profile notes' : 'Bio'}</div>
+      ${a.bio || (!respondent && !sandboxActor) ? `<div class="${NS}-pm-sec-t">${respondent ? 'Profile notes' : sandboxActor ? 'Scenario role' : 'Bio'}</div>
       <div class="${NS}-pm-bio">${_esc(a.bio || '—')}</div>` : ''}
       ${topicsHtml}
       ${detailHtml}
@@ -4206,7 +4230,7 @@ export function createStudio(onExit, onProfile) {
     try { pmEl.querySelector(`.${NS}-pm`).focus(); } catch (_) { /* noop */ }
     // Real persona not merged yet → fetch and upgrade this modal in place
     // (only if it's still open on the same agent when the data lands).
-    if (liveOn() && !a.respondent && !a.persona && !_realProfilesLoaded) {
+    if (liveOn() && !a.respondent && !a.sandboxActor && !a.persona && !_realProfilesLoaded) {
       ensureRealProfiles().then((ok) => {
         if (!ok || !pmEl || !pmEl.classList.contains('is-open') || pmEl.dataset.agent !== key) return;
         const fresh = populationAgents().find((x) => agentCardKey(x) === key);
@@ -4632,7 +4656,8 @@ export function createStudio(onExit, onProfile) {
     state.stageIdx = Math.max(state.stageIdx, i);
     updateProgressHeader();
     if (state.simStarted && (state.tab === 'run'
-      || (isSurveyRun(LIVE.personal) && (state.tab === 'population' || state.tab === 'record')))) renderWork();
+      || ((isSurveyRun(LIVE.personal) || isSandboxRun(LIVE.personal))
+        && (state.tab === 'population' || state.tab === 'record')))) renderWork();
   }
   function renderPersonalRunWork() {
     teardownKG();
@@ -4666,8 +4691,8 @@ export function createStudio(onExit, onProfile) {
       doneMsg = 'Controlled experiment complete. The report with factor breakdowns, charts and appendix is open on the right.';
     } else if (isSurveyRun(LIVE.personal)) {
       doneMsg = surveyDoneMessage();
-    } else if (pTmpl === 'sandbox') {
-      doneMsg = 'Multi-round interactive sandbox complete. The report with round trajectories, scorecard and actor logs is open on the right.';
+    } else if (isSandboxRun(LIVE.personal)) {
+      doneMsg = sandboxDoneMessage();
     } else {
       doneMsg = `Simulated <strong>${personalLives()} parallel lives</strong>${personalModels()} for the decision and each what-if. The report is open on the right — the step-by-step numbers are in the <strong>Run</strong> tab.`;
     }
@@ -4975,8 +5000,13 @@ export function createStudio(onExit, onProfile) {
     return 'pending';
   }
 
+  function displayStages() {
+    if (!isPersonal()) return STAGES;
+    if (isSurveyRun(LIVE.personal)) return SURVEY_STAGES;
+    return isSandboxRun(LIVE.personal) ? SANDBOX_STAGES : STAGES;
+  }
   function progressSummary() {
-    const stages = isPersonal() && isSurveyRun(LIVE.personal) ? SURVEY_STAGES : STAGES;
+    const stages = displayStages();
     const N = stages.length;
     if (state.phase === 'report') return { title: `Task Progress ${N}/${N}`, sub: 'Run complete' };
     if (state.phase === 'simulating') {
@@ -5057,7 +5087,7 @@ export function createStudio(onExit, onProfile) {
 
   function progressHtml() {
     const { title, sub } = progressSummary();
-    const stages = isPersonal() && isSurveyRun(LIVE.personal) ? SURVEY_STAGES : STAGES;
+    const stages = displayStages();
     return `
       <div class="${NS}-prog">
         <button type="button" class="${NS}-prog-sum" id="${NS}-prog-toggle" aria-expanded="false">
@@ -6282,7 +6312,8 @@ export function createStudio(onExit, onProfile) {
         // Agents + their exchanges (v2 runs) → Agents / Discussion tabs.
         const ag = (bundle.decision || {}).agents;
         const survey = isSurveyRun(LIVE.personal);
-        if (ag && !survey) {
+        const sandbox = isSandboxRun(LIVE.personal);
+        if (ag && !survey && !sandbox) {
           LIVE.agents = (ag.roster || []).map((r) => ({ ...mapAgentEvent(r), is_core: !!r.is_core }));
           LIVE.agentTotal = LIVE.agents.length;
           LIVE.totalRounds = (ag.config || {}).rounds || 0;
@@ -6300,9 +6331,11 @@ export function createStudio(onExit, onProfile) {
         input.value = '';
         input.style.height = 'auto';
         bubble('sys', survey ? 'Restored this survey and its saved results.'
+          : sandbox ? 'Restored this sandbox and its saved rounds.'
           : 'Restored this decision simulation — everything below is the saved record of the run.');
         if (state.scenario) bubble('user', _esc(state.scenario));
         if (survey) bubble('sys', surveyDoneMessage());
+        else if (sandbox) bubble('sys', sandboxDoneMessage());
         else bubble('sys', ag
           ? `${LIVE.agents.length} agents played the decision out round by round, then <strong>${personalLives()} parallel lives</strong>${personalModels()} were simulated for each option and what-if. Step-by-step numbers: <strong>Run</strong> · the agents: <strong>Agents</strong> · what they said: <strong>Discussion</strong>.`
           : `Simulated <strong>${personalLives()} parallel lives</strong>${personalModels()} for the decision and each what-if. The step-by-step numbers are in the <strong>Run</strong> tab.`);
@@ -6522,8 +6555,9 @@ export function createStudio(onExit, onProfile) {
       const bundle = await fetchProjectData(pid);
       if (!sessionAlive(tok)) return;   // navigated to another session while loading
       const { graph, hasReport } = applyBundle(bundle, pid);
-      // The live event carries totals only. Load the saved profiles and their individual answers.
-      if (isPersonal() && LIVE.projectId === pid && LIVE.stopped && bundle?.decision?.results?.template === 'survey') {
+      // These timeline events carry totals only. Load the saved individual records once available.
+      if (isPersonal() && LIVE.projectId === pid && LIVE.stopped
+        && ['survey', 'sandbox'].includes(bundle?.decision?.results?.template)) {
         const saved = personalFromBundle(bundle.decision);
         LIVE.personal = { ...saved, report: LIVE.personal.report || (hasReport ? {
           title: state.realReport.title, summary: state.realReport.subtitle,
@@ -6848,6 +6882,7 @@ export function createStudio(onExit, onProfile) {
     if (isPersonal()) {
       const G = LIVE.personal.agents || {};
       const survey = isSurveyRun(LIVE.personal);
+      const sandbox = isSandboxRun(LIVE.personal);
       // Roles (the agent's department) with their headcount — a big run has
       // ~200 agents, so the grid is filterable by role.
       const counts = new Map();
@@ -6866,22 +6901,30 @@ export function createStudio(onExit, onProfile) {
         </div>` : '';
       const { respondents, segments } = surveyAudience(LIVE.personal);
       const modelAnswers = LIVE.personal.decision?.overall?.llm_ok;
+      const { rounds, aiRounds, history } = sandbox ? sandboxOverview(LIVE.personal) : {};
       const stats = survey ? [
         { n: respondents ?? agents.length, label: 'virtual respondents' },
         { n: segments.length || roles.length, label: 'segments' },
         ...(modelAnswers == null ? [] : [{ n: modelAnswers, label: 'AI answers' }]),
         ...(G.calls == null ? [] : [{ n: G.calls, label: 'response batches' }]),
+      ] : sandbox ? [
+        { n: agents.length, label: 'participants' },
+        { n: rounds ?? G.round ?? '—', label: 'rounds' },
+        ...(aiRounds == null ? [] : [{ n: aiRounds, label: 'rounds with AI decisions' }]),
+        ...(history.length ? [{ n: history.reduce((count, entry) => count + (entry.moves?.length || 0), 0), label: 'recorded moves' }] : []),
       ] : [{ n: agents.length, label: 'agents' }, { n: roles.length, label: 'roles' },
         { n: G.storylines || '—', label: 'storylines' }, { n: G.rounds || G.total || LIVE.totalRounds || '—', label: 'rounds' }];
       const description = survey ? 'Virtual respondents grouped by audience segment. Each answers the survey from their own profile.'
-        : 'The person and the people and organisations around the decision, grouped by role. Each acts round by round; its choices — not its words — move the model\'s assumptions, and each role counts once however many agents it has.';
+        : sandbox ? 'Participants and groups in the sandbox. Their recorded decisions are in Discussion.'
+          : 'The person and the people and organisations around the decision, grouped by role. Each acts round by round; its choices — not its words — move the model\'s assumptions, and each role counts once however many agents it has.';
       const empty = survey ? (state.phase === 'report' ? 'No individual profiles are available for this survey.' : 'Profiles appear when the survey responses are saved.')
-        : liveOn() ? '◷ The agents are cast once the decision model is built…' : 'No agents to show.';
+        : sandbox ? 'No participant profiles are available for this sandbox.'
+          : liveOn() ? '◷ The agents are cast once the decision model is built…' : 'No agents to show.';
       work.innerHTML = workHeaderHtml() + `
         <div class="${NS}-pane">
           <div class="${NS}-pane-hd"><h2>Agents</h2><p>${_esc(description)}</p></div>
           ${miniStatsHtml(stats)}
-          ${agents.length ? `<div class="${NS}-pane-sec ${NS}-pane-sec--row"><span>${survey ? 'Respondents' : 'Agents'} · ${list.length}</span>${dropdown}</div>` : ''}
+          ${agents.length ? `<div class="${NS}-pane-sec ${NS}-pane-sec--row"><span>${survey ? 'Respondents' : sandbox ? 'Participants' : 'Agents'} · ${list.length}</span>${dropdown}</div>` : ''}
           ${agents.length
             ? `<div class="${NS}-agents ${NS}-agents--pop">${list.map(agentProfileHtml).join('')}</div>`
             : `<div class="${NS}-empty">${_esc(empty)}</div>`}
@@ -7008,7 +7051,7 @@ export function createStudio(onExit, onProfile) {
   }
   // One feed item can hold a discussion thread or an individual survey response.
   function discThreadHtml(t) {
-    const msgs = t.surveyResponse ? [] : topicChat(t);
+    const msgs = t.standalone ? [] : topicChat(t);
     const chat = msgs.map((m) => `
       <div class="${NS}-cmsg">
         <span class="${NS}-cmsg-av" style="--c:${agentColor(m.agent)}"><img src="${AVATAR_URL(m.agent.name)}" alt="" loading="lazy"></span>
@@ -7021,7 +7064,7 @@ export function createStudio(onExit, onProfile) {
     // engagement into comments / reposts / likes / dislikes, rendered as a
     // Twitter-style action row under the post (replaces the old lumped
     // "N reactions (likes & reposts)" line).
-    const isReal = !t.surveyResponse && LIVE.active && LIVE.roundsMap.size;
+    const isReal = !t.standalone && LIVE.active && LIVE.roundsMap.size;
     const twBar = isReal ? twBarHtml(t, msgs.length) : '';
     return `
       <div class="${NS}-dth">
@@ -7029,7 +7072,7 @@ export function createStudio(onExit, onProfile) {
           <div class="${NS}-dm">
             <span class="${NS}-dm-av" style="--c:${agentColor(t.agent)}"><img src="${AVATAR_URL(t.agent.name)}" alt="" loading="lazy"></span>
             <div class="${NS}-dm-body">
-              <div class="${NS}-dm-hd"><b>${_esc(t.agent.name)}</b> <span>@${_esc(facShort(t.agent.faction))}</span>${tsHtml(t.ts)}</div>
+              <div class="${NS}-dm-hd"><b>${_esc(t.agent.name)}</b>${t.agent.faction ? ` <span>@${_esc(facShort(t.agent.faction))}</span>` : ''}${tsHtml(t.ts)}</div>
               ${t.topic ? `<div class="${NS}-dm-txt">${_esc(t.topic)}</div>` : ''}
             </div>
           </div>
@@ -7048,8 +7091,38 @@ export function createStudio(onExit, onProfile) {
     wireProgress();
     wireTabs();
   }
+  function renderSandboxDecisions() {
+    const { actors, history, currency, submode, rounds } = sandboxOverview(LIVE.personal);
+    const byId = new Map(actors.map((actor) => [actor.id, actor]));
+    const count = history.reduce((n, entry) => n + (entry.moves?.length || 0), 0);
+    const items = history.map((entry) => {
+      const moves = (entry.moves || []).map((move) => {
+        const metrics = entry.metrics?.[move.id] || {};
+        const summary = [
+          move.action && `Action: ${String(move.action).replaceAll('_', ' ')}`,
+          move.price != null && `${submode === 'market' ? 'Clearing price' : 'Price'} ${fmtMoney(move.price, currency)}`,
+          move.subsidy != null && `Subsidy ${fmtMoney(move.subsidy, currency)}`,
+          metrics.share != null && `Market share ${fmtPct(metrics.share)}`,
+          metrics.cum_profit != null && `Cumulative profit ${fmtMoney(metrics.cum_profit, currency)}`,
+          move.sentiment != null && `Sentiment ${Number(move.sentiment).toFixed(2)}`,
+        ].filter(Boolean).join(' · ');
+        return discThreadHtml({
+          agent: byId.get(`sandbox:${move.id}`) || { name: move.name || move.id },
+          topic: move.rationale, summary, standalone: true,
+        });
+      }).join('');
+      return moves ? `<div class="${NS}-tsep">Round ${_esc(entry.round)}</div>${moves}` : '';
+    }).join('');
+    const description = rounds == null ? 'Decisions recorded during the sandbox rounds.'
+      : `${sandboxRunLabel()} · ${count} recorded ${count === 1 ? 'move' : 'moves'}`;
+    const empty = state.phase === 'report' ? 'No individual decisions are available for this sandbox.'
+      : 'Round decisions appear when the sandbox run is saved.';
+    return renderDiscussionFeed(description,
+      items ? `<div class="${NS}-dths">${items}</div>` : `<div class="${NS}-empty"><p>${_esc(empty)}</p></div>`);
+  }
   function renderRecordWork() {
     teardownKG();
+    if (isPersonal() && isSandboxRun(LIVE.personal)) return renderSandboxDecisions();
     if (isPersonal() && isSurveyRun(LIVE.personal)) {
       const { respondents } = surveyAudience(LIVE.personal);
       const answers = populationAgents().filter((a) => a.respondent.answer);
@@ -7058,7 +7131,7 @@ export function createStudio(onExit, onProfile) {
         agent: a,
         topic: a.respondent.answer.quote,
         summary: [...surveyAnswerTags(a), a.respondent.answer.llm_ok === false && 'Rule-based answer'].filter(Boolean).join(' · '),
-        surveyResponse: true,
+        standalone: true,
       })).join('');
       const empty = state.phase === 'report' ? 'No individual answers are available for this survey.' : 'Individual answers appear when the survey responses are saved.';
       return renderDiscussionFeed(`Independent survey responses · ${count} ${(respondents ?? answers.length) === 1 ? 'answer' : 'answers'}`,

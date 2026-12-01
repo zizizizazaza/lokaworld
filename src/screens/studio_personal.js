@@ -38,6 +38,15 @@ export const SURVEY_STAGES = [
   { slug: 'distill', name: 'Write the Report', out: 'Findings, response excerpts, and methods' },
 ];
 
+export const SANDBOX_STAGES = [
+  { slug: 'profile', name: 'Confirm the Scenario', out: 'Participants and simulation settings' },
+  { slug: 'world', name: 'Map the Context', out: 'Conditions that shape participant decisions' },
+  { slug: 'assume', name: 'Set Initial Conditions', out: 'Starting state and settlement rules' },
+  { slug: 'simulate', name: 'Run Interactive Rounds', out: 'Participants act and the engine settles each round' },
+  { slug: 'lives', name: 'Summarize Results', out: 'Final outcomes and their round-by-round changes' },
+  { slug: 'distill', name: 'Write the Report', out: 'Findings, decision logs, and methods' },
+];
+
 export const PERSONAL_EXAMPLE = "I'm 38. I've built 4 products and none of them took off. "
   + "I have $40k of savings left and a job offer at $150k a year. "
   + "Should I spend 18 more months on a 5th product, or take the job? "
@@ -503,8 +512,16 @@ function fmtAssumption(k, v, cur) {
   return String(+v);
 }
 
+function personalRunTemplate(P) {
+  return P.decision?.template || P.card?.template || P.assumptions?.template;
+}
+
 export function isSurveyRun(P) {
-  return (P.decision?.template || P.card?.template || P.assumptions?.template) === 'survey';
+  return personalRunTemplate(P) === 'survey';
+}
+
+export function isSandboxRun(P) {
+  return personalRunTemplate(P) === 'sandbox';
 }
 
 export function surveyAudience(P) {
@@ -512,6 +529,24 @@ export function surveyAudience(P) {
   return {
     segments,
     respondents: P.decision?.overall?.n ?? P.agents?.respondents,
+  };
+}
+
+export function sandboxOverview(P) {
+  const { spec = P.card?.sandbox, history = [], roster = [] } = P.sandbox || {};
+  const currency = spec?.currency || P.decision?.currency || P.card?.currency;
+  const submode = spec?.submode || P.decision?.submode;
+  const actors = (spec?.actors?.length ? spec.actors : roster).map((actor) => ({
+    id: `sandbox:${actor.id}`,
+    name: actor.name,
+    type: 'Sandbox participant',
+    bio: actor.role,
+    sandboxActor: { ...actor, submode, currency },
+  }));
+  return {
+    actors, currency, submode, history,
+    rounds: P.decision?.kpis?.rounds ?? P.agents?.rounds ?? (history.length ? history.length : undefined),
+    aiRounds: P.decision?.kpis?.llm_ok_rounds ?? P.agents?.aiRounds,
   };
 }
 
@@ -554,6 +589,7 @@ export function personalRunHtml(P, stageIdx, phase, NS, esc) {
   const cur = (card && card.currency) || 'USD';
   const startup = (card && card.template === 'repeat_attempt') || (P.assumptions && P.assumptions.template === 'repeat_attempt');
   const survey = isSurveyRun(P);
+  const sandbox = isSandboxRun(P);
   const step = (i, title, body) => `
     <section class="${NS}-pr-step is-${st(i)}">
       <header><span class="${NS}-pr-dot"></span><h4>${esc(title)}</h4>
@@ -563,13 +599,13 @@ export function personalRunHtml(P, stageIdx, phase, NS, esc) {
 
   let dec0 = '';
   if (card) {
-    const opts = survey ? '' : card.options.filter((o) => o.label).map((o) => `<span class="${NS}-pr-chip k-organization">${esc(o.label)}</span>`).join(`<span class="${NS}-pr-vs">vs</span>`);
+    const opts = survey ? '' : card.options.filter((o) => o.label).map((o) => `<span class="${NS}-pr-chip k-organization">${esc(o.label)}</span>`).join(sandbox ? '' : `<span class="${NS}-pr-vs">vs</span>`);
     const rows = card.inputs.filter((i) => i.value != null && i.value !== '').map((i) => `<div><span>${esc(i.label)}</span><b>${esc(/^money/.test(i.unit) ? fmtMoney(i.value, i.currency || cur) : i.unit === 'ratio' ? fmtPct(i.value) : `${i.value}${unitLabel(i.unit, cur) && !/^money/.test(i.unit) ? ` ${unitLabel(i.unit, cur)}` : ''}`)}</b></div>`).join('');
     const est = card.inputs.filter((i) => i.value == null || i.value === '').map((i) => i.label);
     dec0 = `${survey ? '' : `<div class="${NS}-pr-chips">${opts}</div>`}
       ${rows ? `<div class="${NS}-pr-kv">${rows}</div>` : ''}
       ${est.length ? `<p class="${NS}-pr-note">Not given — the model estimates: ${esc(est.join(', '))}.</p>` : ''}
-      ${survey ? '' : `<p class="${NS}-pr-note">Judged on: ${esc(card.dimensions.map((d) => `${d.label} (×${d.weight}${d.better === 'lower' ? ', lower is better' : ''})`).join(' · '))}</p>`}`;
+      ${survey || sandbox ? '' : `<p class="${NS}-pr-note">Judged on: ${esc(card.dimensions.map((d) => `${d.label} (×${d.weight}${d.better === 'lower' ? ', lower is better' : ''})`).join(' · '))}</p>`}`;
   }
 
   let world = '';
@@ -584,6 +620,8 @@ export function personalRunHtml(P, stageIdx, phase, NS, esc) {
   const A = P.assumptions;
   if (survey && A) {
     assm = `<p>The sample is allocated by audience segment. See the <b>Agents</b> tab for the virtual respondent profiles.</p>`;
+  } else if (sandbox && A) {
+    assm = `<p>See <b>Agents</b> for the participants and <b>Report</b> for the settlement rules.</p>`;
   } else if (A && A.params) {
     const rows = Object.entries(A.params).map(([k, v]) => {
       const label = startup ? (ASSUMPTION_LABELS[k] || k) : (v.label || k);
@@ -609,6 +647,14 @@ export function personalRunHtml(P, stageIdx, phase, NS, esc) {
           ${batches != null ? `<div><b>${esc(batches)}</b><span>response batches</span></div>` : ''}
         </div>`;
     }
+  } else if (sandbox) {
+    const { actors, rounds, aiRounds } = sandboxOverview(P);
+    const progress = G.done || P.decision ? rounds : G.total ? `${G.round ?? 0} / ${G.total}` : undefined;
+    ag = `<div class="${NS}-pr-kpis">
+        ${actors.length ? `<div><b>${esc(actors.length)}</b><span>participants</span></div>` : ''}
+        ${progress == null ? '' : `<div><b>${esc(progress)}</b><span>interactive rounds</span></div>`}
+        ${aiRounds == null ? '' : `<div><b>${esc(aiRounds)}</b><span>rounds with AI decisions</span></div>`}
+      </div>`;
   } else if (G.total || G.done) {
     const head = `<div class="${NS}-pr-kpis">
         <div><b>${esc(String(G.agents || G.spawned || '—'))}</b><span>agents</span></div>
@@ -679,7 +725,7 @@ export function personalRunHtml(P, stageIdx, phase, NS, esc) {
         <div><b>${esc(String(k.rounds || 0))}</b><span>diffusion rounds</span></div>`;
     }
     dec = `<div class="${NS}-pr-kpis">${kpiHtml}</div>
-      <p class="${NS}-pr-note">Round-by-round trajectories and actor decision logs are in the <b>Report</b> tab.</p>`;
+      <p class="${NS}-pr-note">See <b>Discussion</b> for recorded decisions and <b>Report</b> for the round-by-round results.</p>`;
   } else if (D && D.template === 'generic') {
     const lbl = Object.fromEntries((D.options || []).map((o) => [o.id, o.label]));
     const bars = (D.options || []).map((o) => `<div class="${NS}-pr-opt${o.id === D.best ? ' is-best' : ''}">
@@ -746,12 +792,12 @@ export function personalRunHtml(P, stageIdx, phase, NS, esc) {
       <p class="${NS}-pr-note">The full report is in the <b>Report</b> tab.</p>` : '';
 
   return `<div class="${NS}-pr">
-      ${step(0, survey ? 'Survey setup' : 'The decision', dec0)}
-      ${step(1, survey ? 'Survey context' : 'Their world', world)}
-      ${step(2, survey ? 'Sample design' : startup ? 'Assumptions' : 'Decision model', assm)}
-      ${step(3, survey ? 'Response collection' : 'Agents play it out', ag)}
-      ${step(4, survey ? 'Survey results' : 'Parallel lives', dec)}
-      ${step(5, survey ? 'Survey report' : 'Decision report', rep)}
+      ${step(0, survey ? 'Survey setup' : sandbox ? 'Sandbox setup' : 'The decision', dec0)}
+      ${step(1, survey ? 'Survey context' : sandbox ? 'Sandbox context' : 'Their world', world)}
+      ${step(2, survey ? 'Sample design' : sandbox ? 'Initial conditions' : startup ? 'Assumptions' : 'Decision model', assm)}
+      ${step(3, survey ? 'Response collection' : sandbox ? 'Interactive rounds' : 'Agents play it out', ag)}
+      ${step(4, survey ? 'Survey results' : sandbox ? 'Sandbox results' : 'Parallel lives', dec)}
+      ${step(5, survey ? 'Survey report' : sandbox ? 'Sandbox report' : 'Decision report', rep)}
     </div>`;
 }
 
@@ -794,7 +840,7 @@ export function personalFromBundle(decision) {
       currency: r.spec?.currency || card?.currency, segments: r.segments };
     if (ag) agents.respondents = ag.stats?.total_respondents ?? ag.responses?.length;
   } else if (r.template === 'sandbox') {
-    dec = { template: 'sandbox', submode: r.submode, kpis: r.kpis || {}, currency: (r.spec || {}).currency || 'CNY' };
+    dec = { template: 'sandbox', submode: r.submode, kpis: r.kpis || {}, currency: r.spec?.currency || card?.currency };
   } else if (r.template === 'generic') {
     dec = { template: 'generic', best: r.best, runner_up: r.runner_up, options: r.options,
       p_best: Object.fromEntries(Object.entries(r.per_option || {}).map(([o, v]) => [o, v.p_best])),
@@ -812,6 +858,14 @@ export function personalFromBundle(decision) {
   if (isSurveyRun(personal)) {
     personal.respondentAgents = surveyRespondentAgents(a?.plan?.respondents || [], ag?.responses || [],
       r, dec?.currency || card?.currency);
+  } else if (isSandboxRun(personal)) {
+    personal.sandbox = {
+      spec: r.spec || a?.plan?.spec || card?.sandbox,
+      roster: ag?.roster || [],
+      history: (ag?.history?.length ? ag.history : r.history || []).filter((entry) => entry.round > 0),
+    };
+    agents.rounds ??= ag?.stats?.rounds;
+    agents.aiRounds = ag?.stats?.llm_ok;
   }
   return personal;
 }
