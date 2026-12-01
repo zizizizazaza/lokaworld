@@ -345,62 +345,131 @@ export function personalCardHtml(card, NS, esc) {
       </div>
       ${rm.reason ? `<small class="${NS}-pf-router-why">${esc(rm.reason)}</small>` : ''}
     </div>`;
+
+  // Compact read-only summary chips so 90%+ of runs need ZERO form editing or scrolling
+  const namedOpts = opts.filter((o) => (o.label || '').trim());
+  const missingInputs = c.inputs.filter((i) => i.required && (i.value == null || i.value === ''));
+  const missingIds = new Set(missingInputs.map((i) => i.id));
+  const filledInputs = c.inputs.filter((i) => i.value != null && i.value !== '');
+  const fmtChipVal = (i) => {
+    const unit = unitLabel(i.unit, i.currency || cur);
+    const raw = inputShown(i);
+    if (/^money/.test(i.unit || '')) return fmtMoney(i.value, i.currency || cur) + (i.unit === 'money_per_month' ? '/mo' : i.unit === 'money_per_year' ? '/yr' : '');
+    return `${raw}${unit ? ` ${unit}` : ''}`;
+  };
+  const optHeading = activeMode === 'experiment' ? (zh ? '控制变量' : 'Factors')
+    : activeMode === 'survey' ? (zh ? '分层人群' : 'Segments')
+      : activeMode === 'sandbox' ? (zh ? '参与主体' : 'Actors')
+        : (zh ? '对比方案' : 'Options');
+  const summaryHtml = `
+    <div class="${NS}-pf-summary">
+      ${namedOpts.length ? `
+        <div class="${NS}-pf-sum-row">
+          <span class="${NS}-pf-sum-k">${esc(optHeading)}</span>
+          <div class="${NS}-pf-chips">${namedOpts.map((o) => `<span class="${NS}-pf-chip">${esc(o.label)}</span>`).join('')}</div>
+        </div>` : ''}
+      ${filledInputs.length ? `
+        <div class="${NS}-pf-sum-row">
+          <span class="${NS}-pf-sum-k">${zh ? '已提取参数' : 'Auto-filled'}</span>
+          <div class="${NS}-pf-chips">
+            ${filledInputs.slice(0, 6).map((i) => `<span class="${NS}-pf-chip is-num"><em>${esc(i.label)}</em> <b>${esc(fmtChipVal(i))}</b></span>`).join('')}
+            ${filledInputs.length > 6 ? `<span class="${NS}-pf-chip">+${filledInputs.length - 6}</span>` : ''}
+          </div>
+        </div>` : ''}
+      ${c.variants.length ? `
+        <div class="${NS}-pf-sum-row">
+          <span class="${NS}-pf-sum-k">${zh ? '情景假设' : 'What-ifs'}</span>
+          <div class="${NS}-pf-chips">${c.variants.map((v) => `<span class="${NS}-pf-chip">${esc(v.label || v.key)}</span>`).join('')}</div>
+        </div>` : ''}
+    </div>`;
+
+  // Only surface truly missing required inputs on the first screen
+  const needOpts = namedOpts.length < 2;
+  const reqBoxHtml = (missingInputs.length || needOpts) ? `
+    <div class="${NS}-pf-reqbox">
+      <div class="${NS}-pf-sub">${zh ? '只需补充以下缺失项即可开始' : 'Quickly fill what is missing to run'}</div>
+      ${needOpts ? `
+        <div class="${NS}-pf-opts">
+          ${opts.map((o, i) => `
+            <div class="${NS}-pf-optrow">
+              <input type="text" maxlength="60" data-opt="${i}" value="${esc(o.label || '')}" placeholder="Option ${i + 1}" aria-label="Option ${i + 1}">
+            </div>`).join('')}
+        </div>` : ''}
+      ${missingInputs.length ? `<div class="${NS}-pf-grid">${missingInputs.map(field).join('')}</div>` : ''}
+    </div>` : '';
+
+  const advInputs = c.inputs.filter((i) => !missingIds.has(i.id));
+  const advCount = namedOpts.length + advInputs.length + c.dimensions.length + c.variants.length;
+
   return `
     <div class="${NS}-review ${NS}-step1 ${NS}-pf">
-      <div class="${NS}-review-head"><h3>The decision</h3>
-        <p>Read from your question — check it. Numbers left empty are estimated by the run and labelled as estimates in the report.</p></div>
+      <div class="${NS}-review-head">
+        <h3>${zh ? '模拟方案已就绪' : 'Ready to simulate'}</h3>
+        <p>${zh ? '已从你的问题中自动解析引擎与参数，确认无误即可一键开始；如需微调可展开下方高级设置。'
+          : 'Auto-configured from your question — run right away, or expand settings below to fine-tune.'}</p>
+      </div>
       ${routerBar}
-      ${startup ? `<p class="${NS}-pf-tpl">Matched the specialised model for <b>one more attempt vs a job</b>.</p>` : ''}
-      ${c.thin ? `<p class="${NS}-pf-thin">⚠ The question says very little about you, so the model will use general estimates and the answer will be about a typical person. Add your numbers below — or go back and describe your situation, reasons and worries — for an answer about you.</p>` : ''}
-      <div class="${NS}-pf-opts">
-        <div class="${NS}-pf-sub">Options</div>
-        ${opts.map((o, i) => `
-          <div class="${NS}-pf-optrow">
-            <input type="text" maxlength="60" data-opt="${i}" value="${esc(o.label || '')}" placeholder="Option ${i + 1}" aria-label="Option ${i + 1}">
-            ${!startup && opts.length > 2 ? `<button type="button" data-delopt="${i}" aria-label="Remove">×</button>` : ''}
-          </div>`).join('')}
-        ${!startup && opts.length < 4 ? `<button type="button" class="${NS}-pf-addopt" data-addopt>+ Add an option</button>` : ''}
-      </div>
-      <div class="${NS}-pf-sub">The numbers</div>
-      ${c.inputs.length ? `<div class="${NS}-pf-grid">${c.inputs.map(field).join('')}</div>`
-        : `<p class="${NS}-pf-none">No numbers in the question — the run estimates what it needs and labels it.</p>`}
-      <div class="${NS}-pf-grid">
-        ${!startup ? `<label class="${NS}-pf-field"><span>Compare over <em>chosen by the model if empty</em></span>
-          <span class="${NS}-pf-in">${c.comparison_months && !c.horizon_years
-            ? `<input type="number" value="${esc(c.comparison_months)}" readonly><i>months</i>`
-            : `<input type="number" min="1" max="30" step="1" data-horizon value="${esc(c.horizon_years == null ? '' : String(c.horizon_years))}"><i>years</i>`}</span></label>` : ''}
-        <label class="${NS}-pf-field ${NS}-pf-cur"><span>Currency</span>
-          <span class="${NS}-pf-in"><input type="text" maxlength="8" data-cur value="${esc(cur)}"></span></label>
-      </div>
-      ${(c.shared_conditions || []).length ? `
-        <div class="${NS}-pf-sub">${c.lang === 'zh' ? '按题目确认的条件' : 'Conditions from your question'}</div>
-        ${[...new Set(c.shared_conditions.map((condition) => condition.q))].map((q) =>
-          `<p class="${NS}-pf-none">${esc(q)}</p>`).join('')}` : ''}
-      <div class="${NS}-pf-dims">
-        <div class="${NS}-pf-sub">What matters</div>
-        ${!startup && c.dimensions.length > 1 ? `<label class="${NS}-pf-none"><input type="checkbox" data-use-dim-weights${c.weights_confirmed ? ' checked' : ''}>
-          ${c.lang === 'zh' ? '按我的权重综合比较' : 'Compare using my weights'}</label>` : ''}
-        ${c.dimensions.map(dimRow).join('')}
-      </div>
-      <div class="${NS}-pf-vars">
-        <div class="${NS}-pf-sub">What-ifs at the end · same person, one input changed</div>
-        ${c.variants.length ? c.variants.map((v, i) => `<div class="${NS}-pf-var">${varLabel(v)}<button type="button" data-delvar="${i}" aria-label="Remove">×</button></div>`).join('')
-          : `<p class="${NS}-pf-none">None yet.</p>`}
-        ${presets.length ? `<div class="${NS}-pf-presets">${presets.map((v, i) => `<button type="button" data-addvar="${i}">+ ${esc(v.label)}</button>`).join('')}</div>` : ''}
-        ${varAdder}
-      </div>
-      <div class="${NS}-pf-simset">
-        <div class="${NS}-pf-sub">Simulation settings</div>
-        ${!startup ? simField('models', 'Decision models') : ''}
-        ${simField('agents', 'Agents (the person + people around them)')}
-        ${simField('rounds', 'Rounds per storyline')}
-        ${simField('storylines', 'Storylines (lives played out)')}
-        <p class="${NS}-pf-none" data-simest>${esc(simEstimate(c.sim))}</p>
-      </div>
-      <p class="${NS}-pf-block" id="${NS}-pf-block">${blocking.length ? `Still needed: ${esc(blocking.join(', '))}` : ''}</p>
+      ${startup ? `<p class="${NS}-pf-tpl">${zh ? '已匹配专项模型：<b>再创业 vs 接 Offer</b>。' : 'Matched the specialised model for <b>one more attempt vs a job</b>.'}</p>` : ''}
+      ${c.thin ? `<p class="${NS}-pf-thin">${zh ? '⚠ 题目提供的个人数字较少，系统将使用行业均值估算并在报告中标注；你也可以在下方高级设置里补充自己的真实数字。'
+        : '⚠ Few personal numbers were given, so defaults will be estimated and labelled in the report. Expand settings below to add your own numbers.'}</p>` : ''}
+      ${summaryHtml}
+      ${reqBoxHtml}
+      <p class="${NS}-pf-block" id="${NS}-pf-block">${blocking.length ? `${zh ? '仍需补充：' : 'Still needed: '}${esc(blocking.join(', '))}` : ''}</p>
       <div class="${NS}-step-actions">
-        <button type="button" class="${NS}-review-run" id="${NS}-pf-run"${blocking.length ? ' disabled' : ''}>Run decision simulation →</button>
+        <button type="button" class="${NS}-review-run" id="${NS}-pf-run"${blocking.length ? ' disabled' : ''}>${zh ? '开始推演 →' : 'Run simulation →'}</button>
       </div>
+      <details class="${NS}-pf-adv">
+        <summary>${zh ? `⚙ 调整参数与高级设置（已自动填好 ${advCount} 项）` : `⚙ Customize parameters & settings (${advCount} auto-filled)`}</summary>
+        <div class="${NS}-pf-adv-body">
+          ${!needOpts ? `
+            <div class="${NS}-pf-opts">
+              <div class="${NS}-pf-sub">${esc(optHeading)}</div>
+              ${opts.map((o, i) => `
+                <div class="${NS}-pf-optrow">
+                  <input type="text" maxlength="60" data-opt="${i}" value="${esc(o.label || '')}" placeholder="Option ${i + 1}" aria-label="Option ${i + 1}">
+                  ${!startup && opts.length > 2 ? `<button type="button" data-delopt="${i}" aria-label="Remove">×</button>` : ''}
+                </div>`).join('')}
+              ${!startup && opts.length < 4 ? `<button type="button" class="${NS}-pf-addopt" data-addopt>+ Add an option</button>` : ''}
+            </div>` : ''}
+          <div class="${NS}-pf-sub">${zh ? '详细参数' : 'The numbers'}</div>
+          ${advInputs.length ? `<div class="${NS}-pf-grid">${advInputs.map(field).join('')}</div>`
+            : `<p class="${NS}-pf-none">${zh ? '无额外参数需要手填，未填项将由模型自动估算。' : 'No extra numbers — the run estimates what it needs and labels it.'}</p>`}
+          <div class="${NS}-pf-grid">
+            ${!startup && activeMode === 'personal' ? `<label class="${NS}-pf-field"><span>Compare over <em>chosen by the model if empty</em></span>
+              <span class="${NS}-pf-in">${c.comparison_months && !c.horizon_years
+                ? `<input type="number" value="${esc(c.comparison_months)}" readonly><i>months</i>`
+                : `<input type="number" min="1" max="30" step="1" data-horizon value="${esc(c.horizon_years == null ? '' : String(c.horizon_years))}"><i>years</i>`}</span></label>` : ''}
+            <label class="${NS}-pf-field ${NS}-pf-cur"><span>Currency</span>
+              <span class="${NS}-pf-in"><input type="text" maxlength="8" data-cur value="${esc(cur)}"></span></label>
+          </div>
+          ${(c.shared_conditions || []).length ? `
+            <div class="${NS}-pf-sub">${zh ? '按题目确认的条件' : 'Conditions from your question'}</div>
+            ${[...new Set(c.shared_conditions.map((condition) => condition.q))].map((q) =>
+              `<p class="${NS}-pf-none">${esc(q)}</p>`).join('')}` : ''}
+          ${activeMode === 'personal' ? `
+            <div class="${NS}-pf-dims">
+              <div class="${NS}-pf-sub">What matters</div>
+              ${!startup && c.dimensions.length > 1 ? `<label class="${NS}-pf-none"><input type="checkbox" data-use-dim-weights${c.weights_confirmed ? ' checked' : ''}>
+                ${zh ? '按我的权重综合比较' : 'Compare using my weights'}</label>` : ''}
+              ${c.dimensions.map(dimRow).join('')}
+            </div>
+            <div class="${NS}-pf-vars">
+              <div class="${NS}-pf-sub">What-ifs at the end · same person, one input changed</div>
+              ${c.variants.length ? c.variants.map((v, i) => `<div class="${NS}-pf-var">${varLabel(v)}<button type="button" data-delvar="${i}" aria-label="Remove">×</button></div>`).join('')
+                : `<p class="${NS}-pf-none">None yet.</p>`}
+              ${presets.length ? `<div class="${NS}-pf-presets">${presets.map((v, i) => `<button type="button" data-addvar="${i}">+ ${esc(v.label)}</button>`).join('')}</div>` : ''}
+              ${varAdder}
+            </div>
+            <div class="${NS}-pf-simset">
+              <div class="${NS}-pf-sub">Simulation settings</div>
+              ${!startup ? simField('models', 'Decision models') : ''}
+              ${simField('agents', 'Agents (the person + people around them)')}
+              ${simField('rounds', 'Rounds per storyline')}
+              ${simField('storylines', 'Storylines (lives played out)')}
+              <p class="${NS}-pf-none" data-simest>${esc(simEstimate(c.sim))}</p>
+            </div>` : ''}
+        </div>
+      </details>
     </div>`;
 }
 
@@ -684,6 +753,20 @@ export const PERSONAL_CSS = `
   .st-pf-mpill:hover{border-color:var(--st-accent); color:var(--st-accent);}
   .st-pf-mpill.is-on{background:var(--st-accent); border-color:var(--st-accent); color:#fff; font-weight:600;}
   .st-pf-router-why{font-size:.72rem; color:var(--st-mut); line-height:1.35;}
+  .st-pf-summary{display:flex; flex-direction:column; gap:.48rem; padding:.6rem .72rem; background:#faf9f6; border:1px solid #e4e1d8; border-radius:10px; margin-bottom:.65rem;}
+  .st-pf-sum-row{display:flex; flex-direction:column; gap:.26rem;}
+  .st-pf-sum-k{font-size:.7rem; color:var(--st-mut); letter-spacing:.03em; text-transform:uppercase; font-weight:600;}
+  .st-pf-chips{display:flex; flex-wrap:wrap; gap:.32rem;}
+  .st-pf-chip{display:inline-flex; align-items:center; gap:.28rem; font-size:.77rem; color:var(--st-ink); background:var(--st-card); border:1px solid #ddd9ce; border-radius:7px; padding:.22rem .52rem; line-height:1.3;}
+  .st-pf-chip.is-num em{font-style:normal; color:var(--st-mut); font-size:.73rem;}
+  .st-pf-chip.is-num b{font-weight:600; color:var(--st-ink);}
+  .st-pf-reqbox{background:rgba(217,119,6,0.06); border:1px solid rgba(217,119,6,0.28); border-radius:10px; padding:.6rem .72rem; margin-bottom:.6rem;}
+  .st-pf-adv{margin-top:.65rem; border-top:1px dashed #dcd8cd; padding-top:.55rem;}
+  .st-pf-adv > summary{cursor:pointer; font-size:.79rem; color:var(--st-mut); list-style:none; display:flex; align-items:center; justify-content:space-between; user-select:none; padding:.2rem 0;}
+  .st-pf-adv > summary::-webkit-details-marker{display:none;}
+  .st-pf-adv > summary:hover{color:var(--st-accent);}
+  .st-pf-adv[open] > summary{color:var(--st-ink); font-weight:600; margin-bottom:.55rem;}
+  .st-pf-adv-body{display:flex; flex-direction:column; gap:.25rem;}
   .st-modes{display:flex; align-items:center; gap:.6rem; flex-wrap:wrap; padding:.2rem 0 .1rem;}
   .st-modes > span{font-size:.74rem; color:var(--st-mut); font-family:var(--font-mono, monospace); letter-spacing:.04em; text-transform:uppercase;}
   .st-pf-grid{display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:.55rem .8rem; margin-bottom:.55rem;}
