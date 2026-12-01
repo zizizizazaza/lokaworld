@@ -555,27 +555,29 @@ def _llm_round_decisions(
         )
     elif sub == "market":
         schema = (
-            '{"moves": [{"id": "m1", "action": "raise_price|hold|discount|expand_supply", '
-            '"price_multiplier": 0.80到1.60, "rationale": "一句简短理由"}]}'
+            '{"moves": [{"id": "m1", "action": "raise_price|hold|discount|expand_supply|bid_up|wait", '
+            '"price_multiplier": 0.80到1.60, "rationale": "一句简短理由", '
+            '"reply_to_actor_id": "可选：回应上一轮另一参与方id", "reply": "可选：对其动作的回应"}]}'
         )
     else:
         schema = (
-            '{"moves": [{"id": "n1", "action": "silent|apologize|clarify|compensate|boost_positive", '
-            '"sentiment_shift": -0.25到+0.30, "virality_mult": 0.60到1.50, "rationale": "一句简短理由"}]}'
+            '{"moves": [{"id": "n1", "action": "silent|apologize|clarify|compensate|boost_positive|amplify|skeptical", '
+            '"sentiment_shift": -0.25到+0.30, "virality_mult": 0.60到1.50, "rationale": "一句简短理由", '
+            '"reply_to_actor_id": "可选：回应上一轮另一参与方id", "reply": "可选：对其表态的回应"}]}'
         )
     sys_p = (
         f"你是多轮交互沙盘模拟器的决策引擎（第 {r_idx}/{total_r} 回合）。"
-        "请严格根据上一回合的真实局势、各自现金流/份额/舆情压力，为每个参与方做出有策略逻辑的下一步行动。"
+        "请严格根据上一回合的真实局势、各自现金流/份额/出价/舆情压力，为**每一个列出的参与方**各自做出有策略逻辑的下一步行动。"
         f"只返回 JSON：{schema}"
         if zh else
         f"You are a multi-round sandbox decision engine (Round {r_idx}/{total_r}). "
-        "Choose realistic strategic moves for each actor based on the observed prior round state. "
+        "Choose realistic strategic moves for EVERY listed actor based on the observed prior round state. "
         f"Return ONLY JSON: {schema}"
     )
     actors_txt = "\n".join(f"- {a['id']} ({a['name']}): {a['role']} [bias={a.get('strategy_bias', 'balanced')}]" for a in actors)
-    user_p = f"Current State:\n{state_summary}\n\nActors:\n{actors_txt}\n\nOutput round {r_idx} moves JSON."
-    if sub == "game":
-        user_p += " If responding to a specific opponent move from the previous round, include that actor's id and your reply."
+    user_p = f"Current State:\n{state_summary}\n\nActors:\n{actors_txt}\n\nOutput round {r_idx} moves JSON for ALL actors."
+    if r_idx > 1:
+        user_p += " When an actor reacts to another actor's previous-round move, include `reply_to_actor_id` and a concise `reply`."
     try:
         parsed = _parse_json(complete_fn(sys_p, user_p))
         if isinstance(parsed, dict) and isinstance(parsed.get("moves"), list):
@@ -813,6 +815,7 @@ def run_sandbox_rounds(
     sub = spec["submode"]
     lang = plan["lang"]
     zh = lang == "zh"
+    cur = spec["currency"]
     total_r = int(spec["rounds"])
     rng = random.Random(plan["seed"] + 313)
     wi = plan["world_init"]
@@ -879,6 +882,41 @@ def run_sandbox_rounds(
             clearing_p = round(eligible[matched - 1]["wtp"] * wave, 2) if (matched == supply and len(eligible) > supply) else ask_price
             fill_rate = round(matched / max(1, supply), 4)
             revenue = round(matched * clearing_p, 1)
+            round_moves = []
+            for idx_a, act in enumerate(spec["actors"]):
+                aid = act["id"]
+                amv = llm_moves.get(aid)
+                if idx_a == 0:
+                    m_act, m_rat, m_src = action, rat, ("ai" if amv else "rule")
+                elif amv:
+                    m_act = str(amv.get("action") or "hold")
+                    m_rat = str(amv.get("rationale") or m_act).strip()[:120]
+                    m_src = "ai"
+                else:
+                    if act.get("strategy_bias") == "aggressive":
+                        m_act = "bid_up"
+                        m_rat = (f"面对 {unmet} 人排队缺口，愿意在 {_fmt_num(clearing_p, cur, True)} 附近加价抢占优先成交。"
+                                 if zh else f"Bidding aggressively around {_fmt_num(clearing_p, cur, True)} amid {unmet} unmet bidders.")
+                    elif act.get("strategy_bias") == "defensive":
+                        m_act = "wait"
+                        m_rat = (f"当前出清价 {_fmt_num(clearing_p, cur, True)} 接近预算上限，保持观望等待回落。"
+                                 if zh else f"Clearing price {_fmt_num(clearing_p, cur, True)} nears budget cap; waiting on sidelines.")
+                    else:
+                        m_act = "hold"
+                        m_rat = (f"成交率 {_pct(fill_rate)}，在当前价位谨慎评估性价比后择机跟进。"
+                                 if zh else f"Fill rate {_pct(fill_rate)}; selectively matching at current clearing level.")
+                    m_src = "rule"
+                entry = {"id": aid, "name": act["name"], "action": m_act, "price": clearing_p, "rationale": m_rat, "source": m_src}
+                if r > 1 and amv and amv.get("reply") and amv.get("reply_to_actor_id") in {x["id"] for x in spec["actors"] if x["id"] != aid}:
+                    entry["reply_to_actor_id"] = str(amv["reply_to_actor_id"])
+                    entry["reply"] = str(amv["reply"]).strip()[:140]
+                elif r > 1 and idx_a > 0:
+                    entry["reply_to_actor_id"] = spec["actors"][0]["id"]
+                    entry["reply"] = (
+                        f"看到{spec['actors'][0]['name']}本轮维持高位出价，我们按当前 {_fmt_num(clearing_p, cur, True)} 价位调整报价策略。"
+                        if zh else f"Reacting to {spec['actors'][0]['name']}'s move at clearing price {_fmt_num(clearing_p, cur, True)}."
+                    )
+                round_moves.append(entry)
             history.append({
                 "round": r,
                 "metrics": {
@@ -886,8 +924,7 @@ def run_sandbox_rounds(
                     "eligible_demand": len(eligible), "matched": matched, "unmet_demand": unmet,
                     "fill_rate": fill_rate, "revenue": revenue,
                 },
-                "moves": [{"id": op_id, "name": spec["actors"][0]["name"], "action": action,
-                           "price": clearing_p, "rationale": rat, "source": "ai" if mv else "rule"}],
+                "moves": round_moves,
             })
             if emit:
                 emit("round_progress", {"round": r, "total": total_r})
@@ -948,14 +985,45 @@ def run_sandbox_rounds(
             sentiment = round(_clamp(sentiment + s_shift + rng.uniform(-0.04, 0.04), -1.0, 1.0), 3)
             neg_share = round(_clamp((1.0 - sentiment) / 2.0, 0.0, 1.0), 4)
 
+            round_moves = []
+            for idx_a, act in enumerate(spec["actors"]):
+                aid = act["id"]
+                amv = llm_moves.get(aid)
+                if idx_a == 0:
+                    m_act, m_rat, m_src = action, rat, ("ai" if amv else "rule")
+                elif amv:
+                    m_act = str(amv.get("action") or "amplify")
+                    m_rat = str(amv.get("rationale") or m_act).strip()[:120]
+                    m_src = "ai"
+                else:
+                    if idx_a == 1:
+                        m_act = "amplify" if sentiment < 0 else "boost_positive"
+                        m_rat = (f"当前累计触达 {_pct(exposed / pop)}，结合情绪指数 {sentiment:+.2f} 决定是否二次点评放大。"
+                                 if zh else f"Reach at {_pct(exposed / pop)} with sentiment {sentiment:+.2f}; weighing further amplification.")
+                    else:
+                        m_act = "skeptical" if sentiment < 0 else "discuss"
+                        m_rat = (f"普通受众关注官方后续落地动作，当前负面情绪占比 {_pct(neg_share)}。"
+                                 if zh else f"General audience watching follow-through (negative share {_pct(neg_share)}).")
+                    m_src = "rule"
+                entry = {"id": aid, "name": act["name"], "action": m_act, "sentiment": sentiment, "rationale": m_rat, "source": m_src}
+                if r > 1 and amv and amv.get("reply") and amv.get("reply_to_actor_id") in {x["id"] for x in spec["actors"] if x["id"] != aid}:
+                    entry["reply_to_actor_id"] = str(amv["reply_to_actor_id"])
+                    entry["reply"] = str(amv["reply"]).strip()[:140]
+                elif r > 1 and idx_a > 0:
+                    entry["reply_to_actor_id"] = spec["actors"][0]["id"]
+                    entry["reply"] = (
+                        f"针对{spec['actors'][0]['name']}上一轮表态，本轮持续观察实际诚意与舆情走向。"
+                        if zh else f"Responding to {spec['actors'][0]['name']}'s prior statement as sentiment sits at {sentiment:+.2f}."
+                    )
+                round_moves.append(entry)
+
             history.append({
                 "round": r,
                 "metrics": {
                     "exposed": exposed, "reach_rate": round(exposed / pop, 4),
                     "new_exposed": new_exp, "sentiment": sentiment, "negative_share": neg_share,
                 },
-                "moves": [{"id": pr_id, "name": spec["actors"][0]["name"], "action": action,
-                           "sentiment": sentiment, "rationale": rat, "source": "ai" if mv else "rule"}],
+                "moves": round_moves,
             })
             if emit:
                 emit("round_progress", {"round": r, "total": total_r})
@@ -1113,6 +1181,27 @@ def build_sandbox_report(
         if zh else f"Personal decision: {spec['title']}"
     )
 
+    try:
+        from . import narrative_writer as _nw
+    except ImportError:
+        import narrative_writer as _nw  # type: ignore
+    narr = _nw.synthesize_narrative(
+        "sandbox",
+        question,
+        {
+            "submode": sub, "rounds": spec["rounds"], "round_unit": ru, "currency": cur,
+            "kpis": kpis, "scorecard": scorecard,
+            "round_snapshots": [
+                {"round": h["round"], "metrics": h["metrics"],
+                 "moves": [{"name": m["name"], "action": m["action"], "rationale": m["rationale"]} for m in (h.get("moves") or [])]}
+                for h in history
+            ],
+            "limitations": spec.get("limitations") or [],
+        },
+        complete_fn,
+        lang=lang,
+    )
+
     lines: List[str] = [f"# {title}", ""]
 
     # ── 1. 结论 (matches Personal Decision Section 1 — never place content before ## 1.) ──
@@ -1173,6 +1262,9 @@ def build_sandbox_report(
                 f"peaking on {ru} **{kpis['peak_round']}** with final sentiment **{kpis['final_sentiment']:+.2f}**."
             )
     lines.append("")
+    if narr.get("sec1_prose"):
+        lines.append(narr["sec1_prose"])
+        lines.append("")
     lines.extend(report_section(results, lambda v, unit: fmt_metric(v, unit, lambda x: _fmt_num(x, cur, True)),
                                 question=question, complete_fn=complete_fn))
 
@@ -1180,6 +1272,9 @@ def build_sandbox_report(
     cats = [f"{ru}{h['round']}" if zh else f"{ru[0]}{h['round']}" for h in history]
     lines.append("## 2. 逐轮怎么演变" if zh else "## 2. How it evolves round by round")
     lines.append("")
+    if narr.get("sec2_prose"):
+        lines.append(narr["sec2_prose"])
+        lines.append("")
 
     if sub == "game":
         share_series = [
@@ -1209,6 +1304,9 @@ def build_sandbox_report(
 
         lines.append("## 3. 最终格局差在哪" if zh else "## 3. Final Actor Scorecard")
         lines.append("")
+        if narr.get("sec3_prose"):
+            lines.append(narr["sec3_prose"])
+            lines.append("")
         if zh:
             lines.append("| 参与方 | 初始份额 | 最终份额 | 份额变化 | 末轮定价 | 累计利润 | 剩余现金流 |")
             lines.append("|---|---:|---:|---:|---:|---:|---:|")
@@ -1253,6 +1351,9 @@ def build_sandbox_report(
 
         lines.append("## 3. 最终格局差在哪（供需出清汇总）" if zh else "## 3. Market Clearing Summary")
         lines.append("")
+        if narr.get("sec3_prose"):
+            lines.append(narr["sec3_prose"])
+            lines.append("")
         lines.append("| 指标 | 数值 |" if zh else "| Metric | Value |")
         lines.append("|---|---:|")
         lines.append(f"| {'最终出清价' if zh else 'Final clearing price'} | {_fmt_num(kpis['final_clearing_price'], cur, True)} |")
@@ -1285,6 +1386,9 @@ def build_sandbox_report(
 
         lines.append("## 3. 最终格局差在哪（传播扩散汇总）" if zh else "## 3. Diffusion Summary")
         lines.append("")
+        if narr.get("sec3_prose"):
+            lines.append(narr["sec3_prose"])
+            lines.append("")
         lines.append("| 指标 | 数值 |" if zh else "| Metric | Value |")
         lines.append("|---|---:|")
         lines.append(f"| {'网络总节点数' if zh else 'Population'} | {spec['network_params']['population']:,} |")
@@ -1296,6 +1400,9 @@ def build_sandbox_report(
     # ── 4. 现实里的摩擦与关键回合复盘 (matches Personal Decision Section 4) ──
     lines.append("## 4. 现实里的摩擦与关键回合复盘" if zh else "## 4. Real-world friction & turning points")
     lines.append("")
+    if narr.get("sec4_prose"):
+        lines.append(narr["sec4_prose"])
+        lines.append("")
     if eval_rec and eval_rec.get("scenario_histories"):
         lines.extend([
             "以下摘录为原策略情景中记录的角色出招理由。对照分支的结算结果见第一章。"
@@ -1316,6 +1423,9 @@ def build_sandbox_report(
     # ── 5. 做决定前，先核实什么 (matches Personal Decision Section 5) ──
     lines.append("## 5. 做决定前，先核实什么" if zh else "## 5. Before you decide")
     lines.append("")
+    if narr.get("sec5_prose"):
+        lines.append(narr["sec5_prose"])
+        lines.append("")
     for lim in spec.get("limitations") or []:
         lines.append(f"- {lim}")
     lines.append("")
