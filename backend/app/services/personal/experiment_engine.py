@@ -991,6 +991,32 @@ def build_experiment_report(
         if zh else f"Personal decision: {factor_names} controlled simulation"
     )
 
+    try:
+        from . import narrative_writer as _nw
+    except ImportError:
+        import narrative_writer as _nw  # type: ignore
+    narr = _nw.synthesize_narrative(
+        "experiment",
+        question,
+        {
+            "totals": tot, "stage1_label": s1_lbl, "stage2_label": s2_lbl if has_s2 else None,
+            "factor_tables": [
+                {"label": ft["label"], "rows": [
+                    {"label": r["label"], "candidates": r["candidates"], "stage1_count": r["stage1_count"],
+                     "stage1_rate_pct": round(r["stage1_rate"] * 100, 2), "stage1_share_pct": round(r["stage1_share"] * 100, 1)}
+                    for r in ft["rows"]
+                ]}
+                for ft in results["factor_tables"]
+            ],
+            "top_cells": [{"cell": c["cell"], "stage1_count": c["stage1_count"], "stage1_rate_pct": round(c["stage1_rate"] * 100, 2)} for c in (results.get("cells") or [])[:5]],
+            "bottom_cells": [{"cell": c["cell"], "stage1_count": c["stage1_count"], "stage1_rate_pct": round(c["stage1_rate"] * 100, 2)} for c in (results.get("cells") or [])[-5:]],
+            "sample_reasons": [{"company": r["company"], "persona": r["persona"], "reason": r["reason"]} for r in (results.get("reasons") or [])[:8]],
+            "confounders": spec.get("confounders") or [],
+        },
+        complete_fn,
+        lang=lang,
+    )
+
     lines: List[str] = [f"# {title}", ""]
 
     # ── 1. 结论 (matches Personal Decision Section 1) ──
@@ -998,7 +1024,7 @@ def build_experiment_report(
     lines.append("")
     if zh:
         lines.append(
-            f"这是一次受控模拟实验，不是对现实的预测。本次共生成 **{tot['subjects']:,}** 名虚构样本"
+            f"本次共生成 **{tot['subjects']:,}** 名虚构样本"
             f"（覆盖 **{tot['cells']}** 种变量组合），随机投递 **{tot['applications']:,}** 次，"
             f"由 **{tot['evaluators']}** 个独立虚拟评审（其中 **{tot['llm_ok_evaluators']}/{tot['evaluators']}** "
             f"由独立 AI 评审盲筛完成）分别评审。合计 **{tot['stage1']:,}** 次「{s1_lbl}」"
@@ -1025,8 +1051,14 @@ def build_experiment_report(
     lines.extend(report_section(results, fmt_metric, question=question, complete_fn=complete_fn))
 
     # ── 2. 各维度差在哪 (matches Personal Decision Section 2 + inline grouped_bars charts) ──
+    if narr.get("sec1_prose"):
+        lines.append(narr["sec1_prose"])
+        lines.append("")
     lines.append("## 2. 各维度差在哪" if zh else "## 2. How the factors compare")
     lines.append("")
+    if narr.get("sec2_prose"):
+        lines.append(narr["sec2_prose"])
+        lines.append("")
     lines.append(
         "表里与图里均为各分组在全部随机投递中的真实统计次数与比例。"
         if zh else "Tables and charts below report exact simulated counts and per-application rates."
@@ -1120,6 +1152,9 @@ def build_experiment_report(
     # ── 4. 现实里的摩擦与评审直觉 (matches Personal Decision Section 4) ──
     lines.append("## 4. 现实里的摩擦与评审直觉" if zh else "## 4. Real-world friction & evaluator rationales")
     lines.append("")
+    if narr.get("sec4_prose"):
+        lines.append(narr["sec4_prose"])
+        lines.append("")
     d1 = results["distributions"]["stage1"]
     dist_str = "、".join(f"{k}次: {v}人" for k, v in d1.items()) if zh else ", ".join(f"{k}: {v}" for k, v in d1.items())
     lines.append(
@@ -1143,6 +1178,9 @@ def build_experiment_report(
     # ── 5. 解读前，先核实什么 (matches Personal Decision Section 5) ──
     lines.append("## 5. 解读前，先核实什么" if zh else "## 5. Before drawing conclusions")
     lines.append("")
+    if narr.get("sec5_prose"):
+        lines.append(narr["sec5_prose"])
+        lines.append("")
     if spec.get("confounders"):
         for c in spec["confounders"]:
             lines.append(f"- **重要混杂因素**：{c}" if zh else f"- **Confounder**: {c}")
