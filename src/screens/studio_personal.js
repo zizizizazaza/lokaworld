@@ -29,6 +29,15 @@ export const PERSONAL_STAGES = [
   { slug: 'distill', name: 'Write the Decision', out: 'Conditional conclusion, what reverses it, what-ifs' },
 ];
 
+export const SURVEY_STAGES = [
+  { slug: 'profile', name: 'Confirm the Survey', out: 'Target audience, sample size, and survey inputs' },
+  { slug: 'world', name: 'Map the Context', out: 'Factors that may shape responses' },
+  { slug: 'assume', name: 'Set Up the Sample', out: 'Audience segments and quotas' },
+  { slug: 'simulate', name: 'Collect Responses', out: 'Virtual respondents answer in batches' },
+  { slug: 'lives', name: 'Summarize Results', out: 'Aggregate survey responses across segments' },
+  { slug: 'distill', name: 'Write the Report', out: 'Findings, response excerpts, and methods' },
+];
+
 export const PERSONAL_EXAMPLE = "I'm 38. I've built 4 products and none of them took off. "
   + "I have $40k of savings left and a job offer at $150k a year. "
   + "Should I spend 18 more months on a 5th product, or take the job? "
@@ -494,6 +503,56 @@ function fmtAssumption(k, v, cur) {
   return String(+v);
 }
 
+export function isSurveyRun(P) {
+  return (P.decision?.template || P.card?.template || P.assumptions?.template) === 'survey';
+}
+
+export function surveyAudience(P) {
+  const segments = P.decision?.segments || P.card?.survey?.segments || [];
+  return {
+    segments,
+    respondents: P.decision?.overall?.n ?? P.agents?.respondents,
+  };
+}
+
+export function surveyPanelHtml(P, panel, complete, NS, esc) {
+  const audience = panel === 'population';
+  const { respondents, segments } = surveyAudience(P);
+  const quotes = P.decision?.quotes || [];
+  const currency = P.decision?.currency || P.card?.currency || 'USD';
+  let body;
+  if (audience) {
+    const rows = segments.map((segment) => `
+      <tr><td>${esc(segment.label)}</td><td>${esc(segment.n?.toLocaleString() ?? '—')}</td>
+        <td>${esc(segment.share == null ? '—' : fmtPct(segment.share))}</td></tr>`).join('');
+    body = `<div class="${NS}-mstats">
+        <div class="${NS}-mstat"><b>${esc(respondents?.toLocaleString() ?? '—')}</b><span>responses collected</span></div>
+        <div class="${NS}-mstat"><b>${esc(segments.length || '—')}</b><span>audience segments</span></div>
+      </div>
+      ${rows ? `<table class="${NS}-pr-tbl ${NS}-survey-segments"><thead><tr>
+        <th scope="col">Segment</th><th scope="col">Responses</th><th scope="col">${P.decision?.segments ? 'Sample share' : 'Planned share'}</th>
+      </tr></thead><tbody>${rows}</tbody></table>` : ''}`;
+  } else if (quotes.length) {
+    body = `<ul class="${NS}-survey-quotes">${quotes.map((answer) => {
+      const details = [
+        answer.segment,
+        answer.intent == null ? '' : `Intent ${answer.intent}/5`,
+        answer.wtp == null ? '' : `Willing to pay ${fmtMoney(answer.wtp, currency)}`,
+      ].filter(Boolean);
+      return `<li><blockquote>${esc(answer.quote)}</blockquote>${details.length ? `<p>${esc(details.join(' · '))}</p>` : ''}</li>`;
+    }).join('')}</ul>`;
+  } else {
+    body = `<div class="${NS}-empty"><p>${complete
+      ? 'No response excerpts are available for this run.'
+      : 'Response excerpts appear when the survey is complete.'}</p></div>`;
+  }
+  return `<div class="${NS}-pane">
+      <div class="${NS}-pane-hd"><h2>${audience ? 'Audience' : 'Survey responses'}</h2>
+        <p>${audience ? 'Virtual survey respondents grouped by audience segment.' : 'Selected answers from individual virtual respondents.'}</p></div>
+      ${body}
+    </div>`;
+}
+
 // P = { card, world, assumptions, agents, decision, report } — each filled by
 // its timeline event (or by the restored bundle).
 export function personalRunHtml(P, stageIdx, phase, NS, esc) {
@@ -501,6 +560,7 @@ export function personalRunHtml(P, stageIdx, phase, NS, esc) {
   const card = P.card ? normalizeCard(P.card) : null;
   const cur = (card && card.currency) || 'USD';
   const startup = (card && card.template === 'repeat_attempt') || (P.assumptions && P.assumptions.template === 'repeat_attempt');
+  const survey = isSurveyRun(P);
   const step = (i, title, body) => `
     <section class="${NS}-pr-step is-${st(i)}">
       <header><span class="${NS}-pr-dot"></span><h4>${esc(title)}</h4>
@@ -510,13 +570,13 @@ export function personalRunHtml(P, stageIdx, phase, NS, esc) {
 
   let dec0 = '';
   if (card) {
-    const opts = card.options.filter((o) => o.label).map((o) => `<span class="${NS}-pr-chip k-organization">${esc(o.label)}</span>`).join(`<span class="${NS}-pr-vs">vs</span>`);
+    const opts = survey ? '' : card.options.filter((o) => o.label).map((o) => `<span class="${NS}-pr-chip k-organization">${esc(o.label)}</span>`).join(`<span class="${NS}-pr-vs">vs</span>`);
     const rows = card.inputs.filter((i) => i.value != null && i.value !== '').map((i) => `<div><span>${esc(i.label)}</span><b>${esc(/^money/.test(i.unit) ? fmtMoney(i.value, i.currency || cur) : i.unit === 'ratio' ? fmtPct(i.value) : `${i.value}${unitLabel(i.unit, cur) && !/^money/.test(i.unit) ? ` ${unitLabel(i.unit, cur)}` : ''}`)}</b></div>`).join('');
     const est = card.inputs.filter((i) => i.value == null || i.value === '').map((i) => i.label);
-    dec0 = `<div class="${NS}-pr-chips">${opts}</div>
+    dec0 = `${survey ? '' : `<div class="${NS}-pr-chips">${opts}</div>`}
       ${rows ? `<div class="${NS}-pr-kv">${rows}</div>` : ''}
       ${est.length ? `<p class="${NS}-pr-note">Not given — the model estimates: ${esc(est.join(', '))}.</p>` : ''}
-      <p class="${NS}-pr-note">Judged on: ${esc(card.dimensions.map((d) => `${d.label} (×${d.weight}${d.better === 'lower' ? ', lower is better' : ''})`).join(' · '))}</p>`;
+      ${survey ? '' : `<p class="${NS}-pr-note">Judged on: ${esc(card.dimensions.map((d) => `${d.label} (×${d.weight}${d.better === 'lower' ? ', lower is better' : ''})`).join(' · '))}</p>`}`;
   }
 
   let world = '';
@@ -529,7 +589,9 @@ export function personalRunHtml(P, stageIdx, phase, NS, esc) {
 
   let assm = '';
   const A = P.assumptions;
-  if (A && A.params) {
+  if (survey && A) {
+    assm = `<p>The sample is allocated by audience segment. See the <b>Audience</b> tab for the breakdown.</p>`;
+  } else if (A && A.params) {
     const rows = Object.entries(A.params).map(([k, v]) => {
       const label = startup ? (ASSUMPTION_LABELS[k] || k) : (v.label || k);
       const f = (x) => (startup ? fmtAssumption(k, x, cur) : fmtParam(v.kind, x, cur, v.currency));
@@ -544,7 +606,17 @@ export function personalRunHtml(P, stageIdx, phase, NS, esc) {
 
   let ag = '';
   const G = P.agents || {};
-  if (G.total || G.done) {
+  if (survey) {
+    const { respondents, segments } = surveyAudience(P);
+    if (respondents != null || G.done || G.total) {
+      const batches = G.done ? G.calls : G.total ? `${G.round ?? 0} / ${G.total}` : null;
+      ag = `<div class="${NS}-pr-kpis">
+          ${respondents != null ? `<div><b>${esc(respondents.toLocaleString())}</b><span>responses collected</span></div>` : ''}
+          ${segments.length ? `<div><b>${esc(segments.length)}</b><span>audience segments</span></div>` : ''}
+          ${batches != null ? `<div><b>${esc(batches)}</b><span>response batches</span></div>` : ''}
+        </div>`;
+    }
+  } else if (G.total || G.done) {
     const head = `<div class="${NS}-pr-kpis">
         <div><b>${esc(String(G.agents || G.spawned || '—'))}</b><span>agents</span></div>
         <div><b>${esc(G.done ? String(G.rounds || G.total || '—') : `${G.round || 0} / ${G.total || '—'}`)}</b><span>${G.done ? 'rounds' : 'round'}</span></div>
@@ -681,12 +753,12 @@ export function personalRunHtml(P, stageIdx, phase, NS, esc) {
       <p class="${NS}-pr-note">The full report is in the <b>Report</b> tab.</p>` : '';
 
   return `<div class="${NS}-pr">
-      ${step(0, 'The decision', dec0)}
-      ${step(1, 'Their world', world)}
-      ${step(2, startup ? 'Assumptions' : 'Decision model', assm)}
-      ${step(3, 'Agents play it out', ag)}
-      ${step(4, 'Parallel lives', dec)}
-      ${step(5, 'Decision report', rep)}
+      ${step(0, survey ? 'Survey setup' : 'The decision', dec0)}
+      ${step(1, survey ? 'Survey context' : 'Their world', world)}
+      ${step(2, survey ? 'Sample design' : startup ? 'Assumptions' : 'Decision model', assm)}
+      ${step(3, survey ? 'Response collection' : 'Agents play it out', ag)}
+      ${step(4, survey ? 'Survey results' : 'Parallel lives', dec)}
+      ${step(5, survey ? 'Survey report' : 'Decision report', rep)}
     </div>`;
 }
 
@@ -725,7 +797,10 @@ export function personalFromBundle(decision) {
   if (r.template === 'experiment') {
     dec = { template: 'experiment', totals: r.totals || {}, factors: (r.factor_tables || []).map((f) => ({ id: f.factor_id, label: f.label })) };
   } else if (r.template === 'survey') {
-    dec = { template: 'survey', overall: r.overall || {}, optimal_price: r.optimal_price, currency: (r.spec || {}).currency || 'CNY' };
+    dec = { template: 'survey', overall: r.overall || {}, optimal_price: r.optimal_price,
+      currency: r.spec?.currency || card?.currency, segments: r.segments,
+      quotes: (r.quotes || []).filter((answer) => answer.quote) };
+    if (ag) agents.respondents = ag.stats?.total_respondents ?? ag.responses?.length;
   } else if (r.template === 'sandbox') {
     dec = { template: 'sandbox', submode: r.submode, kpis: r.kpis || {}, currency: (r.spec || {}).currency || 'CNY' };
   } else if (r.template === 'generic') {
@@ -745,6 +820,13 @@ export function personalFromBundle(decision) {
 }
 
 export const PERSONAL_CSS = `
+  .st-survey-segments th{text-align:left; font-weight:600; padding:.5rem .3rem; border-bottom:1px solid var(--st-line);}
+  .st-survey-segments th:not(:first-child), .st-survey-segments td:not(:first-child){text-align:right;}
+  .st-survey-segments td{padding:.55rem .3rem; overflow-wrap:anywhere;}
+  .st-survey-quotes{list-style:none; margin:0; padding:0; max-width:70ch;}
+  .st-survey-quotes li{border-top:1px solid var(--st-line); padding:.85rem 0; overflow-wrap:anywhere;}
+  .st-survey-quotes blockquote{margin:0; color:var(--st-ink); font-size:.88rem; line-height:1.55;}
+  .st-survey-quotes p{margin:.35rem 0 0; color:var(--st-mut); font-size:.77rem;}
   .st-pf-router{background:rgba(42,91,215,0.045); border:1px solid rgba(42,91,215,0.18); border-radius:10px; padding:.55rem .7rem; margin-bottom:.7rem; display:flex; flex-direction:column; gap:.4rem;}
   .st-pf-router-top{display:flex; align-items:center; justify-content:space-between; gap:.5rem; font-size:.73rem; color:var(--st-mut);}
   .st-pf-router-top em{font-style:normal; font-size:.71rem; color:var(--st-accent); font-weight:600; background:rgba(42,91,215,0.09); padding:.12rem .45rem; border-radius:999px;}

@@ -23,9 +23,9 @@ import {
   fetchRunTimeline, cancelWorkflowRun,
 } from '../lib/workflow_client.js';
 import {
-  PERSONAL_STAGES, PERSONAL_EXAMPLE, PERSONAL_EXAMPLES, PERSONAL_EXAMPLE_CARDS, PERSONAL_CSS, emptyPersonal, personalBlocking,
+  PERSONAL_STAGES, SURVEY_STAGES, PERSONAL_EXAMPLE, PERSONAL_EXAMPLES, PERSONAL_EXAMPLE_CARDS, PERSONAL_CSS, emptyPersonal, personalBlocking,
   personalPayload, variantPresets, personalCardHtml, personalRunHtml, personalFromBundle,
-  normalizeCard, inputParsed, simEstimate, fmtPct, fmtMoney, fmtParam,
+  normalizeCard, inputParsed, simEstimate, fmtPct, fmtMoney, fmtParam, isSurveyRun, surveyAudience, surveyPanelHtml,
 } from './studio_personal.js';
 import { renderInlineChart, CHART_TITLES, hasChartData, renderExhibit } from '../components/inline-charts.js';
 import { buildReportChatPayload, streamReportChat } from '../lib/report_chat.js';
@@ -1335,7 +1335,9 @@ export function createStudio(onExit, onProfile) {
       case 'self_world_built': {
         LIVE.personal.world = d;
         const n = (d.nodes || []).filter((x) => x.kind !== 'self').length;
-        bubble('sys', `✓ Mapped the person's world — ${n} people, organisations and forces around the decision.`);
+        bubble('sys', isSurveyRun(LIVE.personal)
+          ? '✓ Mapped the context that may shape survey responses.'
+          : `✓ Mapped the person's world — ${n} people, organisations and forces around the decision.`);
         bumpPersonal(2);
         break;
       }
@@ -2787,7 +2789,7 @@ export function createStudio(onExit, onProfile) {
     const S5 = SIM.step5_distill_the_insights;
     const headline = isReal
       ? (isPersonal()
-        ? `${personalLives()} simulated lives · ${(state.realReport.sections || []).length} sections`
+        ? `${isSurveyRun(LIVE.personal) ? surveySampleLabel() : `${personalLives()} simulated lives`} · ${(state.realReport.sections || []).length} sections`
         : `${agentTotalNow()} agents · ${totalRoundsNow()} rounds · ${(state.realReport.sections || []).length} sections`)
       : S5.stat_strip.slice(0, 3).map((s) => `${s.label} ${s.value}`).join(' · ');
     const row = document.createElement('div');
@@ -3206,6 +3208,14 @@ export function createStudio(onExit, onProfile) {
   function personalModels() {
     const e = ((LIVE.personal || {}).decision || {}).ensemble;
     return e && e.n > 1 ? ` across ${e.n} independently built models` : '';
+  }
+  function surveySampleLabel() {
+    const { respondents } = surveyAudience(LIVE.personal);
+    return respondents == null ? 'Synthetic audience survey'
+      : `${respondents.toLocaleString()} synthetic respondent${respondents === 1 ? '' : 's'}`;
+  }
+  function surveyDoneMessage() {
+    return `Survey complete · <strong>${_esc(surveySampleLabel())}</strong>. See the <strong>Audience</strong> and <strong>Responses</strong> tabs for the breakdown and excerpts.`;
   }
   function setSimKind(kind) {
     state.simKind = kind === 'personal' ? 'personal' : 'economic';
@@ -4592,7 +4602,8 @@ export function createStudio(onExit, onProfile) {
     if (state.phase === 'report') return;
     state.stageIdx = Math.max(state.stageIdx, i);
     updateProgressHeader();
-    if (state.simStarted && state.tab === 'run') renderWork();
+    if (state.simStarted && (state.tab === 'run'
+      || (isSurveyRun(LIVE.personal) && (state.tab === 'population' || state.tab === 'record')))) renderWork();
   }
   function renderPersonalRunWork() {
     teardownKG();
@@ -4624,8 +4635,8 @@ export function createStudio(onExit, onProfile) {
       doneMsg = `Ran <strong>${agentTotalNow()} agents</strong> across ${totalRoundsNow()} rounds. The report is open on the right — their debates are in the <strong>Discussion</strong> tab.`;
     } else if (pTmpl === 'experiment') {
       doneMsg = 'Controlled experiment complete. The report with factor breakdowns, charts and appendix is open on the right.';
-    } else if (pTmpl === 'survey') {
-      doneMsg = 'Synthetic audience survey complete. The report with segment breakdowns, price elasticity and verbatim quotes is open on the right.';
+    } else if (isSurveyRun(LIVE.personal)) {
+      doneMsg = surveyDoneMessage();
     } else if (pTmpl === 'sandbox') {
       doneMsg = 'Multi-round interactive sandbox complete. The report with round trajectories, scorecard and actor logs is open on the right.';
     } else {
@@ -4936,17 +4947,18 @@ export function createStudio(onExit, onProfile) {
   }
 
   function progressSummary() {
-    const N = STAGES.length;
+    const stages = isPersonal() && isSurveyRun(LIVE.personal) ? SURVEY_STAGES : STAGES;
+    const N = stages.length;
     if (state.phase === 'report') return { title: `Task Progress ${N}/${N}`, sub: 'Run complete' };
     if (state.phase === 'simulating') {
-      const s = STAGES[Math.min(state.stageIdx, N - 1)];
+      const s = stages[Math.min(state.stageIdx, N - 1)];
       return { title: `Task Progress ${state.stageIdx}/${N}`, sub: `Stage ${Math.min(state.stageIdx + 1, N)}: ${s.name} — ${s.out}` };
     }
-    if (!state.ready) return { title: `Task Progress 0/${N}`, sub: `Stage 1: ${STAGES[0].name} — ${state.analyzing ? 'analyzing your scenario…' : 'ready to start'}` };
+    if (!state.ready) return { title: `Task Progress 0/${N}`, sub: `Stage 1: ${stages[0].name} — ${state.analyzing ? 'analyzing your scenario…' : 'ready to start'}` };
     if (state.setupStep === 0) return { title: `Task Progress 0/${N}`, sub: 'Setup: Configuration — confirm the analysis parameters' };
     if (state.setupStep === 3) return { title: `Task Progress 0/${N}`, sub: 'Setup: Your Perspective — choose who this report is written for' };
     const done = Math.max(0, state.setupStep - 1);
-    const s = STAGES[Math.min(done, N - 1)];
+    const s = stages[Math.min(done, N - 1)];
     return { title: `Task Progress ${done}/${N}`, sub: `Stage ${Math.max(1, state.setupStep)}: ${s.name} — ${s.out}` };
   }
 
@@ -4981,8 +4993,9 @@ export function createStudio(onExit, onProfile) {
     // Personal runs: the step-by-step Run panel plus the agents (Population)
     // and their exchanges (Discussion). No graph / observatory / config —
     // those would fall back to the demo's mock data.
+    const survey = isPersonal() && isSurveyRun(LIVE.personal);
     const t = isPersonal()
-      ? [{ k: 'run', label: 'Run' }, { k: 'population', label: 'Agents' }, { k: 'record', label: 'Discussion' }]
+      ? [{ k: 'run', label: 'Run' }, { k: 'population', label: survey ? 'Audience' : 'Agents' }, { k: 'record', label: survey ? 'Responses' : 'Discussion' }]
       : TABS.slice();
     if (state.reportOpened) t.push({ k: 'report', label: 'Report' });
     return t;
@@ -5016,6 +5029,7 @@ export function createStudio(onExit, onProfile) {
 
   function progressHtml() {
     const { title, sub } = progressSummary();
+    const stages = isPersonal() && isSurveyRun(LIVE.personal) ? SURVEY_STAGES : STAGES;
     return `
       <div class="${NS}-prog">
         <button type="button" class="${NS}-prog-sum" id="${NS}-prog-toggle" aria-expanded="false">
@@ -5024,7 +5038,7 @@ export function createStudio(onExit, onProfile) {
           <i class="${NS}-prog-chev">⌄</i>
         </button>
         <div class="${NS}-prog-drop" id="${NS}-prog-drop">
-          ${STAGES.map((s, i) => `
+          ${stages.map((s, i) => `
             <div class="${NS}-prog-row ${NS}-prog-row--${stageStatus(i)}">
               <span class="${NS}-prog-mark">${stageStatus(i) === 'done' ? '✓' : ''}</span>
               <div class="${NS}-prog-body">
@@ -5103,6 +5117,14 @@ export function createStudio(onExit, onProfile) {
     if (!state.simStarted) return renderScenarioWork();
     if (isPersonal()) {
       if (state.tab === 'report') return renderReportWork();
+      if (isSurveyRun(LIVE.personal) && (state.tab === 'population' || state.tab === 'record')) {
+        teardownKG();
+        work.innerHTML = workHeaderHtml()
+          + surveyPanelHtml(LIVE.personal, state.tab, state.phase === 'report', NS, _esc);
+        wireProgress();
+        wireTabs();
+        return;
+      }
       if (state.tab === 'population') return renderPopulationWork();
       if (state.tab === 'record') return renderRecordWork();
       return renderPersonalRunWork();
@@ -6239,7 +6261,8 @@ export function createStudio(onExit, onProfile) {
         if (state.realReport) LIVE.personal.report = { title: state.realReport.title, summary: state.realReport.subtitle };
         // Agents + their exchanges (v2 runs) → Agents / Discussion tabs.
         const ag = (bundle.decision || {}).agents;
-        if (ag) {
+        const survey = isSurveyRun(LIVE.personal);
+        if (ag && !survey) {
           LIVE.agents = (ag.roster || []).map((r) => ({ ...mapAgentEvent(r), is_core: !!r.is_core }));
           LIVE.agentTotal = LIVE.agents.length;
           LIVE.totalRounds = (ag.config || {}).rounds || 0;
@@ -6256,9 +6279,11 @@ export function createStudio(onExit, onProfile) {
         askSlot.innerHTML = '';
         input.value = '';
         input.style.height = 'auto';
-        bubble('sys', 'Restored this decision simulation — everything below is the saved record of the run.');
+        bubble('sys', survey ? 'Restored this survey and its saved results.'
+          : 'Restored this decision simulation — everything below is the saved record of the run.');
         if (state.scenario) bubble('user', _esc(state.scenario));
-        bubble('sys', ag
+        if (survey) bubble('sys', surveyDoneMessage());
+        else bubble('sys', ag
           ? `${LIVE.agents.length} agents played the decision out round by round, then <strong>${personalLives()} parallel lives</strong>${personalModels()} were simulated for each option and what-if. Step-by-step numbers: <strong>Run</strong> · the agents: <strong>Agents</strong> · what they said: <strong>Discussion</strong>.`
           : `Simulated <strong>${personalLives()} parallel lives</strong>${personalModels()} for the decision and each what-if. The step-by-step numbers are in the <strong>Run</strong> tab.`);
         recordReport();
@@ -6477,6 +6502,15 @@ export function createStudio(onExit, onProfile) {
       const bundle = await fetchProjectData(pid);
       if (!sessionAlive(tok)) return;   // navigated to another session while loading
       const { graph, hasReport } = applyBundle(bundle, pid);
+      // The live event carries totals only. The saved result adds segment counts and quotes.
+      if (isPersonal() && LIVE.projectId === pid && LIVE.stopped && bundle?.decision?.results?.template === 'survey') {
+        const saved = personalFromBundle(bundle.decision);
+        LIVE.personal = { ...saved, report: LIVE.personal.report || (hasReport ? {
+          title: state.realReport.title, summary: state.realReport.subtitle,
+        } : null) };
+        if (state.simStarted) renderWork();
+        return;
+      }
       // Re-render the currently-open output tab if it now has real data.
       if (state.simStarted && ((state.tab === 'graph' && graph) || (state.tab === 'report' && hasReport))) {
         renderWork();
