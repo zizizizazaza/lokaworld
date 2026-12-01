@@ -600,6 +600,8 @@ def plan_personal_dag(question: str, *, mode: RunMode = "sandbox",
     as a macro simulation. Built directly with model_validate, so none of the
     economic post-processing (_prepend_build_world, Zep stage pruning) applies.
     agent_count / max_rounds are schema placeholders — nothing reads them."""
+    from .personal.decision_model import clamp_sim
+
     nodes = [
         {"id": "self_world", "name": "Build the person's world", "type": "tool",
          "tool": "self_world_building", "est_minutes": 1, "produces": ["self_world"],
@@ -631,7 +633,7 @@ def plan_personal_dag(question: str, *, mode: RunMode = "sandbox",
         "workflow_id": _new_workflow_id(),
         "question": question,
         "mode": mode,
-        "agent_count": max(5, min(200, int(sim.get("agents") or 50))),
+        "agent_count": clamp_sim(sim)["agents"],
         "max_rounds": max(1, min(8, int(sim.get("rounds") or 6))),
         "sim_kind": "personal",
         "personal_profile": personal_profile or None,

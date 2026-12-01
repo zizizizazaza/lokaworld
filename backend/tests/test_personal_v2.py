@@ -340,7 +340,7 @@ def test_intake_horizon_rule_and_dimension_direction_survive_normalize():
                               "sim": {"agents": 999, "rounds": 0}}, Q)
     assert card["inputs"][0]["value"] == 0.4 and card["inputs"][0]["unit"] == "ratio"
     assert card["dimensions"][0]["better"] == "lower"
-    assert card["sim"] == {"agents": 200, "rounds": 3, "storylines": 3, "models": dm.ensemble_size()}
+    assert card["sim"] == {"agents": 500, "rounds": 3, "storylines": 3, "models": dm.ensemble_size()}
 
 
 # ─────────────────────────────────────────────────────────── agent layer ──

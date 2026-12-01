@@ -104,7 +104,7 @@ export const PROFILE_FIELDS = [
 ];
 const V1_REQUIRED = ['prior_failures', 'savings', 'offer_salary', 'attempt_months'];
 const CJK = /[一-鿿]/;
-const SIM_BOUNDS = { agents: [5, 200], rounds: [3, 8], storylines: [1, 4], models: [1, 10] };
+const SIM_BOUNDS = { agents: [5, 500], rounds: [3, 8], storylines: [1, 4], models: [1, 10] };
 const SIM_DEFAULT = { agents: 50, rounds: 6, storylines: 3, models: 3 };
 
 // A v1 profile-info object (bare startup profile) → the v2 card shape.
