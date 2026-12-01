@@ -1009,18 +1009,44 @@ __CSS_VARS__
   .ps-photo-fallback {
     width: 100%;
     height: 100%;
+    padding: 34px;
     display: flex;
-    align-items: center;
-    justify-content: center;
-    background: radial-gradient(circle at 30% 30%, var(--accent-soft), transparent 68%), var(--surface);
+    flex-direction: column;
+    justify-content: space-between;
+    background:
+      radial-gradient(420px 300px at 85% 18%, var(--accent-soft), transparent 72%),
+      linear-gradient(145deg, var(--surface-strong) 0%, var(--bg) 100%);
     position: relative;
+    overflow: hidden;
   }
-  .ps-photo-fallback-ring {
-    width: 220px;
-    height: 220px;
-    border-radius: 50%;
-    border: 2px dashed var(--accent);
-    opacity: 0.45;
+  .ps-fb-num {
+    font-family: "Inter", sans-serif;
+    font-size: 132px;
+    font-weight: 900;
+    line-height: 0.9;
+    color: var(--accent);
+    opacity: 0.18;
+    letter-spacing: -0.04em;
+  }
+  .ps-fb-bars {
+    display: flex;
+    align-items: flex-end;
+    gap: 12px;
+    height: 120px;
+  }
+  .ps-fb-bars span {
+    flex: 1;
+    border-radius: 6px 6px 2px 2px;
+    background: var(--accent);
+    opacity: 0.82;
+  }
+  .ps-fb-tag {
+    font-family: "Inter", "Noto Sans CJK SC", sans-serif;
+    font-size: 13px;
+    font-weight: 700;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--text-muted);
   }
   .ps-credit {
     position: absolute;
@@ -1718,7 +1744,17 @@ function renderScene(sc) {
            ${sc._photo_credit ? `<div class="ps-credit">${esc(sc._photo_credit)}</div>` : ''}
          </div>`
       : `<div class="ps-photo-frame anim" data-d="0.04">
-           <div class="ps-photo-fallback"><div class="ps-photo-fallback-ring"></div></div>
+           <div class="ps-photo-fallback">
+             <div class="ps-fb-tag">${esc(DATA.brand || 'LOKA WORLD')} · ${esc(sc.badge || 'BRIEF')}</div>
+             <div class="ps-fb-num">01</div>
+             <div class="ps-fb-bars">
+               <span style="height:42%;opacity:0.35"></span>
+               <span style="height:68%;opacity:0.55"></span>
+               <span style="height:92%;opacity:0.88"></span>
+               <span style="height:58%;opacity:0.45"></span>
+               <span style="height:78%;opacity:0.65"></span>
+             </div>
+           </div>
          </div>`;
     const copyHtml = `
       <div class="ps-copy">
@@ -2104,6 +2140,7 @@ def generate_report_video(project_dir: Path, *, force: bool = False,
         "title": sb["title"],
         "lang": sb.get("lang") or "zh",
         "theme": sb.get("theme") or DEFAULT_THEME,
+        "assets": hydrated_sb.get("_assets_summary") or {},
         "duration_s": total_dur,
         "scenes": len(sb["scenes"]),
         "size_bytes": out_mp4.stat().st_size,

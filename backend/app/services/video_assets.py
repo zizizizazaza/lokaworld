@@ -479,6 +479,53 @@ def _fetch_wikimedia(query: str) -> Optional[Tuple[bytes, str]]:
     return None
 
 
+def _fetch_wikipedia_pageimage(query: str) -> Optional[Tuple[bytes, str]]:
+    """Zero-key curated hero photography via Wikipedia pageimages API."""
+    try:
+        r = requests.get(
+            "https://en.wikipedia.org/w/api.php",
+            params={
+                "action": "query",
+                "generator": "search",
+                "gsrsearch": query,
+                "gsrlimit": "6",
+                "prop": "pageimages",
+                "pithumbsize": "1280",
+                "format": "json",
+            },
+            headers={"User-Agent": _UA},
+            timeout=10,
+        )
+        if r.status_code != 200:
+            return None
+        pages = (r.json().get("query") or {}).get("pages") or {}
+        candidates: List[Tuple[float, str, str]] = []
+        skip = (".svg", "logo", "icon", "flag", "map", "diagram", "chart")
+        for page in pages.values():
+            thumb = page.get("thumbnail") or {}
+            src = str(thumb.get("source") or "")
+            if not src or any(s in src.lower() for s in skip):
+                continue
+            w = int(thumb.get("width") or 0)
+            h = int(thumb.get("height") or 0)
+            if w < 500 or h < 320:
+                continue
+            aspect = w / max(1, h)
+            if aspect < 1.0:
+                continue
+            score = 10.0 - abs(aspect - 1.5) * 3.0 + min(3.0, w / 1000.0)
+            title = str(page.get("title") or "Wikipedia").strip()[:28]
+            candidates.append((score, src, f"Wiki · {title}"))
+        candidates.sort(key=lambda x: x[0], reverse=True)
+        for _, url, credit in candidates[:3]:
+            img_r = requests.get(url, headers={"User-Agent": _UA}, timeout=12)
+            if img_r.status_code == 200 and len(img_r.content) > 8000:
+                return img_r.content, credit
+    except Exception as e:
+        logger.debug(f"video_assets: wikipedia pageimage failed for {query!r}: {e}")
+    return None
+
+
 def _fetch_openverse(query: str) -> Optional[Tuple[bytes, str]]:
     """Zero-key free photography via Openverse (Flickr / WordPress / CC photos)."""
     try:
@@ -568,6 +615,8 @@ def fetch_stock_photo(query: str, cache_dir: Path) -> Optional[Dict[str, str]]:
             res = _fetch_unsplash(vq, unsplash_key)
         if res is None:
             res = _fetch_openverse(vq)
+        if res is None:
+            res = _fetch_wikipedia_pageimage(vq)
         if res is None:
             res = _fetch_wikimedia(vq)
         if res is not None:
@@ -806,6 +855,8 @@ def hydrate_storyboard_assets(
 
     # Limit expensive 3D prop calls to at most 3 unique props per video
     props_generated = 0
+    photos_loaded = 0
+    photo_misses: List[str] = []
     for idx, sc in enumerate(scenes):
         if progress_cb:
             pct = 18 + int(10 * (idx + 1) / total)
@@ -817,6 +868,9 @@ def hydrate_storyboard_assets(
             if ph:
                 sc["_photo_uri"] = ph["data_uri"]
                 sc["_photo_credit"] = ph["credit"]
+                photos_loaded += 1
+            else:
+                photo_misses.append(photo_q)
 
         prop_p = str(sc.get("prop_prompt") or "").strip()
         if prop_p and props_generated < 3 and sc.get("type") in ("prop_spotlight", "photo_split", "icon_card", "hero_stat"):
@@ -825,4 +879,9 @@ def hydrate_storyboard_assets(
                 sc["_prop_uri"] = prop_uri
                 props_generated += 1
 
+    sb["_assets_summary"] = {
+        "photos_loaded": photos_loaded,
+        "props_loaded": props_generated,
+        "photo_misses": photo_misses[:4],
+    }
     return sb
