@@ -764,68 +764,63 @@ def build_survey_report(
     opt_p = results.get("optimal_price")
 
     title = (
-        f"合成受众调研报告：{spec['title']}"
-        if zh else f"Synthetic Audience Survey: {spec['title']}"
+        f"个人决策推演：{spec['title']}"
+        if zh else f"Personal decision: {spec['title']}"
     )
     lines: List[str] = [f"# {title}", ""]
 
-    # Executive callout
+    # ── 1. 结论 (matches Personal Decision Section 1 — never place content before ## 1.) ──
     best_seg = segs[0] if segs else None
     worst_seg = segs[-1] if len(segs) > 1 else None
+    top_concern = (results.get("concerns") or [None])[0]
+    lines.append("## 1. 结论" if zh else "## 1. Verdict")
+    lines.append("")
     if zh:
         verdict = (
-            f"本次分层抽样 **{ov['n']:,} 名**虚拟受访者（独立 AI 画像作答 **{ov['llm_ok']}/{ov['n']}** 人），"
-            f"总体明确购买/支持意愿（4–5分）为 **{_pct(ov['intent_rate'])}**（均分 **{ov['mean_score']:.2f}/5.0**）。"
+            f"这是一次合成受众调研模拟，不是对真实大盘的精确预测。本次按目标人群配额分层抽样 **{ov['n']:,} 名**虚拟受访者"
+            f"（其中 **{ov['llm_ok']}/{ov['n']}** 人由独立 AI 画像实时作答），总体明确购买/支持意愿（4–5分）为 **{_pct(ov['intent_rate'])}**"
+            f"（综合均分 **{ov['mean_score']:.2f}/5.0**）。以下所有统计均由虚拟样本回复直接计算，未做编造。"
         )
-        if ov.get("median_wtp") is not None:
-            verdict += f" 样本中位最高愿付价格（WTP）为 **{_fmt_price(ov['median_wtp'], cur)}**"
-            if opt_p:
-                verdict += f"，在测试价位中 **{_fmt_price(opt_p['price'], cur)}** 对应每百人预期营收最高（{_fmt_price(opt_p['rev_per_100'], cur)}，转化率 {_pct(opt_p['demand_rate'])}）。"
-            else:
-                verdict += "。"
-        if best_seg and worst_seg:
-            verdict += f" 细分人群分化明显：**{best_seg['label']}**意愿最高（{_pct(best_seg['intent_rate'])}），**{worst_seg['label']}**最低（{_pct(worst_seg['intent_rate'])}）。"
     else:
         verdict = (
+            f"This is a synthetic audience survey simulation, not a real-world forecast. "
             f"Across **{ov['n']:,} stratified synthetic respondents** (**{ov['llm_ok']}/{ov['n']}** live AI persona responses), "
             f"overall positive purchase/support intent (4–5/5) is **{_pct(ov['intent_rate'])}** (mean **{ov['mean_score']:.2f}/5.0**)."
         )
-        if ov.get("median_wtp") is not None:
-            verdict += f" Median willingness-to-pay (WTP) is **{_fmt_price(ov['median_wtp'], cur)}**"
-            if opt_p:
-                verdict += f", with revenue-maximizing price at **{_fmt_price(opt_p['price'], cur)}** ({_pct(opt_p['demand_rate'])} demand)."
-            else:
-                verdict += "."
-    lines.append(f"> {verdict}")
+    lines.append(verdict)
     lines.append("")
 
-    # Section 1: Overall KPIs
-    lines.append("## 1. 总体意愿分布与核心指标" if zh else "## 1. Headline Metrics & Intent Distribution")
-    lines.append("")
     if zh:
-        lines.append("| 核心指标 | 实测结果 | 口径说明 |")
-        lines.append("|---|---:|---|")
-        lines.append(f"| 有效虚拟样本量 | {ov['n']:,} 人 | 按目标人群配额分层抽样 |")
-        lines.append(f"| 明确愿意购买/支持（4–5分） | {_pct(ov['intent_rate'])} | 强烈愿意（5分）占 {_pct(ov['strong_intent_rate'])} |")
-        lines.append(f"| 综合意愿均分 | {ov['mean_score']:.2f} / 5.0 | 1=绝不考虑，5=非常愿意 |")
         if ov.get("median_wtp") is not None:
-            lines.append(f"| 最高愿付价格中位数 (Median WTP) | {_fmt_price(ov['median_wtp'], cur)} | 均值 {_fmt_price(ov['mean_wtp'], cur)} |")
-        if opt_p:
-            lines.append(f"| 收入最优测试定价 | {_fmt_price(opt_p['price'], cur)} | 预期转化 {_pct(opt_p['demand_rate'])}，每百人营收 {_fmt_price(opt_p['rev_per_100'], cur)} |")
+            wtp_line = f"- **愿付价格与最优定价**：样本中位最高愿付价（WTP）为 **{_fmt_price(ov['median_wtp'], cur)}**（均值 {_fmt_price(ov['mean_wtp'], cur)}）"
+            if opt_p:
+                wtp_line += f"；在测试价位中 **{_fmt_price(opt_p['price'], cur)}** 对应每百人预期营收最高（{_fmt_price(opt_p['rev_per_100'], cur)}，转化率 {_pct(opt_p['demand_rate'])}）。"
+            else:
+                wtp_line += "。"
+            lines.append(wtp_line)
+        if best_seg and worst_seg:
+            lines.append(
+                f"- **人群分化**：**{best_seg['label']}**意愿最高（{_pct(best_seg['intent_rate'])}，均分 {best_seg['mean_score']:.2f}），"
+                f"**{worst_seg['label']}**最低（{_pct(worst_seg['intent_rate'])}，均分 {worst_seg['mean_score']:.2f}）。"
+            )
+        if top_concern:
+            lines.append(f"- **最大阻力**：排在第一位的顾虑是「**{top_concern['label']}**」（占全部受访者的 {_pct(top_concern['share'])}）。")
     else:
-        lines.append("| Metric | Result | Notes |")
-        lines.append("|---|---:|---|")
-        lines.append(f"| Sample size | {ov['n']:,} | Stratified by target segments |")
-        lines.append(f"| Positive intent (4–5/5) | {_pct(ov['intent_rate'])} | Strong intent (5/5): {_pct(ov['strong_intent_rate'])} |")
-        lines.append(f"| Mean intent score | {ov['mean_score']:.2f} / 5.0 | 1=definitely not, 5=definitely yes |")
         if ov.get("median_wtp") is not None:
-            lines.append(f"| Median WTP | {_fmt_price(ov['median_wtp'], cur)} | Mean: {_fmt_price(ov['mean_wtp'], cur)} |")
-        if opt_p:
-            lines.append(f"| Revenue-optimal price | {_fmt_price(opt_p['price'], cur)} | {_pct(opt_p['demand_rate'])} demand, {_fmt_price(opt_p['rev_per_100'], cur)} / 100 users |")
+            wtp_line = f"- **Pricing & WTP**: Median WTP is **{_fmt_price(ov['median_wtp'], cur)}** (mean {_fmt_price(ov['mean_wtp'], cur)})"
+            if opt_p:
+                wtp_line += f"; revenue-optimal test price is **{_fmt_price(opt_p['price'], cur)}** ({_pct(opt_p['demand_rate'])} demand)."
+            else:
+                wtp_line += "."
+            lines.append(wtp_line)
+        if best_seg and worst_seg:
+            lines.append(f"- **Segment spread**: **{best_seg['label']}** leads ({_pct(best_seg['intent_rate'])}) vs **{worst_seg['label']}** ({_pct(worst_seg['intent_rate'])}).")
+        if top_concern:
+            lines.append(f"- **Top objection**: **{top_concern['label']}** ({_pct(top_concern['share'])} of respondents).")
     lines.append("")
 
-    # Section 2: Segment comparison + grouped_bars chart
-    lines.append("## 2. 不同细分人群表现对比" if zh else "## 2. Breakdown by Audience Segment")
+    # ── 2. 各维度差在哪 (matches Personal Decision Section 2) ──
+    lines.append("## 2. 各人群差在哪" if zh else "## 2. How audience segments compare")
     lines.append("")
     if zh:
         lines.append("| 人群细分 | 样本数 | 购买/支持意愿率 | 意愿均分 | 中位愿付价 (WTP) | 首要顾虑 |")
@@ -854,9 +849,9 @@ def build_survey_report(
         }))
         lines.append("")
 
-    # Section 3: Price elasticity curve (if applicable) or Concerns distribution
+    # ── 3. 什么定价最划算 / 意愿分布 (matches Personal Decision Section 3) ──
     if pcurve:
-        lines.append("## 3. 价格弹性与最优定价曲线" if zh else "## 3. Price Elasticity & Optimal Pricing Curve")
+        lines.append("## 3. 什么定价最划算（价格弹性）" if zh else "## 3. Where pricing clears (Price Elasticity)")
         lines.append("")
         if zh:
             lines.append("| 测试定价 | 愿意购买人数 | 需求转化率 | 每百人预期营收 |")
@@ -892,8 +887,8 @@ def build_survey_report(
         }))
         lines.append("")
 
-    # Section 4: Top concerns, appeals, and verbatim quotes
-    lines.append("## 4. 核心顾虑、卖点与受访者原声" if zh else "## 4. Top Objections, Appeals & Verbatim Quotes")
+    # ── 4. 现实里的摩擦与受访者原声 (matches Personal Decision Section 4) ──
+    lines.append("## 4. 现实里的摩擦与受访者原声" if zh else "## 4. Real-world friction & respondent quotes")
     lines.append("")
     concerns = results.get("concerns") or []
     appeals = results.get("appeals") or []
@@ -922,8 +917,8 @@ def build_survey_report(
             lines.append(f"- **`#{q['id']}` {q['name']}（{q['segment']} · {q['intent']}/5分{wtp_s}）**：\"{q['quote']}\"")
         lines.append("")
 
-    # Section 5: Actionable recommendations & limitations
-    lines.append("## 5. 决策建议与调研边界" if zh else "## 5. Recommendations & Methodology Limits")
+    # ── 5. 做决定前，先核实什么 (matches Personal Decision Section 5) ──
+    lines.append("## 5. 做决定前，先核实什么" if zh else "## 5. Before you decide")
     lines.append("")
     if best_seg:
         lines.append(

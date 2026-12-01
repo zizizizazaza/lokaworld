@@ -860,58 +860,75 @@ def build_sandbox_report(
     history = results.get("history") or []
     scorecard = results.get("scorecard") or []
 
-    sub_tag = {
-        "game": "多轮博弈推演报告" if zh else "Dynamic Game Simulation Report",
-        "market": "稀缺撮合与出清推演报告" if zh else "Market Clearing & Auction Report",
-        "network": "社交网络传播推演报告" if zh else "Network Diffusion Simulation Report",
-    }[sub]
-    title = f"{sub_tag}：{spec['title']}"
+    title = (
+        f"个人决策推演：{spec['title']}"
+        if zh else f"Personal decision: {spec['title']}"
+    )
     lines: List[str] = [f"# {title}", ""]
 
-    # Executive callout
+    # ── 1. 结论 (matches Personal Decision Section 1 — never place content before ## 1.) ──
+    lines.append("## 1. 结论" if zh else "## 1. Verdict")
+    lines.append("")
     if sub == "game" and scorecard:
         lead = scorecard[0]
+        trail = scorecard[-1] if len(scorecard) > 1 else None
         if zh:
-            verdict = (
-                f"经过 **{spec['rounds']} {ru}**多方动态出招与 Python 严格结算（AI 实时决策 **{kpis['llm_ok_rounds']}/{spec['rounds']}** {ru}），"
-                f"**{lead['name']}** 最终以 **{_pct(lead['final_share'])}** 的市场份额领先（较初始 {'+' if lead['share_delta'] >= 0 else ''}{lead['share_delta'] * 100:.1f}pp），"
+            lines.append(
+                f"这是一次多轮动态博弈沙盘模拟，不是对现实的精确预测。经过 **{spec['rounds']} {ru}**多方动态出招与 Python 严格结算"
+                f"（其中 AI 实时决策 **{kpis['llm_ok_rounds']}/{spec['rounds']}** {ru}），**{lead['name']}** 最终以 **{_pct(lead['final_share'])}** "
+                f"的市场份额领先（较初始 {'+' if lead['share_delta'] >= 0 else ''}{lead['share_delta'] * 100:.1f}pp），"
                 f"累计利润 **{_fmt_num(lead['cum_profit'], cur, True)}**；全行业累计利润为 **{_fmt_num(kpis['total_industry_profit'], cur, True)}**。"
             )
+            lines.append("")
+            lines.append(f"- **份额领先者**：**{lead['name']}** 末轮份额 **{_pct(lead['final_share'])}**，末轮定价 {_fmt_num(lead['final_price'], cur, True)}，累计利润 **{_fmt_num(lead['cum_profit'], cur, True)}**。")
+            if trail and trail["id"] != lead["id"]:
+                lines.append(f"- **主要对手表现**：**{trail['name']}** 末轮份额 **{_pct(trail['final_share'])}**，累计利润 **{_fmt_num(trail['cum_profit'], cur, True)}**，剩余现金流 {_fmt_num(trail['final_cash'], cur, True)}。")
+            most_prof = max(scorecard, key=lambda x: x["cum_profit"])
+            if most_prof["id"] != lead["id"]:
+                lines.append(f"- **份额与利润背离**：虽然 **{lead['name']}** 抢下最高份额，但 **{most_prof['name']}** 凭借稳价策略拿到了最高累计利润（**{_fmt_num(most_prof['cum_profit'], cur, True)}**）。")
         else:
-            verdict = (
-                f"After **{spec['rounds']} {ru}s** of interactive play (**{kpis['llm_ok_rounds']}/{spec['rounds']}** live AI rounds), "
+            lines.append(
+                f"This is a multi-round interactive game simulation, not a real-world forecast. "
+                f"After **{spec['rounds']} {ru}s** (**{kpis['llm_ok_rounds']}/{spec['rounds']}** live AI rounds), "
                 f"**{lead['name']}** finishes ahead with **{_pct(lead['final_share'])}** share and **{_fmt_num(lead['cum_profit'], cur, True)}** cumulative profit."
             )
     elif sub == "market":
         if zh:
-            verdict = (
-                f"经过 **{spec['rounds']} {ru}**供需撮合出清（供给 {spec['market_params']['supply_units']} 单位 × 需求 {spec['market_params']['demand_agents']} 人），"
+            lines.append(
+                f"这是一次稀缺资源撮合与出清沙盘模拟，不是对现实的精确预测。经过 **{spec['rounds']} {ru}**供需撮合"
+                f"（供给 {spec['market_params']['supply_units']} 单位 × 需求 {spec['market_params']['demand_agents']} 人），"
                 f"最终成交均价收敛至 **{_fmt_num(kpis['final_clearing_price'], cur, True)}**（峰值 {_fmt_num(kpis['peak_clearing_price'], cur, True)}），"
                 f"平均供给成交率 **{_pct(kpis['avg_fill_rate'])}**，末轮未满足排队需求 **{kpis['final_unmet']}** 人。"
             )
+            lines.append("")
+            lines.append(f"- **价格出清区间**：最终出清价 **{_fmt_num(kpis['final_clearing_price'], cur, True)}**，峰值触及 **{_fmt_num(kpis['peak_clearing_price'], cur, True)}**。")
+            lines.append(f"- **拥堵与满足度**：平均供给成交率 **{_pct(kpis['avg_fill_rate'])}**，全周期总成交额 **{_fmt_num(kpis['total_revenue'], cur, True)}**。")
         else:
-            verdict = (
+            lines.append(
                 f"Over **{spec['rounds']} {ru}s** of scarce-resource clearing, final clearing price settled at **{_fmt_num(kpis['final_clearing_price'], cur, True)}** "
                 f"(peak {_fmt_num(kpis['peak_clearing_price'], cur, True)}), averaging **{_pct(kpis['avg_fill_rate'])}** fill rate."
             )
     else:
         if zh:
-            verdict = (
-                f"在 **{spec['network_params']['population']:,} 节点**（含 {spec['network_params']['kol_count']} 个核心 KOL）社交网络中推演 **{spec['rounds']} {ru}**，"
+            lines.append(
+                f"这是一次社交网络传播沙盘模拟，不是对现实的精确预测。在 **{spec['network_params']['population']:,} 节点**"
+                f"（含 {spec['network_params']['kol_count']} 个核心 KOL）网络中推演 **{spec['rounds']} {ru}**，"
                 f"累计触达 **{kpis['final_reach']:,} 人（{_pct(kpis['final_reach_rate'])}）**，扩散峰值出现在第 **{kpis['peak_round']} {ru}**（单{ru}新增 {kpis['peak_new_exposed']} 人），"
                 f"末期整体情绪指数 **{kpis['final_sentiment']:+.2f}**（负面情绪占比 {_pct(kpis['final_negative_share'])}）。"
             )
+            lines.append("")
+            lines.append(f"- **触达与峰值**：第 **{kpis['peak_round']} {ru}** 达到传播峰值，累计覆盖 **{_pct(kpis['final_reach_rate'])}** 网络节点。")
+            lines.append(f"- **情绪演变**：末期情绪指数收敛至 **{kpis['final_sentiment']:+.2f}**，负面情绪占比 **{_pct(kpis['final_negative_share'])}**。")
         else:
-            verdict = (
+            lines.append(
                 f"Across **{spec['network_params']['population']:,} nodes** over **{spec['rounds']} {ru}s**, cumulative reach hit **{kpis['final_reach']:,} ({_pct(kpis['final_reach_rate'])})**, "
                 f"peaking on {ru} **{kpis['peak_round']}** with final sentiment **{kpis['final_sentiment']:+.2f}**."
             )
-    lines.append(f"> {verdict}")
     lines.append("")
 
-    # Section 1 & 2: Trajectory + timeseries exhibits
+    # ── 2. 逐轮怎么演变 (matches Personal Decision Section 2) ──
     cats = [f"{ru}{h['round']}" if zh else f"{ru[0]}{h['round']}" for h in history]
-    lines.append("## 1. 逐轮演化轨迹与核心走势" if zh else "## 1. Round-by-Round Trajectory")
+    lines.append("## 2. 逐轮怎么演变" if zh else "## 2. How it evolves round by round")
     lines.append("")
 
     if sub == "game":
@@ -940,7 +957,7 @@ def build_sandbox_report(
         }))
         lines.append("")
 
-        lines.append("## 2. 参与方终局成绩单对比" if zh else "## 2. Final Actor Scorecard")
+        lines.append("## 3. 最终格局差在哪" if zh else "## 3. Final Actor Scorecard")
         lines.append("")
         if zh:
             lines.append("| 参与方 | 初始份额 | 最终份额 | 份额变化 | 末轮定价 | 累计利润 | 剩余现金流 |")
@@ -984,7 +1001,7 @@ def build_sandbox_report(
         }))
         lines.append("")
 
-        lines.append("## 2. 供需出清核心指标汇总" if zh else "## 2. Market Clearing Summary")
+        lines.append("## 3. 最终格局差在哪（供需出清汇总）" if zh else "## 3. Market Clearing Summary")
         lines.append("")
         lines.append("| 指标 | 数值 |" if zh else "| Metric | Value |")
         lines.append("|---|---:|")
@@ -1016,7 +1033,7 @@ def build_sandbox_report(
         }))
         lines.append("")
 
-        lines.append("## 2. 传播扩散核心指标汇总" if zh else "## 2. Diffusion Summary")
+        lines.append("## 3. 最终格局差在哪（传播扩散汇总）" if zh else "## 3. Diffusion Summary")
         lines.append("")
         lines.append("| 指标 | 数值 |" if zh else "| Metric | Value |")
         lines.append("|---|---:|")
@@ -1026,8 +1043,8 @@ def build_sandbox_report(
         lines.append(f"| {'末期情绪指数' if zh else 'Final sentiment'} | {kpis['final_sentiment']:+.2f} |")
         lines.append("")
 
-    # Section 3: Key turning points & actor rationales
-    lines.append("## 3. 关键回合复盘与参与方决策逻辑" if zh else "## 3. Key Turning Points & Actor Rationales")
+    # ── 4. 现实里的摩擦与关键回合复盘 (matches Personal Decision Section 4) ──
+    lines.append("## 4. 现实里的摩擦与关键回合复盘" if zh else "## 4. Real-world friction & turning points")
     lines.append("")
     shown = 0
     for h in history[1:]:
@@ -1040,8 +1057,8 @@ def build_sandbox_report(
             shown += 1
     lines.append("")
 
-    # Section 4: Limitations
-    lines.append("## 4. 模型边界与验证建议" if zh else "## 4. Boundaries & Validation")
+    # ── 5. 做决定前，先核实什么 (matches Personal Decision Section 5) ──
+    lines.append("## 5. 做决定前，先核实什么" if zh else "## 5. Before you decide")
     lines.append("")
     for lim in spec.get("limitations") or []:
         lines.append(f"- {lim}")
