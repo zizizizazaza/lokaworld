@@ -690,19 +690,60 @@ def _run_game_path(plan, complete_fn, *, prefix=(), intervention=None, progress=
     return history
 
 
-def _sandbox_record(spec):
+def _sandbox_record(spec, world_init=None, lang: str = "zh"):
+    zh = lang == "zh"
     record = ScenarioRecord()
+    cur = spec["currency"]
+    sub = spec["submode"]
     for actor in spec["actors"]:
         fields = []
-        if spec["submode"] == "game":
-            money = lambda v: _fmt_num(v, spec["currency"], True)
+        if sub == "game":
+            money = lambda v: _fmt_num(v, cur, True)
             fields = [["Starting price", money(actor["initial_price"])],
                       ["Initial share", _pct(actor["initial_share"])],
                       ["Cash reserve", money(actor["cash_reserve"])]]
-        record.participant(f"sandbox:{actor['id']}", actor["name"], "Sandbox participant", actor["role"], profile={
-            "fields": fields, "tags": [f"{label} {value}" for label, value in fields],
-            "bioTitle": "Scenario role",
-        })
+        record.participant(f"sandbox:{actor['id']}", actor["name"],
+                           "策略群体代表" if (zh and sub in ("market", "network")) else "Sandbox participant",
+                           actor["role"], profile={
+                               "fields": fields, "tags": [f"{label} {value}" for label, value in fields],
+                               "bioTitle": "Scenario role",
+                           })
+    wi = world_init or {}
+    if sub == "market":
+        buyers = wi.get("demand_agents") or []
+        shown = buyers[:250]
+        for b in shown:
+            urg = bool(b.get("urgent"))
+            tier = ("高紧迫度买家" if urg else "价格敏感买家") if zh else ("High-urgency bidder" if urg else "Price-sensitive bidder")
+            wtp_s = _fmt_num(float(b.get("wtp", 0)), cur, True)
+            name = f"买家 #{b['id']:03d}" if zh else f"Bidder #{b['id']:03d}"
+            bio = (f"{tier}，最高心理保留价 {wtp_s}。" if zh else f"{tier} with reservation price {wtp_s}.")
+            fields = [["心理保留价 (WTP)" if zh else "Reservation price", wtp_s],
+                      ["买家梯队" if zh else "Tier", tier]]
+            record.participant(f"buyer:{b['id']}", name, tier, bio, profile={
+                "fields": fields, "tags": [f"WTP {wtp_s}", tier], "bioTitle": "Bidder profile",
+            })
+    elif sub == "network":
+        pop = int(wi.get("population") or spec.get("network_params", {}).get("population", 0))
+        kols = int(wi.get("kol_count") or spec.get("network_params", {}).get("kol_count", 0))
+        init_exp = int(wi.get("initial_exposed") or 0)
+        for i in range(1, min(kols, 30) + 1):
+            name = f"核心 KOL #{i:02d}" if zh else f"Core KOL #{i:02d}"
+            role = "高粉丝杠杆意见领袖，放大或缓和舆情扩散" if zh else "High-degree hub amplifying or cooling diffusion"
+            record.participant(f"kol:{i}", name, "核心 KOL" if zh else "Core KOL", role, profile={
+                "fields": [["节点角色" if zh else "Node type", "核心 KOL" if zh else "KOL hub"]],
+                "tags": ["核心 KOL" if zh else "KOL hub"], "bioTitle": "Network node",
+            })
+        sample_users = min(max(0, pop - kols), 80)
+        for i in range(1, sample_users + 1):
+            seed_tag = ("首批触达节点" if i <= init_exp else "普通社交节点") if zh else ("Seed exposed" if i <= init_exp else "Network user")
+            name = f"受众节点 #{i:03d}" if zh else f"User Node #{i:03d}"
+            bio = (f"社交网络普通用户（{seed_tag}），受关注 KOL 与邻居情绪影响决定是否转发。"
+                   if zh else f"Regular network user ({seed_tag}) deciding whether to reshare.")
+            record.participant(f"node:{i}", name, seed_tag, bio, profile={
+                "fields": [["初始状态" if zh else "Initial state", seed_tag]],
+                "tags": [seed_tag], "bioTitle": "Network node",
+            })
     return record
 
 
@@ -919,7 +960,7 @@ def run_sandbox_rounds(
             if emit:
                 emit("round_progress", {"round": r, "total": total_r})
 
-    record = _sandbox_record(spec)
+    record = _sandbox_record(spec, world_init=wi, lang=lang)
     record.storyline("baseline", "基准轨迹" if zh else "Baseline trajectory")
     _record_sandbox_path(record, "baseline", history)
     return {
@@ -1013,6 +1054,8 @@ def aggregate_sandbox(intake: Dict[str, Any], plan: Dict[str, Any], eval_rec: Di
         rounds_only = [h["metrics"] for h in history[1:]] or [final["metrics"]]
         prices = [m["clearing_price"] for m in rounds_only]
         fills = [m["fill_rate"] for m in rounds_only]
+        summary_kpis["supply_units"] = int(spec.get("market_params", {}).get("supply_units", 0))
+        summary_kpis["demand_agents"] = int(spec.get("market_params", {}).get("demand_agents", 0))
         summary_kpis["final_clearing_price"] = prices[-1]
         summary_kpis["peak_clearing_price"] = max(prices)
         summary_kpis["avg_fill_rate"] = sum(fills) / len(fills)
@@ -1023,6 +1066,8 @@ def aggregate_sandbox(intake: Dict[str, Any], plan: Dict[str, Any], eval_rec: Di
         rounds_only = [h["metrics"] for h in history[1:]] or [final["metrics"]]
         peak_new = max(rounds_only, key=lambda m: m.get("new_exposed", 0))
         peak_r = next((h["round"] for h in history[1:] if h["metrics"] is peak_new), 1)
+        summary_kpis["population"] = int(spec.get("network_params", {}).get("population", 0))
+        summary_kpis["kol_count"] = int(spec.get("network_params", {}).get("kol_count", 0))
         summary_kpis["final_reach"] = final["metrics"].get("exposed", 0)
         summary_kpis["final_reach_rate"] = final["metrics"].get("reach_rate", 0.0)
         summary_kpis["final_sentiment"] = final["metrics"].get("sentiment", 0.0)
