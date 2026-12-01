@@ -116,11 +116,14 @@ export async function analyzeTopic(question) {
  * @param {string} question
  * @returns {Promise<{lang, summary, profile, provided, missing, options, variants}>}
  */
-export async function analyzePersonal(question) {
+export async function analyzePersonal(question, opts = {}) {
+  const payload = { question };
+  if (opts && opts.force_mode) payload.force_mode = opts.force_mode;
+  if (opts && opts.force_submode) payload.force_submode = opts.force_submode;
   const res = await authFetch('/api/workflow/analyze-personal', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ question }),
+    body: JSON.stringify(payload),
   });
   if (!res.ok) throw new Error(`analyzePersonal ${res.status}`);
   const body = await res.json();

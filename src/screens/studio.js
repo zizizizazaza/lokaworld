@@ -1336,6 +1336,10 @@ export function createStudio(onExit, onProfile) {
         const cur = (LIVE.personal.card || {}).currency || 'USD';
         if (d.template === 'experiment') {
           bubble('sys', '✓ Controlled experiment pool ready — subjects balanced across factor cells and randomly shuffled per evaluator. Running independent blind screenings…');
+        } else if (d.template === 'survey') {
+          bubble('sys', '✓ Synthetic audience panel stratified by segment quotas. Polling virtual respondents for intent, WTP, and verbatim feedback…');
+        } else if (d.template === 'sandbox') {
+          bubble('sys', '✓ Interactive multi-round sandbox world initialized. Running strategic actor rounds with strict state clearing…');
         } else if (d.template === 'generic') {
           const est = Object.values(pr).filter((p) => p.source_kind !== 'user').length;
           bubble('sys', `✓ Decision model built — ${Object.keys(pr).length} parameters (${est} estimated), `
@@ -1358,6 +1362,13 @@ export function createStudio(onExit, onProfile) {
           bubble('sys', `✓ Aggregated <strong>${(t.applications || 0).toLocaleString()}</strong> shuffled applications across `
             + `<strong>${t.evaluators || 0}</strong> independent evaluators — `
             + `<strong>${(t.stage1 || 0).toLocaleString()}</strong> stage-1${t.stage2 ? ` and <strong>${(t.stage2 || 0).toLocaleString()}</strong> stage-2` : ''} picks. Writing the report…`);
+        } else if (d.template === 'survey') {
+          const ov = d.overall || {};
+          bubble('sys', `✓ Aggregated <strong>${(ov.n || 0).toLocaleString()}</strong> synthetic respondents — `
+            + `<strong>${fmtPct(ov.intent_rate)}</strong> positive intent (mean <strong>${(ov.mean_score || 0).toFixed(2)}/5</strong>). Writing the report…`);
+        } else if (d.template === 'sandbox') {
+          const k = d.kpis || {};
+          bubble('sys', `✓ Settled <strong>${k.rounds || 0}</strong> interactive <strong>${_esc(d.submode || 'sandbox')}</strong> rounds with exact state clearing. Writing the report…`);
         } else if (d.template === 'generic') {
           const lbl = Object.fromEntries((d.options || []).map((o) => [o.id, o.label]));
           const pb = d.p_best || {};
@@ -3435,6 +3446,35 @@ export function createStudio(onExit, onProfile) {
     if (!P) return;
     const runBtn = askSlot.querySelector(`#${NS}-pf-run`);
     const blockEl = askSlot.querySelector(`#${NS}-pf-block`);
+    askSlot.querySelectorAll('[data-engine-mode]').forEach((btn) => btn.addEventListener('click', () => {
+      const targetMode = btn.dataset.engineMode;
+      const curMode = P.template === 'experiment' ? 'experiment'
+        : P.template === 'survey' ? 'survey'
+          : P.template === 'sandbox' ? 'sandbox' : 'personal';
+      if (!targetMode || targetMode === curMode || state.analyzing || state.simStarted) return;
+      const q = (state.scenario || P.summary || '').trim();
+      if (!q) return;
+      const tok = sessionToken;
+      state.analyzing = true;
+      btn.disabled = true;
+      const b = bubble('sys', `<span class="${NS}-spin" aria-hidden="true"></span>`
+        + `Switching simulation engine to <strong>${_esc(targetMode)}</strong><span class="${NS}-proc-dots">…</span>`);
+      analyzePersonal(q, { force_mode: targetMode })
+        .catch((e) => { console.debug('[studio] engine switch failed:', e && e.message); return null; })
+        .then((d) => {
+          if (!sessionAlive(tok) || state.simStarted) return;
+          state.analyzing = false;
+          const txt = b.querySelector(`.${NS}-txt`);
+          if (d && (d.inputs || d.profile)) {
+            state.personal = normalizeCard(d);
+            if (txt) txt.innerHTML = `✓ Switched simulation engine to <strong>${_esc(targetMode)}</strong>. Check the card below, then run.`;
+          } else if (txt) {
+            txt.innerHTML = '⚠ Could not switch engine right now — keeping the current card.';
+          }
+          showReviewForm();
+          updateProgressHeader();
+        });
+    }));
     const inputOf = (id) => (P.inputs || []).find((i) => i.id === id);
     const syncBlocking = () => {
       const blocking = personalBlocking(P);

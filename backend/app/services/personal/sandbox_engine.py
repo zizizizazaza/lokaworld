@@ -1,0 +1,1108 @@
+"""
+sandbox_engine.py — General Multi-Round Interactive Sandbox Engine.
+
+Covers the three interactive simulation archetypes under one unified round-based loop:
+  1. submode="game"    : Dynamic game theory, price/subsidy wars, oligopoly, multi-round negotiation
+  2. submode="market"  : Scarce resource matching, auctions/bidding, surge pricing, queueing/congestion
+  3. submode="network" : Social network diffusion, viral marketing, PR crisis & KOL sentiment spread
+
+Core principle:
+  - LLM plays the strategic actors each round given the exact observed state from round t-1.
+  - Strict deterministic Python transition mechanics compute the resulting market shares, profits,
+    clearing prices, queue lengths, or graph reach/sentiment. Zero hallucinated statistics.
+
+Pipeline stages (matching pipeline_v2):
+  1. analyze_sandbox()      -> intake card (template="sandbox", editable rounds / scale)
+  2. build_sandbox_plan()   -> initializes actors, market supply/demand agents, or social graph
+  3. run_sandbox_rounds()   -> executes rounds 1..T sequentially with live round_progress emits
+  4. aggregate_sandbox()    -> computes final scorecard, trajectories, peaks & turning points
+  5. build_sandbox_report() -> Loka-style Markdown report with [[exhibit]] charts + full Appendix
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import math
+import random
+import re
+from typing import Any, Callable, Dict, List, Optional, Tuple
+
+logger = logging.getLogger(__name__)
+
+CompleteFn = Callable[[str, str], str]
+
+try:
+    from . import person_profile as pf
+except ImportError:  # standalone
+    import person_profile as pf  # type: ignore
+
+
+# ────────────────────────────────────────── helpers ──
+
+def _parse_json(raw: str) -> Optional[Any]:
+    if not raw:
+        return None
+    s = raw.strip()
+    m = re.search(r"```(?:json)?\s*([\{\[].*?[\}\]])\s*```", s, re.DOTALL)
+    if m:
+        s = m.group(1)
+    else:
+        a = min([i for i in (s.find("{"), s.find("[")) if i != -1], default=-1)
+        b = max(s.rfind("}"), s.rfind("]"))
+        if a != -1 and b > a:
+            s = s[a:b + 1]
+    try:
+        return json.loads(s)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _seed_from(text: str) -> int:
+    return int(hashlib.sha256((text or "sandbox").encode("utf-8")).hexdigest()[:8], 16)
+
+
+def _clamp(v: float, lo: float, hi: float) -> float:
+    return max(lo, min(hi, v))
+
+
+def _pct(x: float) -> str:
+    return f"{x * 100:.1f}%"
+
+
+def _exhibit(spec: Dict[str, Any]) -> str:
+    return "[[exhibit]]" + json.dumps(spec, ensure_ascii=False) + "[[/exhibit]]"
+
+
+def _cur_sym(cur: str) -> str:
+    return {"CNY": "¥", "RMB": "¥", "USD": "$", "EUR": "€", "GBP": "£"}.get((cur or "CNY").upper(), f"{cur} ")
+
+
+def _fmt_num(v: float, cur: str = "", money: bool = False) -> str:
+    if not math.isfinite(v):
+        return "—"
+    prefix = _cur_sym(cur) if money else ""
+    av = abs(v)
+    sign = "-" if v < 0 else ""
+    if av >= 1e8:
+        return f"{sign}{prefix}{av / 1e8:.2f}亿" if cur in ("CNY", "RMB") else f"{sign}{prefix}{av / 1e6:.1f}M"
+    if av >= 1e4:
+        return f"{sign}{prefix}{av / 1e4:.1f}万" if cur in ("CNY", "RMB") else f"{sign}{prefix}{av / 1e3:.1f}k"
+    if abs(av - round(av)) < 0.05:
+        return f"{sign}{prefix}{av:,.0f}"
+    return f"{sign}{prefix}{av:,.1f}"
+
+
+def _extract_int(text: str, patterns: List[str], default: int, lo: int, hi: int) -> int:
+    for pat in patterns:
+        m = re.search(pat, text, re.IGNORECASE)
+        if m:
+            try:
+                return int(_clamp(int(m.group(1)), lo, hi))
+            except (ValueError, IndexError):
+                pass
+    return default
+
+
+# ────────────────────────────────────────── intake & spec ──
+
+_SANDBOX_SPEC_SYS = """You are a multi-agent simulation architect. Convert the user's question into a clean multi-round interactive sandbox specification in JSON.
+
+Choose the best `submode` (respecting any hint unless clearly wrong):
+- "game": Dynamic game theory, price/subsidy war, oligopoly competition, multi-round negotiation.
+- "market": Scarce resource matching, auction/bidding, surge pricing, queueing/congestion.
+- "network": Social network diffusion, viral marketing, PR crisis & KOL sentiment spread.
+
+Language: match the user's language (Chinese if Chinese, English if English).
+`rounds`: integer between 5 and 16 (respect user's requested rounds/days; default 10 for game, 8 for market, 7 for network).
+
+Return ONLY valid JSON:
+{
+  "submode": "game" | "market" | "network",
+  "title": "...",
+  "summary": "1-2 sentence objective summary",
+  "rounds": 10,
+  "round_unit": "轮" | "天" | "Round" | "Day",
+  "currency": "CNY" | "USD",
+  "actors": [
+    {"id": "a1", "name": "...", "role": "...", "strategy_bias": "aggressive|balanced|defensive",
+     "initial_price": 30, "unit_cost": 18, "initial_share": 0.55, "cash_reserve": 500000}
+  ],
+  "market_params": {
+    "supply_units": 100,
+    "demand_agents": 300,
+    "base_price": 100,
+    "item_label": "套房/网约车/商品"
+  },
+  "network_params": {
+    "population": 1000,
+    "kol_count": 15,
+    "initial_exposed": 25,
+    "initial_sentiment": -0.45,
+    "topic_virality": 0.32
+  },
+  "limitations": ["...", "..."]
+}"""
+
+
+def _default_sandbox_spec(question: str, lang: str, submode: str) -> Dict[str, Any]:
+    zh = lang == "zh"
+    sub = submode if submode in ("game", "market", "network") else "game"
+    cur = "CNY" if zh else "USD"
+    rounds = _extract_int(
+        question,
+        [r"(\d+)\s*(?:轮|回合|期|rounds?|turns?)", r"(\d+)\s*(?:天|日|days?)"],
+        default=10 if sub == "game" else (8 if sub == "market" else 7),
+        lo=5, hi=16,
+    )
+    round_unit = ("天" if ("天" in question or sub == "network") else "轮") if zh else ("Day" if ("day" in question.lower() or sub == "network") else "Round")
+
+    if sub == "game":
+        actors = (
+            [
+                {"id": "a1", "name": "头部平台 A", "role": "市场领先者，现金储备充足，防守核心份额", "strategy_bias": "balanced",
+                 "initial_price": 28.0, "unit_cost": 18.0, "initial_share": 0.58, "cash_reserve": 800000.0},
+                {"id": "a2", "name": "挑战平台 B", "role": "激进追赶者，倾向补贴换份额", "strategy_bias": "aggressive",
+                 "initial_price": 26.0, "unit_cost": 19.0, "initial_share": 0.42, "cash_reserve": 500000.0},
+            ] if zh else [
+                {"id": "a1", "name": "Incumbent A", "role": "Market leader defending core share", "strategy_bias": "balanced",
+                 "initial_price": 28.0, "unit_cost": 18.0, "initial_share": 0.58, "cash_reserve": 800000.0},
+                {"id": "a2", "name": "Challenger B", "role": "Aggressive challenger subsidizing growth", "strategy_bias": "aggressive",
+                 "initial_price": 26.0, "unit_cost": 19.0, "initial_share": 0.42, "cash_reserve": 500000.0},
+            ]
+        )
+    elif sub == "market":
+        actors = (
+            [
+                {"id": "m1", "name": "平台定价与调度方", "role": "每轮调整基准价/动态加价倍数以平衡供需与成交率", "strategy_bias": "balanced",
+                 "initial_price": 100.0, "unit_cost": 50.0, "initial_share": 0.5, "cash_reserve": 100000.0},
+                {"id": "m2", "name": "高紧迫度买家群", "role": "支付意愿高、对稀缺涨价容忍度强", "strategy_bias": "aggressive",
+                 "initial_price": 135.0, "unit_cost": 0.0, "initial_share": 0.3, "cash_reserve": 100000.0},
+                {"id": "m3", "name": "价格敏感买家群", "role": "超预算即退出排队或转向替代品", "strategy_bias": "defensive",
+                 "initial_price": 85.0, "unit_cost": 0.0, "initial_share": 0.7, "cash_reserve": 100000.0},
+            ] if zh else [
+                {"id": "m1", "name": "Market Operator", "role": "Sets reserve price / surge multiplier each round", "strategy_bias": "balanced",
+                 "initial_price": 100.0, "unit_cost": 50.0, "initial_share": 0.5, "cash_reserve": 100000.0},
+                {"id": "m2", "name": "High-Urgency Bidders", "role": "High WTP, competes aggressively for scarce supply", "strategy_bias": "aggressive",
+                 "initial_price": 135.0, "unit_cost": 0.0, "initial_share": 0.3, "cash_reserve": 100000.0},
+                {"id": "m3", "name": "Price-Sensitive Bidders", "role": "Drops out when clearing price exceeds budget", "strategy_bias": "defensive",
+                 "initial_price": 85.0, "unit_cost": 0.0, "initial_share": 0.7, "cash_reserve": 100000.0},
+            ]
+        )
+    else:
+        actors = (
+            [
+                {"id": "n1", "name": "当事品牌/公关团队", "role": "决定每轮采取沉默、诚恳致歉、数据澄清或补偿方案", "strategy_bias": "balanced",
+                 "initial_price": 0.0, "unit_cost": 0.0, "initial_share": 0.0, "cash_reserve": 100000.0},
+                {"id": "n2", "name": "核心 KOL / 大V 群体", "role": "高粉丝杠杆节点，决定是否二次放大或转向缓和", "strategy_bias": "aggressive",
+                 "initial_price": 0.0, "unit_cost": 0.0, "initial_share": 0.0, "cash_reserve": 0.0},
+            ] if zh else [
+                {"id": "n1", "name": "Brand / PR Team", "role": "Decides each round whether to stay silent, clarify, apologize, or compensate", "strategy_bias": "balanced",
+                 "initial_price": 0.0, "unit_cost": 0.0, "initial_share": 0.0, "cash_reserve": 100000.0},
+                {"id": "n2", "name": "Core KOL Amplifiers", "role": "High-degree hub nodes amplifying or cooling the narrative", "strategy_bias": "aggressive",
+                 "initial_price": 0.0, "unit_cost": 0.0, "initial_share": 0.0, "cash_reserve": 0.0},
+            ]
+        )
+
+    supply_n = _extract_int(question, [r"(\d+)\s*(?:套|辆|个|张|份)?(?:房|房源|网约车|车|票|席位|名额|units?|cars?|homes?)"], 100, 10, 5000)
+    demand_n = _extract_int(question, [r"(\d+)\s*(?:名|个|位)?(?:买家|乘客|用户|竞拍者|顾客|buyers?|riders?|bidders?)"], 300, 20, 10000)
+    pop_n = _extract_int(question, [r"(\d+)\s*(?:人|名|个)?(?:社交网络|网友|受众|用户|nodes?|users?)"], 1000, 100, 5000)
+    neg_hint = any(w in question.lower() for w in ("危机", "负面", "辟谣", "谣言", "差评", "翻车", "crisis", "rumor", "backlash"))
+
+    return {
+        "submode": sub,
+        "title": question[:38] + ("…" if len(question) > 38 else ""),
+        "summary": question[:240],
+        "rounds": rounds,
+        "round_unit": round_unit,
+        "currency": cur,
+        "actors": actors,
+        "market_params": {
+            "supply_units": supply_n,
+            "demand_agents": max(demand_n, supply_n + 20),
+            "base_price": 100.0,
+            "item_label": "稀缺单位" if zh else "Scarce unit",
+        },
+        "network_params": {
+            "population": pop_n,
+            "kol_count": max(5, min(30, pop_n // 50)),
+            "initial_exposed": max(10, pop_n // 40),
+            "initial_sentiment": -0.55 if neg_hint else 0.45,
+            "topic_virality": 0.34,
+        },
+        "limitations": [
+            "多轮沙盘基于离散回合与显式结算规则运行，反映关键激励机制下的演化方向，不等同于真实市场精确点预测。"
+            if zh else "Discrete-round sandbox captures directional dynamics under explicit clearing/diffusion rules rather than exact point forecasts.",
+            "参与方决策依赖每轮公开状态，未纳入突发监管叫停或外部资本注入等黑天鹅事件。"
+            if zh else "Actor decisions react to observable round state and exclude exogenous regulatory or macro shocks.",
+        ],
+    }
+
+
+def _clean_sandbox_spec(raw: Optional[Dict[str, Any]], question: str, lang: str, submode_hint: Optional[str]) -> Dict[str, Any]:
+    hint = submode_hint if submode_hint in ("game", "market", "network") else "game"
+    if isinstance(raw, dict) and str(raw.get("submode") or "").lower() in ("game", "market", "network"):
+        hint = str(raw["submode"]).lower()
+    fb = _default_sandbox_spec(question, lang, hint)
+    if not isinstance(raw, dict):
+        return fb
+    spec = dict(fb)
+    spec["submode"] = hint
+    for k in ("title", "summary", "round_unit", "currency"):
+        if isinstance(raw.get(k), str) and raw[k].strip():
+            spec[k] = raw[k].strip()[:240]
+    try:
+        spec["rounds"] = int(_clamp(round(float(raw.get("rounds", fb["rounds"]))), 5, 16))
+    except (TypeError, ValueError):
+        pass
+    if isinstance(raw.get("actors"), list) and len(raw["actors"]) >= 2:
+        cleaned_actors = []
+        for i, a in enumerate(raw["actors"][:4]):
+            if not isinstance(a, dict) or not str(a.get("name") or "").strip():
+                continue
+            def _f(k: str, d: float) -> float:
+                try:
+                    v = float(a.get(k, d))
+                    return v if math.isfinite(v) else d
+                except (TypeError, ValueError):
+                    return d
+            bias = str(a.get("strategy_bias") or "balanced").lower()
+            if bias not in ("aggressive", "balanced", "defensive"):
+                bias = "balanced"
+            cleaned_actors.append({
+                "id": str(a.get("id") or f"a{i + 1}").strip()[:16],
+                "name": str(a["name"]).strip()[:30],
+                "role": str(a.get("role") or "").strip()[:120],
+                "strategy_bias": bias,
+                "initial_price": max(1.0, _f("initial_price", 28.0)),
+                "unit_cost": max(0.0, _f("unit_cost", 18.0)),
+                "initial_share": _clamp(_f("initial_share", 1.0 / max(2, len(raw["actors"]))), 0.05, 0.90),
+                "cash_reserve": max(1000.0, _f("cash_reserve", 500000.0)),
+            })
+        if len(cleaned_actors) >= 2:
+            if spec["submode"] == "game":
+                tot_s = sum(x["initial_share"] for x in cleaned_actors)
+                for x in cleaned_actors:
+                    x["initial_share"] = round(x["initial_share"] / tot_s, 4)
+            spec["actors"] = cleaned_actors
+    if isinstance(raw.get("market_params"), dict):
+        mp = dict(fb["market_params"])
+        rmp = raw["market_params"]
+        for k, lo, hi in (("supply_units", 10, 5000), ("demand_agents", 20, 10000)):
+            try:
+                mp[k] = int(_clamp(round(float(rmp.get(k, mp[k]))), lo, hi))
+            except (TypeError, ValueError):
+                pass
+        try:
+            bp = float(rmp.get("base_price", mp["base_price"]))
+            if bp > 0:
+                mp["base_price"] = bp
+        except (TypeError, ValueError):
+            pass
+        if isinstance(rmp.get("item_label"), str) and rmp["item_label"].strip():
+            mp["item_label"] = rmp["item_label"].strip()[:32]
+        spec["market_params"] = mp
+    if isinstance(raw.get("network_params"), dict):
+        np_ = dict(fb["network_params"])
+        rnp = raw["network_params"]
+        for k, lo, hi in (("population", 100, 5000), ("kol_count", 3, 50), ("initial_exposed", 5, 500)):
+            try:
+                np_[k] = int(_clamp(round(float(rnp.get(k, np_[k]))), lo, hi))
+            except (TypeError, ValueError):
+                pass
+        try:
+            np_["initial_sentiment"] = round(_clamp(float(rnp.get("initial_sentiment", np_["initial_sentiment"])), -1.0, 1.0), 2)
+        except (TypeError, ValueError):
+            pass
+        try:
+            np_["topic_virality"] = round(_clamp(float(rnp.get("topic_virality", np_["topic_virality"])), 0.10, 0.75), 2)
+        except (TypeError, ValueError):
+            pass
+        spec["network_params"] = np_
+    if isinstance(raw.get("limitations"), list):
+        lims = [str(x).strip()[:180] for x in raw["limitations"] if str(x).strip()][:4]
+        if lims:
+            spec["limitations"] = lims
+    return spec
+
+
+def _sandbox_card_from_spec(spec: Dict[str, Any], lang: str, router_meta: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    zh = lang == "zh"
+    sub = spec["submode"]
+    inputs: List[Dict[str, Any]] = [
+        {"id": "rounds", "label": f"推演总{spec['round_unit']}数" if zh else f"Total {spec['round_unit']}s",
+         "value": spec["rounds"], "unit": "count", "stated": True},
+    ]
+    if sub == "market":
+        mp = spec["market_params"]
+        inputs.append({"id": "supply_units", "label": "供给总量" if zh else "Supply units", "value": mp["supply_units"], "unit": "count", "stated": True})
+        inputs.append({"id": "demand_agents", "label": "需求方人数" if zh else "Demand agents", "value": mp["demand_agents"], "unit": "count", "stated": True})
+    elif sub == "network":
+        np_ = spec["network_params"]
+        inputs.append({"id": "population", "label": "网络节点总数" if zh else "Network population", "value": np_["population"], "unit": "count", "stated": True})
+        inputs.append({"id": "kol_count", "label": "核心 KOL 节点数" if zh else "Core KOL hubs", "value": np_["kol_count"], "unit": "count", "stated": True})
+
+    opts = [{"id": a["id"], "label": a["name"]} for a in spec["actors"][:4]]
+    return {
+        "kind": "decision",
+        "template": "sandbox",
+        "lang": lang,
+        "summary": spec["summary"],
+        "currency": spec["currency"],
+        "horizon_years": None,
+        "options": opts,
+        "inputs": inputs,
+        "dimensions": [
+            {"id": "equilibrium", "label": "最终均衡与格局" if zh else "Final equilibrium", "kind": "measure", "weight": 5, "better": "higher"},
+        ],
+        "variants": [],
+        "missing": [],
+        "thin": False,
+        "weights_confirmed": True,
+        "sandbox": spec,
+        "router_meta": router_meta or {"mode": "sandbox", "submode": sub, "confidence": 0.9, "source": "router"},
+        "sim": {"agents": len(spec["actors"]), "rounds": spec["rounds"], "storylines": 1, "models": 1},
+    }
+
+
+def analyze_sandbox(
+    question: str,
+    complete_fn: Optional[CompleteFn] = None,
+    *,
+    submode_hint: Optional[str] = None,
+    router_meta: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    lang = pf.detect_lang(question)
+    raw = None
+    if complete_fn is not None:
+        try:
+            hint_txt = f"\nSuggested submode: {submode_hint}" if submode_hint else ""
+            raw = _parse_json(complete_fn(_SANDBOX_SPEC_SYS, f"Question:\n{question}{hint_txt}\n\nDesign the sandbox JSON."))
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"sandbox_engine.analyze_sandbox LLM failed: {e}")
+    spec = _clean_sandbox_spec(raw, question, lang, submode_hint)
+    rm = dict(router_meta or {"mode": "sandbox", "confidence": 0.9, "source": "router"})
+    rm["submode"] = spec["submode"]
+    return _sandbox_card_from_spec(spec, lang, router_meta=rm)
+
+
+def normalize_sandbox_card(card: Dict[str, Any], question: str) -> Dict[str, Any]:
+    lang = card.get("lang") or pf.detect_lang(question)
+    rm = card.get("router_meta") or {}
+    spec = _clean_sandbox_spec(card.get("sandbox"), question, lang, rm.get("submode"))
+    for inp in card.get("inputs") or []:
+        iid = inp.get("id")
+        val = inp.get("value")
+        if val is None or val == "":
+            continue
+        try:
+            fv = float(val)
+        except (TypeError, ValueError):
+            continue
+        if iid == "rounds":
+            spec["rounds"] = int(_clamp(round(fv), 5, 16))
+        elif iid == "supply_units":
+            spec["market_params"]["supply_units"] = int(_clamp(round(fv), 10, 5000))
+        elif iid == "demand_agents":
+            spec["market_params"]["demand_agents"] = int(_clamp(round(fv), 20, 10000))
+        elif iid == "population":
+            spec["network_params"]["population"] = int(_clamp(round(fv), 100, 5000))
+        elif iid == "kol_count":
+            spec["network_params"]["kol_count"] = int(_clamp(round(fv), 3, 50))
+    return _sandbox_card_from_spec(spec, lang, router_meta=rm)
+
+
+# ────────────────────────────────────────── world initialization ──
+
+def build_sandbox_plan(question: str, intake: Dict[str, Any], world: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    lang = intake.get("lang") or pf.detect_lang(question)
+    spec = intake["sandbox"]
+    sub = spec["submode"]
+    seed = _seed_from(question + "|" + sub + "|" + str(spec["rounds"]))
+    rng = random.Random(seed)
+
+    world_init: Dict[str, Any] = {"submode": sub, "seed": seed}
+    if sub == "game":
+        # Total demand volume per round scaled so profit numbers are intuitive
+        market_volume = 10000.0
+        actors_state = []
+        for a in spec["actors"]:
+            actors_state.append({
+                "id": a["id"],
+                "name": a["name"],
+                "role": a["role"],
+                "strategy_bias": a["strategy_bias"],
+                "price": float(a["initial_price"]),
+                "subsidy": 0.0,
+                "unit_cost": float(a["unit_cost"]),
+                "share": float(a["initial_share"]),
+                "cash_reserve": float(a["cash_reserve"]),
+                "cumulative_profit": 0.0,
+            })
+        world_init["market_volume"] = market_volume
+        world_init["actors_state"] = actors_state
+
+    elif sub == "market":
+        mp = spec["market_params"]
+        supply = int(mp["supply_units"])
+        demand_n = int(mp["demand_agents"])
+        bp = float(mp["base_price"])
+        # Generate heterogeneous demand reservation prices (log-normal-ish around base_price)
+        buyers = []
+        for i in range(demand_n):
+            high_urg = rng.random() < 0.30
+            wtp = bp * (rng.uniform(1.15, 1.75) if high_urg else rng.uniform(0.60, 1.20))
+            buyers.append({"id": i + 1, "wtp": round(wtp, 2), "urgent": high_urg})
+        world_init["supply_units"] = supply
+        world_init["demand_agents"] = buyers
+        world_init["base_price"] = bp
+
+    else:  # network
+        np_ = spec["network_params"]
+        pop = int(np_["population"])
+        kols = int(np_["kol_count"])
+        init_exp = min(pop, int(np_["initial_exposed"]))
+        # Degree/influence weights for KOLs vs regular nodes
+        world_init["population"] = pop
+        world_init["kol_count"] = kols
+        world_init["initial_exposed"] = init_exp
+        world_init["initial_sentiment"] = float(np_["initial_sentiment"])
+        world_init["topic_virality"] = float(np_["topic_virality"])
+
+    return {
+        "seed": seed,
+        "lang": lang,
+        "spec": spec,
+        "world_init": world_init,
+    }
+
+
+# ────────────────────────────────────────── round-by-round execution ──
+
+def _llm_round_decisions(
+    sub: str,
+    r_idx: int,
+    total_r: int,
+    state_summary: str,
+    actors: List[Dict[str, Any]],
+    complete_fn: Optional[CompleteFn],
+    lang: str,
+) -> Tuple[Dict[str, Dict[str, Any]], bool]:
+    """Ask LLM for concrete strategic moves for this round; return (decisions_by_actor_id, llm_ok)."""
+    if complete_fn is None:
+        return {}, False
+    zh = lang == "zh"
+    if sub == "game":
+        schema = (
+            '{"moves": [{"id": "a1", "action": "cut_price|subsidize|hold|raise_price", '
+            '"price_delta_pct": -0.15到+0.10, "subsidy_per_order": 0到8, "rationale": "一句简短理由"}]}'
+        )
+    elif sub == "market":
+        schema = (
+            '{"moves": [{"id": "m1", "action": "raise_price|hold|discount|expand_supply", '
+            '"price_multiplier": 0.80到1.60, "rationale": "一句简短理由"}]}'
+        )
+    else:
+        schema = (
+            '{"moves": [{"id": "n1", "action": "silent|apologize|clarify|compensate|boost_positive", '
+            '"sentiment_shift": -0.25到+0.30, "virality_mult": 0.60到1.50, "rationale": "一句简短理由"}]}'
+        )
+    sys_p = (
+        f"你是多轮交互沙盘模拟器的决策引擎（第 {r_idx}/{total_r} 回合）。"
+        "请严格根据上一回合的真实局势、各自现金流/份额/舆情压力，为每个参与方做出有策略逻辑的下一步行动。"
+        f"只返回 JSON：{schema}"
+        if zh else
+        f"You are a multi-round sandbox decision engine (Round {r_idx}/{total_r}). "
+        "Choose realistic strategic moves for each actor based on the observed prior round state. "
+        f"Return ONLY JSON: {schema}"
+    )
+    actors_txt = "\n".join(f"- {a['id']} ({a['name']}): {a['role']} [bias={a.get('strategy_bias', 'balanced')}]" for a in actors)
+    user_p = f"Current State:\n{state_summary}\n\nActors:\n{actors_txt}\n\nOutput round {r_idx} moves JSON."
+    try:
+        parsed = _parse_json(complete_fn(sys_p, user_p))
+        if isinstance(parsed, dict) and isinstance(parsed.get("moves"), list):
+            out = {}
+            for m in parsed["moves"]:
+                if isinstance(m, dict) and m.get("id"):
+                    out[str(m["id"])] = m
+            if out:
+                return out, True
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"sandbox round {r_idx} LLM failed: {e}")
+    return {}, False
+
+
+def run_sandbox_rounds(
+    question: str,
+    intake: Dict[str, Any],
+    plan: Dict[str, Any],
+    complete_fn: Optional[CompleteFn] = None,
+    *,
+    emit=None,
+    cancel_check=None,
+) -> Dict[str, Any]:
+    spec = plan["spec"]
+    sub = spec["submode"]
+    lang = plan["lang"]
+    zh = lang == "zh"
+    total_r = int(spec["rounds"])
+    rng = random.Random(plan["seed"] + 313)
+    wi = plan["world_init"]
+
+    history: List[Dict[str, Any]] = []
+    llm_ok_rounds = 0
+
+    if sub == "game":
+        actors = [dict(a) for a in wi["actors_state"]]
+        vol = float(wi["market_volume"])
+        # Record Round 0 initial snapshot
+        history.append({
+            "round": 0,
+            "metrics": {a["id"]: {"name": a["name"], "price": round(a["price"], 2), "subsidy": 0.0,
+                                  "share": round(a["share"], 4), "round_profit": 0.0,
+                                  "cum_profit": 0.0, "cash": round(a["cash_reserve"], 1)} for a in actors},
+            "moves": [],
+        })
+        for r in range(1, total_r + 1):
+            if cancel_check:
+                cancel_check()
+            state_lines = [
+                f"{a['name']}: price={a['price']:.1f}, subsidy={a['subsidy']:.1f}, share={_pct(a['share'])}, "
+                f"cum_profit={a['cumulative_profit']:.0f}, cash={a['cash_reserve']:.0f}"
+                for a in actors
+            ]
+            llm_moves, ok = _llm_round_decisions(sub, r, total_r, "\n".join(state_lines), actors, complete_fn, lang)
+            if ok:
+                llm_ok_rounds += 1
+
+            round_moves = []
+            # 1. Apply each actor's chosen price / subsidy move
+            for a in actors:
+                mv = llm_moves.get(a["id"])
+                if mv:
+                    action = str(mv.get("action") or "hold")
+                    dp = _clamp(float(mv.get("price_delta_pct", 0.0) or 0.0), -0.15, 0.12)
+                    sub_amt = _clamp(float(mv.get("subsidy_per_order", 0.0) or 0.0), 0.0, a["price"] * 0.35)
+                    rat = str(mv.get("rationale") or action).strip()[:100]
+                else:
+                    # Deterministic strategic fallback
+                    if a["cash_reserve"] < 150000:
+                        action, dp, sub_amt = "raise_price", 0.05, 0.0
+                        rat = "现金流承压，停止补贴并回调定价" if zh else "Cash pressure: stop subsidies and raise price"
+                    elif a["strategy_bias"] == "aggressive" and r <= total_r // 2:
+                        action, dp, sub_amt = "subsidize", -0.04, 2.5
+                        rat = "前期加大补贴抢占市场份额" if zh else "Early-round subsidy push to gain share"
+                    elif a["share"] < 0.45:
+                        action, dp, sub_amt = "cut_price", -0.03, 1.0
+                        rat = "份额偏低，小幅降价防守" if zh else "Defend share with mild price cut"
+                    else:
+                        action, dp, sub_amt = "hold", 0.01, 0.5
+                        rat = "维持价格带，注重单均利润" if zh else "Hold price band to protect margin"
+                a["price"] = max(a["unit_cost"] * 0.6, round(a["price"] * (1.0 + dp), 2))
+                a["subsidy"] = round(sub_amt, 2)
+                round_moves.append({"id": a["id"], "name": a["name"], "action": action,
+                                    "price": a["price"], "subsidy": a["subsidy"], "rationale": rat})
+
+            # 2. Exact Logit market share clearing based on effective consumer price (price - subsidy)
+            eff_prices = [a["price"] - a["subsidy"] for a in actors]
+            mean_ep = sum(eff_prices) / len(eff_prices)
+            beta = 0.18  # price sensitivity
+            utils = [math.exp(-beta * (ep - mean_ep)) * (0.7 + 0.6 * a["share"]) for ep, a in zip(eff_prices, actors)]
+            tot_u = sum(utils) or 1.0
+            snap = {}
+            for a, u in zip(actors, utils):
+                new_share = round(0.45 * a["share"] + 0.55 * (u / tot_u), 4)
+                orders = vol * new_share
+                margin = a["price"] - a["subsidy"] - a["unit_cost"]
+                r_profit = round(orders * margin, 1)
+                a["share"] = new_share
+                a["cumulative_profit"] = round(a["cumulative_profit"] + r_profit, 1)
+                a["cash_reserve"] = round(a["cash_reserve"] + r_profit, 1)
+                snap[a["id"]] = {
+                    "name": a["name"], "price": a["price"], "subsidy": a["subsidy"],
+                    "share": new_share, "round_profit": r_profit,
+                    "cum_profit": a["cumulative_profit"], "cash": a["cash_reserve"],
+                }
+            history.append({"round": r, "metrics": snap, "moves": round_moves})
+            if emit:
+                emit("round_progress", {"round": r, "total": total_r})
+
+    elif sub == "market":
+        supply = int(wi["supply_units"])
+        buyers = wi["demand_agents"]
+        base_p = float(wi["base_price"])
+        cur_mult = 1.0
+        history.append({
+            "round": 0,
+            "metrics": {"clearing_price": round(base_p, 2), "multiplier": 1.0, "matched": 0,
+                        "unmet_demand": len(buyers), "fill_rate": 0.0, "revenue": 0.0},
+            "moves": [],
+        })
+        for r in range(1, total_r + 1):
+            if cancel_check:
+                cancel_check()
+            prev = history[-1]["metrics"]
+            state_txt = (
+                f"Supply={supply}, Total Demand={len(buyers)}, Prev Clearing Price={prev['clearing_price']}, "
+                f"Prev Fill Rate={_pct(prev['fill_rate'])}, Prev Unmet Demand={prev['unmet_demand']}"
+            )
+            llm_moves, ok = _llm_round_decisions(sub, r, total_r, state_txt, spec["actors"], complete_fn, lang)
+            if ok:
+                llm_ok_rounds += 1
+            op_id = spec["actors"][0]["id"]
+            mv = llm_moves.get(op_id)
+            if mv:
+                action = str(mv.get("action") or "hold")
+                cur_mult = _clamp(float(mv.get("price_multiplier", cur_mult) or cur_mult), 0.75, 1.85)
+                rat = str(mv.get("rationale") or action).strip()[:100]
+            else:
+                # Tatonnement / surge-pricing equilibrium discovery
+                if prev["unmet_demand"] > supply * 0.4 and r > 1:
+                    cur_mult = _clamp(cur_mult * 1.08, 0.75, 1.85)
+                    action = "raise_price"
+                    rat = "供不应求，小幅上调动态定价以出清排队" if zh else "Excess demand: nudge surge price upward"
+                elif prev["fill_rate"] < 0.85 and r > 1:
+                    cur_mult = _clamp(cur_mult * 0.93, 0.75, 1.85)
+                    action = "discount"
+                    rat = "成交率偏低，回调价格吸引边缘需求" if zh else "Under-utilized supply: lower price to clear"
+                else:
+                    cur_mult = _clamp(cur_mult * (1.0 + rng.uniform(-0.02, 0.03)), 0.75, 1.85)
+                    action = "hold"
+                    rat = "接近供需均衡区间，微调稳态定价" if zh else "Near market clearing equilibrium"
+
+            # Exact auction / matching clearing
+            ask_price = round(base_p * cur_mult, 2)
+            # Small round demand wave (e.g. peak then taper)
+            wave = 1.0 + 0.12 * math.sin(math.pi * r / max(2, total_r))
+            eligible = [b for b in buyers if b["wtp"] * wave >= ask_price]
+            eligible.sort(key=lambda b: b["wtp"], reverse=True)
+            matched = min(supply, len(eligible))
+            unmet = max(0, len(eligible) - supply)
+            # Clearing price = marginal winning bidder's WTP if oversubscribed, else ask_price
+            clearing_p = round(eligible[matched - 1]["wtp"] * wave, 2) if (matched == supply and len(eligible) > supply) else ask_price
+            fill_rate = round(matched / max(1, supply), 4)
+            revenue = round(matched * clearing_p, 1)
+            history.append({
+                "round": r,
+                "metrics": {
+                    "clearing_price": clearing_p, "ask_price": ask_price, "multiplier": round(cur_mult, 2),
+                    "eligible_demand": len(eligible), "matched": matched, "unmet_demand": unmet,
+                    "fill_rate": fill_rate, "revenue": revenue,
+                },
+                "moves": [{"id": op_id, "name": spec["actors"][0]["name"], "action": action,
+                           "price": clearing_p, "rationale": rat}],
+            })
+            if emit:
+                emit("round_progress", {"round": r, "total": total_r})
+
+    else:  # network
+        pop = int(wi["population"])
+        exposed = int(wi["initial_exposed"])
+        sentiment = float(wi["initial_sentiment"])  # -1..+1
+        virality = float(wi["topic_virality"])
+        kol_factor = 1.0 + min(0.8, wi["kol_count"] / 35.0)
+        history.append({
+            "round": 0,
+            "metrics": {
+                "exposed": exposed, "reach_rate": round(exposed / pop, 4),
+                "new_exposed": exposed, "sentiment": round(sentiment, 3),
+                "negative_share": round(_clamp((1.0 - sentiment) / 2.0, 0.0, 1.0), 4),
+            },
+            "moves": [],
+        })
+        for r in range(1, total_r + 1):
+            if cancel_check:
+                cancel_check()
+            prev = history[-1]["metrics"]
+            state_txt = (
+                f"Population={pop}, Cumulative Reach={prev['exposed']} ({_pct(prev['reach_rate'])}), "
+                f"New Last Round={prev['new_exposed']}, Sentiment={prev['sentiment']:.2f} (-1=negative, +1=positive)"
+            )
+            llm_moves, ok = _llm_round_decisions(sub, r, total_r, state_txt, spec["actors"], complete_fn, lang)
+            if ok:
+                llm_ok_rounds += 1
+            pr_id = spec["actors"][0]["id"]
+            mv = llm_moves.get(pr_id)
+            if mv:
+                action = str(mv.get("action") or "clarify")
+                s_shift = _clamp(float(mv.get("sentiment_shift", 0.0) or 0.0), -0.25, 0.30)
+                v_mult = _clamp(float(mv.get("virality_mult", 1.0) or 1.0), 0.55, 1.55)
+                rat = str(mv.get("rationale") or action).strip()[:100]
+            else:
+                if sentiment < -0.25 and r <= 3:
+                    action, s_shift, v_mult = "apologize", 0.14, 0.85
+                    rat = "快速发布诚恳致歉与整改方案，降低负面转发烈度" if zh else "Fast transparent apology to cool negative amplification"
+                elif sentiment < 0:
+                    action, s_shift, v_mult = "compensate", 0.10, 0.78
+                    rat = "推出用户补偿与核心 KOL 沟通，修复口碑" if zh else "Offer user compensation & engage KOLs"
+                else:
+                    action, s_shift, v_mult = "boost_positive", 0.05, 1.12
+                    rat = "联动头部 KOL 放大正向口碑裂变" if zh else "Partner with KOLs to sustain positive viral loop"
+
+            # Exact SIR-like network diffusion with KOL hub multiplier and attention decay
+            susceptible = max(0, pop - exposed)
+            decay = math.exp(-0.18 * (r - 1))
+            # Negative/high-arousal topics spread slightly faster
+            arousal = 1.0 + 0.35 * abs(sentiment)
+            eff_beta = virality * kol_factor * v_mult * decay * arousal
+            new_exp = int(round(susceptible * (1.0 - math.exp(-eff_beta * (exposed / max(1, pop)) * 3.2))))
+            new_exp = int(_clamp(new_exp, 0, susceptible))
+            exposed = min(pop, exposed + new_exp)
+            sentiment = round(_clamp(sentiment + s_shift + rng.uniform(-0.04, 0.04), -1.0, 1.0), 3)
+            neg_share = round(_clamp((1.0 - sentiment) / 2.0, 0.0, 1.0), 4)
+
+            history.append({
+                "round": r,
+                "metrics": {
+                    "exposed": exposed, "reach_rate": round(exposed / pop, 4),
+                    "new_exposed": new_exp, "sentiment": sentiment, "negative_share": neg_share,
+                },
+                "moves": [{"id": pr_id, "name": spec["actors"][0]["name"], "action": action,
+                           "sentiment": sentiment, "rationale": rat}],
+            })
+            if emit:
+                emit("round_progress", {"round": r, "total": total_r})
+
+    return {
+        "template": "sandbox",
+        "submode": sub,
+        "roster": [{"id": a["id"], "name": a["name"], "role": a["role"]} for a in spec["actors"]],
+        "history": history,
+        "stats": {"calls": total_r, "failed": total_r - llm_ok_rounds, "llm_ok": llm_ok_rounds, "rounds": total_r},
+    }
+
+
+# ────────────────────────────────────────── aggregation ──
+
+def aggregate_sandbox(intake: Dict[str, Any], plan: Dict[str, Any], eval_rec: Dict[str, Any]) -> Dict[str, Any]:
+    spec = plan["spec"]
+    sub = spec["submode"]
+    lang = plan["lang"]
+    history = eval_rec.get("history") or []
+    final = history[-1] if history else {"round": 0, "metrics": {}}
+    stats = eval_rec.get("stats") or {"calls": spec["rounds"], "llm_ok": 0}
+
+    summary_kpis: Dict[str, Any] = {"rounds": spec["rounds"], "llm_ok_rounds": stats.get("llm_ok", 0)}
+    scorecard: List[Dict[str, Any]] = []
+
+    if sub == "game":
+        fm = final.get("metrics") or {}
+        im = (history[0].get("metrics") or {}) if history else {}
+        for a in spec["actors"]:
+            aid = a["id"]
+            f = fm.get(aid) or {}
+            i0 = im.get(aid) or {}
+            scorecard.append({
+                "id": aid, "name": a["name"],
+                "initial_share": i0.get("share", a["initial_share"]),
+                "final_share": f.get("share", a["initial_share"]),
+                "share_delta": round(f.get("share", 0) - i0.get("share", 0), 4),
+                "final_price": f.get("price", a["initial_price"]),
+                "cum_profit": f.get("cum_profit", 0.0),
+                "final_cash": f.get("cash", a["cash_reserve"]),
+            })
+        scorecard.sort(key=lambda x: x["final_share"], reverse=True)
+        summary_kpis["leader"] = scorecard[0]["name"] if scorecard else "—"
+        summary_kpis["leader_share"] = scorecard[0]["final_share"] if scorecard else 0.0
+        summary_kpis["total_industry_profit"] = round(sum(x["cum_profit"] for x in scorecard), 1)
+
+    elif sub == "market":
+        rounds_only = [h["metrics"] for h in history[1:]] or [final["metrics"]]
+        prices = [m["clearing_price"] for m in rounds_only]
+        fills = [m["fill_rate"] for m in rounds_only]
+        summary_kpis["final_clearing_price"] = prices[-1]
+        summary_kpis["peak_clearing_price"] = max(prices)
+        summary_kpis["avg_fill_rate"] = sum(fills) / len(fills)
+        summary_kpis["total_revenue"] = round(sum(m.get("revenue", 0) for m in rounds_only), 1)
+        summary_kpis["final_unmet"] = rounds_only[-1].get("unmet_demand", 0)
+
+    else:  # network
+        rounds_only = [h["metrics"] for h in history[1:]] or [final["metrics"]]
+        peak_new = max(rounds_only, key=lambda m: m.get("new_exposed", 0))
+        peak_r = next((h["round"] for h in history[1:] if h["metrics"] is peak_new), 1)
+        summary_kpis["final_reach"] = final["metrics"].get("exposed", 0)
+        summary_kpis["final_reach_rate"] = final["metrics"].get("reach_rate", 0.0)
+        summary_kpis["final_sentiment"] = final["metrics"].get("sentiment", 0.0)
+        summary_kpis["final_negative_share"] = final["metrics"].get("negative_share", 0.0)
+        summary_kpis["peak_round"] = peak_r
+        summary_kpis["peak_new_exposed"] = peak_new.get("new_exposed", 0)
+
+    return {
+        "template": "sandbox",
+        "submode": sub,
+        "lang": lang,
+        "spec": spec,
+        "kpis": summary_kpis,
+        "scorecard": scorecard,
+        "history": history,
+    }
+
+
+# ────────────────────────────────────────── markdown report ──
+
+def build_sandbox_report(
+    question: str,
+    intake: Dict[str, Any],
+    world: Optional[Dict[str, Any]],
+    plan: Dict[str, Any],
+    eval_rec: Optional[Dict[str, Any]],
+    results: Dict[str, Any],
+    complete_fn: Optional[CompleteFn] = None,
+) -> Dict[str, Any]:
+    lang = results.get("lang") or intake.get("lang") or "zh"
+    zh = lang == "zh"
+    spec = results["spec"]
+    sub = spec["submode"]
+    cur = spec["currency"]
+    ru = spec["round_unit"]
+    kpis = results["kpis"]
+    history = results.get("history") or []
+    scorecard = results.get("scorecard") or []
+
+    sub_tag = {
+        "game": "多轮博弈推演报告" if zh else "Dynamic Game Simulation Report",
+        "market": "稀缺撮合与出清推演报告" if zh else "Market Clearing & Auction Report",
+        "network": "社交网络传播推演报告" if zh else "Network Diffusion Simulation Report",
+    }[sub]
+    title = f"{sub_tag}：{spec['title']}"
+    lines: List[str] = [f"# {title}", ""]
+
+    # Executive callout
+    if sub == "game" and scorecard:
+        lead = scorecard[0]
+        if zh:
+            verdict = (
+                f"经过 **{spec['rounds']} {ru}**多方动态出招与 Python 严格结算（AI 实时决策 **{kpis['llm_ok_rounds']}/{spec['rounds']}** {ru}），"
+                f"**{lead['name']}** 最终以 **{_pct(lead['final_share'])}** 的市场份额领先（较初始 {'+' if lead['share_delta'] >= 0 else ''}{lead['share_delta'] * 100:.1f}pp），"
+                f"累计利润 **{_fmt_num(lead['cum_profit'], cur, True)}**；全行业累计利润为 **{_fmt_num(kpis['total_industry_profit'], cur, True)}**。"
+            )
+        else:
+            verdict = (
+                f"After **{spec['rounds']} {ru}s** of interactive play (**{kpis['llm_ok_rounds']}/{spec['rounds']}** live AI rounds), "
+                f"**{lead['name']}** finishes ahead with **{_pct(lead['final_share'])}** share and **{_fmt_num(lead['cum_profit'], cur, True)}** cumulative profit."
+            )
+    elif sub == "market":
+        if zh:
+            verdict = (
+                f"经过 **{spec['rounds']} {ru}**供需撮合出清（供给 {spec['market_params']['supply_units']} 单位 × 需求 {spec['market_params']['demand_agents']} 人），"
+                f"最终成交均价收敛至 **{_fmt_num(kpis['final_clearing_price'], cur, True)}**（峰值 {_fmt_num(kpis['peak_clearing_price'], cur, True)}），"
+                f"平均供给成交率 **{_pct(kpis['avg_fill_rate'])}**，末轮未满足排队需求 **{kpis['final_unmet']}** 人。"
+            )
+        else:
+            verdict = (
+                f"Over **{spec['rounds']} {ru}s** of scarce-resource clearing, final clearing price settled at **{_fmt_num(kpis['final_clearing_price'], cur, True)}** "
+                f"(peak {_fmt_num(kpis['peak_clearing_price'], cur, True)}), averaging **{_pct(kpis['avg_fill_rate'])}** fill rate."
+            )
+    else:
+        if zh:
+            verdict = (
+                f"在 **{spec['network_params']['population']:,} 节点**（含 {spec['network_params']['kol_count']} 个核心 KOL）社交网络中推演 **{spec['rounds']} {ru}**，"
+                f"累计触达 **{kpis['final_reach']:,} 人（{_pct(kpis['final_reach_rate'])}）**，扩散峰值出现在第 **{kpis['peak_round']} {ru}**（单{ru}新增 {kpis['peak_new_exposed']} 人），"
+                f"末期整体情绪指数 **{kpis['final_sentiment']:+.2f}**（负面情绪占比 {_pct(kpis['final_negative_share'])}）。"
+            )
+        else:
+            verdict = (
+                f"Across **{spec['network_params']['population']:,} nodes** over **{spec['rounds']} {ru}s**, cumulative reach hit **{kpis['final_reach']:,} ({_pct(kpis['final_reach_rate'])})**, "
+                f"peaking on {ru} **{kpis['peak_round']}** with final sentiment **{kpis['final_sentiment']:+.2f}**."
+            )
+    lines.append(f"> {verdict}")
+    lines.append("")
+
+    # Section 1 & 2: Trajectory + timeseries exhibits
+    cats = [f"{ru}{h['round']}" if zh else f"{ru[0]}{h['round']}" for h in history]
+    lines.append("## 1. 逐轮演化轨迹与核心走势" if zh else "## 1. Round-by-Round Trajectory")
+    lines.append("")
+
+    if sub == "game":
+        share_series = [
+            {"name": a["name"], "data": [round((h["metrics"].get(a["id"]) or {}).get("share", 0) * 100, 1) for h in history], "lead": idx == 0}
+            for idx, a in enumerate(spec["actors"])
+        ]
+        lines.append(_exhibit({
+            "type": "timeseries",
+            "title": "各参与方市场份额逐轮演化（%）" if zh else "Market Share Trajectory (%)",
+            "unit": "%",
+            "categories": cats,
+            "series": share_series,
+        }))
+        lines.append("")
+        profit_series = [
+            {"name": a["name"], "data": [round((h["metrics"].get(a["id"]) or {}).get("cum_profit", 0), 0) for h in history], "lead": idx == 0}
+            for idx, a in enumerate(spec["actors"])
+        ]
+        lines.append(_exhibit({
+            "type": "timeseries",
+            "title": f"各参与方累计利润走势（{cur}）" if zh else f"Cumulative Profit Trajectory ({cur})",
+            "unit": _cur_sym(cur),
+            "categories": cats,
+            "series": profit_series,
+        }))
+        lines.append("")
+
+        lines.append("## 2. 参与方终局成绩单对比" if zh else "## 2. Final Actor Scorecard")
+        lines.append("")
+        if zh:
+            lines.append("| 参与方 | 初始份额 | 最终份额 | 份额变化 | 末轮定价 | 累计利润 | 剩余现金流 |")
+            lines.append("|---|---:|---:|---:|---:|---:|---:|")
+            for s in scorecard:
+                lines.append(
+                    f"| {s['name']} | {_pct(s['initial_share'])} | {_pct(s['final_share'])} | "
+                    f"{'+' if s['share_delta'] >= 0 else ''}{s['share_delta'] * 100:.1f}pp | "
+                    f"{_fmt_num(s['final_price'], cur, True)} | {_fmt_num(s['cum_profit'], cur, True)} | {_fmt_num(s['final_cash'], cur, True)} |"
+                )
+        else:
+            lines.append("| Actor | Initial Share | Final Share | Delta | Final Price | Cum. Profit | Final Cash |")
+            lines.append("|---|---:|---:|---:|---:|---:|---:|")
+            for s in scorecard:
+                lines.append(
+                    f"| {s['name']} | {_pct(s['initial_share'])} | {_pct(s['final_share'])} | "
+                    f"{'+' if s['share_delta'] >= 0 else ''}{s['share_delta'] * 100:.1f}pp | "
+                    f"{_fmt_num(s['final_price'], cur, True)} | {_fmt_num(s['cum_profit'], cur, True)} | {_fmt_num(s['final_cash'], cur, True)} |"
+                )
+        lines.append("")
+
+    elif sub == "market":
+        r_hist = history[1:]
+        r_cats = [f"{ru}{h['round']}" if zh else f"R{h['round']}" for h in r_hist]
+        lines.append(_exhibit({
+            "type": "timeseries",
+            "title": f"逐轮成交出清价走势（{cur}）" if zh else f"Clearing Price by Round ({cur})",
+            "unit": _cur_sym(cur),
+            "categories": r_cats,
+            "series": [{"name": "出清价" if zh else "Clearing Price",
+                        "data": [h["metrics"]["clearing_price"] for h in r_hist], "lead": True}],
+        }))
+        lines.append("")
+        lines.append(_exhibit({
+            "type": "grouped_bars",
+            "title": "逐轮成交率与未满足排队需求" if zh else "Fill Rate (%) by Round",
+            "unit": "%",
+            "categories": r_cats,
+            "series": [{"name": "供给成交率" if zh else "Fill Rate %",
+                        "data": [round(h["metrics"]["fill_rate"] * 100, 1) for h in r_hist]}],
+        }))
+        lines.append("")
+
+        lines.append("## 2. 供需出清核心指标汇总" if zh else "## 2. Market Clearing Summary")
+        lines.append("")
+        lines.append("| 指标 | 数值 |" if zh else "| Metric | Value |")
+        lines.append("|---|---:|")
+        lines.append(f"| {'最终出清价' if zh else 'Final clearing price'} | {_fmt_num(kpis['final_clearing_price'], cur, True)} |")
+        lines.append(f"| {'峰值出清价' if zh else 'Peak clearing price'} | {_fmt_num(kpis['peak_clearing_price'], cur, True)} |")
+        lines.append(f"| {'平均供给成交率' if zh else 'Avg fill rate'} | {_pct(kpis['avg_fill_rate'])} |")
+        lines.append(f"| {'全周期总成交额' if zh else 'Total gross volume'} | {_fmt_num(kpis['total_revenue'], cur, True)} |")
+        lines.append(f"| {'末轮未满足排队需求' if zh else 'Final unmet demand'} | {kpis['final_unmet']} |")
+        lines.append("")
+
+    else:  # network
+        lines.append(_exhibit({
+            "type": "timeseries",
+            "title": "累计触达率与负面情绪占比走势（%）" if zh else "Cumulative Reach & Negative Sentiment (%)",
+            "unit": "%",
+            "categories": cats,
+            "series": [
+                {"name": "累计触达率" if zh else "Reach %", "data": [round(h["metrics"]["reach_rate"] * 100, 1) for h in history], "lead": True},
+                {"name": "负面情绪占比" if zh else "Negative %", "data": [round(h["metrics"]["negative_share"] * 100, 1) for h in history], "lead": False},
+            ],
+        }))
+        lines.append("")
+        lines.append(_exhibit({
+            "type": "grouped_bars",
+            "title": f"每{ru}新增触达人数" if zh else f"New Reach per {ru}",
+            "unit": "人" if zh else "",
+            "categories": cats[1:],
+            "series": [{"name": "新增触达" if zh else "New Exposed", "data": [h["metrics"]["new_exposed"] for h in history[1:]]}],
+        }))
+        lines.append("")
+
+        lines.append("## 2. 传播扩散核心指标汇总" if zh else "## 2. Diffusion Summary")
+        lines.append("")
+        lines.append("| 指标 | 数值 |" if zh else "| Metric | Value |")
+        lines.append("|---|---:|")
+        lines.append(f"| {'网络总节点数' if zh else 'Population'} | {spec['network_params']['population']:,} |")
+        lines.append(f"| {'最终累计触达' if zh else 'Final reach'} | {kpis['final_reach']:,} ({_pct(kpis['final_reach_rate'])}) |")
+        lines.append(f"| {'扩散峰值回合' if zh else 'Peak wave'} | 第 {kpis['peak_round']} {ru}（新增 {kpis['peak_new_exposed']}） |")
+        lines.append(f"| {'末期情绪指数' if zh else 'Final sentiment'} | {kpis['final_sentiment']:+.2f} |")
+        lines.append("")
+
+    # Section 3: Key turning points & actor rationales
+    lines.append("## 3. 关键回合复盘与参与方决策逻辑" if zh else "## 3. Key Turning Points & Actor Rationales")
+    lines.append("")
+    shown = 0
+    for h in history[1:]:
+        mvs = h.get("moves") or []
+        if not mvs:
+            continue
+        if h["round"] in (1, 2, max(2, spec["rounds"] // 2), spec["rounds"]) or shown < 4:
+            parts = [f"**{m['name']}**（`{m['action']}`）：{m['rationale']}" for m in mvs]
+            lines.append(f"- **第 {h['round']} {ru}**：" + "；".join(parts) if zh else f"- **{ru} {h['round']}**: " + "; ".join(parts))
+            shown += 1
+    lines.append("")
+
+    # Section 4: Limitations
+    lines.append("## 4. 模型边界与验证建议" if zh else "## 4. Boundaries & Validation")
+    lines.append("")
+    for lim in spec.get("limitations") or []:
+        lines.append(f"- {lim}")
+    lines.append("")
+
+    # ── Appendix ──
+    lines.append("## 附录" if zh else "## Appendix")
+    lines.append("")
+    lines.append("### 沙盘初始设定与结算规则" if zh else "### Sandbox Setup & Transition Rules")
+    lines.append("")
+    lines.append(f"- **沙盘类型**：`{sub}` · 总回合 `{spec['rounds']}` {ru} · AI 实时决策完成度 `{kpis['llm_ok_rounds']}/{spec['rounds']}`")
+    lines.append(f"- **随机种子**：`{plan.get('seed')}`")
+    lines.append("")
+
+    # Full round-by-round table
+    lines.append("### 逐轮完整数值记录" if zh else "### Complete Round-by-Round Table")
+    lines.append("")
+    if sub == "game":
+        hdr = [f"{ru}"] + [f"{a['name']}份额 / 累计利润" for a in spec["actors"]]
+        lines.append("| " + " | ".join(hdr) + " |")
+        lines.append("|---:|" + "---:|" * len(spec["actors"]))
+        for h in history:
+            cells = [str(h["round"])]
+            for a in spec["actors"]:
+                m = (h["metrics"].get(a["id"]) or {})
+                cells.append(f"{_pct(m.get('share', 0))} / {_fmt_num(m.get('cum_profit', 0), cur, True)}")
+            lines.append("| " + " | ".join(cells) + " |")
+    elif sub == "market":
+        lines.append(f"| {ru} | 挂牌价 | 出清价 | 成交量 | 成交率 | 未满足需求 | 本轮成交额 |" if zh else f"| {ru} | Ask | Clearing | Matched | Fill Rate | Unmet | Revenue |")
+        lines.append("|---:|---:|---:|---:|---:|---:|---:|")
+        for h in history[1:]:
+            m = h["metrics"]
+            lines.append(
+                f"| {h['round']} | {_fmt_num(m.get('ask_price', 0), cur, True)} | {_fmt_num(m['clearing_price'], cur, True)} | "
+                f"{m['matched']} | {_pct(m['fill_rate'])} | {m['unmet_demand']} | {_fmt_num(m['revenue'], cur, True)} |"
+            )
+    else:
+        lines.append(f"| {ru} | 累计触达 | 触达率 | 本轮新增 | 情绪指数 | 负面占比 |" if zh else f"| {ru} | Reach | Reach % | New | Sentiment | Negative % |")
+        lines.append("|---:|---:|---:|---:|---:|---:|")
+        for h in history:
+            m = h["metrics"]
+            lines.append(
+                f"| {h['round']} | {m['exposed']:,} | {_pct(m['reach_rate'])} | {m['new_exposed']:,} | {m['sentiment']:+.2f} | {_pct(m['negative_share'])} |"
+            )
+    lines.append("")
+
+    # Full actor decision log
+    lines.append("### 逐轮参与方出招日志" if zh else "### Round-by-Round Actor Decision Log")
+    lines.append("")
+    lines.append(f"| {ru} | 参与方 | 行动 | 决策理由 |" if zh else f"| {ru} | Actor | Action | Rationale |")
+    lines.append("|---:|---|---|---|")
+    for h in history[1:]:
+        for m in h.get("moves") or []:
+            rat = (m.get("rationale") or "—").replace("|", "/")
+            lines.append(f"| {h['round']} | {m['name']} | `{m['action']}` | {rat} |")
+    lines.append("")
+
+    md = "\n".join(lines).strip() + "\n"
+    return {
+        "title": title,
+        "summary": spec["summary"],
+        "markdown": md,
+        "narrative_audit": {"template": "sandbox", "submode": sub, "llm_ok": kpis["llm_ok_rounds"], "rounds": spec["rounds"]},
+    }

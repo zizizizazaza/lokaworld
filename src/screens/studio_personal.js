@@ -156,6 +156,9 @@ export function personalPayload(card) {
     shared_conditions: c.shared_conditions || [],
     ...(c.cash_plan ? { cash_plan: c.cash_plan } : {}),
     ...(c.experiment ? { experiment: c.experiment } : {}),
+    ...(c.survey ? { survey: c.survey } : {}),
+    ...(c.sandbox ? { sandbox: c.sandbox } : {}),
+    ...(c.router_meta ? { router_meta: c.router_meta } : {}),
     variants: (c.variants || []).filter((v) => v && (Object.keys(v.change || {}).length || v.pending_share != null))
       .map((v) => ({ ...v, confirmed: Object.keys(v.change || {}).length > 0 })),
     sim,
@@ -316,10 +319,37 @@ export function personalCardHtml(card, NS, esc) {
       <b data-simv="${k}">${v}</b>
     </label>`;
   };
+  const zh = c.lang === 'zh';
+  const activeMode = c.template === 'experiment' ? 'experiment'
+    : c.template === 'survey' ? 'survey'
+      : c.template === 'sandbox' ? 'sandbox'
+        : 'personal';
+  const rm = c.router_meta || {};
+  const modeDefs = [
+    { id: 'personal', label: zh ? '单人决策' : 'Personal' },
+    { id: 'experiment', label: zh ? '受控对照' : 'Experiment' },
+    { id: 'survey', label: zh ? '受众调研' : 'Survey / WTP' },
+    { id: 'sandbox', label: zh ? '多轮博弈沙盘' : 'Sandbox' },
+  ];
+  const subLabel = activeMode === 'sandbox' && rm.submode
+    ? ({ game: zh ? '动态博弈/价格战' : 'Dynamic game', market: zh ? '稀缺撮合/拍卖' : 'Market clearing', network: zh ? '社交网络传播' : 'Network diffusion' }[rm.submode] || rm.submode)
+    : '';
+  const routerBar = `
+    <div class="${NS}-pf-router">
+      <div class="${NS}-pf-router-top">
+        <span>${zh ? '模拟引擎（已自动识别，可一键切换）' : 'Simulation engine (auto-detected — click to switch)'}</span>
+        ${subLabel ? `<em>${esc(subLabel)}</em>` : ''}
+      </div>
+      <div class="${NS}-pf-router-pills">
+        ${modeDefs.map((m) => `<button type="button" class="${NS}-pf-mpill${m.id === activeMode ? ' is-on' : ''}" data-engine-mode="${m.id}">${esc(m.label)}</button>`).join('')}
+      </div>
+      ${rm.reason ? `<small class="${NS}-pf-router-why">${esc(rm.reason)}</small>` : ''}
+    </div>`;
   return `
     <div class="${NS}-review ${NS}-step1 ${NS}-pf">
       <div class="${NS}-review-head"><h3>The decision</h3>
         <p>Read from your question — check it. Numbers left empty are estimated by the run and labelled as estimates in the report.</p></div>
+      ${routerBar}
       ${startup ? `<p class="${NS}-pf-tpl">Matched the specialised model for <b>one more attempt vs a job</b>.</p>` : ''}
       ${c.thin ? `<p class="${NS}-pf-thin">⚠ The question says very little about you, so the model will use general estimates and the answer will be about a typical person. Add your numbers below — or go back and describe your situation, reasons and worries — for an answer about you.</p>` : ''}
       <div class="${NS}-pf-opts">
@@ -487,6 +517,35 @@ export function personalRunHtml(P, stageIdx, phase, NS, esc) {
         <div><b>${esc((t.stage1 || 0).toLocaleString())}${t.stage2 ? ` / ${esc((t.stage2 || 0).toLocaleString())}` : ''}</b><span>stage-1${t.stage2 ? ' / stage-2' : ''} picks</span></div>
       </div>
       <p class="${NS}-pr-note">Full factor breakdowns and cross-cell tables are in the <b>Report</b> tab.</p>`;
+  } else if (D && D.template === 'survey') {
+    const ov = D.overall || {};
+    const optP = D.optimal_price;
+    const scur = D.currency || cur;
+    dec = `<div class="${NS}-pr-kpis">
+        <div><b>${esc((ov.n || 0).toLocaleString())}</b><span>synthetic respondents</span></div>
+        <div><b>${esc(fmtPct(ov.intent_rate))}</b><span>positive intent (4–5/5)</span></div>
+        <div><b>${esc(optP ? fmtMoney(optP.price, scur) : (ov.median_wtp != null ? fmtMoney(ov.median_wtp, scur) : `${(ov.mean_score || 0).toFixed(2)}/5`))}</b><span>${optP ? 'revenue-optimal price' : (ov.median_wtp != null ? 'median WTP' : 'mean score')}</span></div>
+      </div>
+      <p class="${NS}-pr-note">Segment breakdowns, elasticity curve and verbatim quotes are in the <b>Report</b> tab.</p>`;
+  } else if (D && D.template === 'sandbox') {
+    const k = D.kpis || {};
+    const scur = D.currency || cur;
+    let kpiHtml = '';
+    if (D.submode === 'game') {
+      kpiHtml = `<div><b>${esc(k.leader || '—')}</b><span>leading actor</span></div>
+        <div><b>${esc(fmtPct(k.leader_share))}</b><span>final share</span></div>
+        <div><b>${esc(String(k.rounds || 0))}</b><span>interactive rounds</span></div>`;
+    } else if (D.submode === 'market') {
+      kpiHtml = `<div><b>${esc(fmtMoney(k.final_clearing_price, scur))}</b><span>final clearing price</span></div>
+        <div><b>${esc(fmtPct(k.avg_fill_rate))}</b><span>avg fill rate</span></div>
+        <div><b>${esc(String(k.rounds || 0))}</b><span>clearing rounds</span></div>`;
+    } else {
+      kpiHtml = `<div><b>${esc(fmtPct(k.final_reach_rate))}</b><span>cumulative reach</span></div>
+        <div><b>${esc(k.final_sentiment != null ? `${k.final_sentiment >= 0 ? '+' : ''}${Number(k.final_sentiment).toFixed(2)}` : '—')}</b><span>final sentiment</span></div>
+        <div><b>${esc(String(k.rounds || 0))}</b><span>diffusion rounds</span></div>`;
+    }
+    dec = `<div class="${NS}-pr-kpis">${kpiHtml}</div>
+      <p class="${NS}-pr-note">Round-by-round trajectories and actor decision logs are in the <b>Report</b> tab.</p>`;
   } else if (D && D.template === 'generic') {
     const lbl = Object.fromEntries((D.options || []).map((o) => [o.id, o.label]));
     const bars = (D.options || []).map((o) => `<div class="${NS}-pr-opt${o.id === D.best ? ' is-best' : ''}">
@@ -572,8 +631,8 @@ export function personalFromBundle(decision) {
   const card = intake ? normalizeCard(intake) : (decision.profile ? cardFromV1(decision.profile) : null);
   const a = decision.assumptions || null;
   let assumptions = null;
-  if (a && a.template === 'experiment') {
-    assumptions = { template: 'experiment', params: {}, sources: 0 };
+  if (a && (a.template === 'experiment' || a.template === 'survey' || a.template === 'sandbox')) {
+    assumptions = { template: a.template, params: {}, sources: 0 };
   } else if (a && a.template === 'generic' && a.model) {
     const params = {};
     Object.entries(a.model.params || {}).forEach(([k, v]) => {
@@ -596,6 +655,10 @@ export function personalFromBundle(decision) {
   let dec = null;
   if (r.template === 'experiment') {
     dec = { template: 'experiment', totals: r.totals || {}, factors: (r.factor_tables || []).map((f) => ({ id: f.factor_id, label: f.label })) };
+  } else if (r.template === 'survey') {
+    dec = { template: 'survey', overall: r.overall || {}, optimal_price: r.optimal_price, currency: (r.spec || {}).currency || 'CNY' };
+  } else if (r.template === 'sandbox') {
+    dec = { template: 'sandbox', submode: r.submode, kpis: r.kpis || {}, currency: (r.spec || {}).currency || 'CNY' };
   } else if (r.template === 'generic') {
     dec = { template: 'generic', best: r.best, runner_up: r.runner_up, options: r.options,
       p_best: Object.fromEntries(Object.entries(r.per_option || {}).map(([o, v]) => [o, v.p_best])),
@@ -613,6 +676,14 @@ export function personalFromBundle(decision) {
 }
 
 export const PERSONAL_CSS = `
+  .st-pf-router{background:rgba(42,91,215,0.045); border:1px solid rgba(42,91,215,0.18); border-radius:10px; padding:.55rem .7rem; margin-bottom:.7rem; display:flex; flex-direction:column; gap:.4rem;}
+  .st-pf-router-top{display:flex; align-items:center; justify-content:space-between; gap:.5rem; font-size:.73rem; color:var(--st-mut);}
+  .st-pf-router-top em{font-style:normal; font-size:.71rem; color:var(--st-accent); font-weight:600; background:rgba(42,91,215,0.09); padding:.12rem .45rem; border-radius:999px;}
+  .st-pf-router-pills{display:flex; flex-wrap:wrap; gap:.35rem;}
+  .st-pf-mpill{appearance:none; border:1px solid #c7c3b8; background:var(--st-card); color:var(--st-ink); border-radius:999px; padding:.24rem .68rem; font:inherit; font-size:.78rem; cursor:pointer; transition:all .14s ease;}
+  .st-pf-mpill:hover{border-color:var(--st-accent); color:var(--st-accent);}
+  .st-pf-mpill.is-on{background:var(--st-accent); border-color:var(--st-accent); color:#fff; font-weight:600;}
+  .st-pf-router-why{font-size:.72rem; color:var(--st-mut); line-height:1.35;}
   .st-modes{display:flex; align-items:center; gap:.6rem; flex-wrap:wrap; padding:.2rem 0 .1rem;}
   .st-modes > span{font-size:.74rem; color:var(--st-mut); font-family:var(--font-mono, monospace); letter-spacing:.04em; text-transform:uppercase;}
   .st-pf-grid{display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:.55rem .8rem; margin-bottom:.55rem;}

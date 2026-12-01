@@ -2817,7 +2817,8 @@ def handle_self_world_building(ctx: NodeContext, node: WorkflowNode) -> None:
     ctx.save(p2.F_INTAKE, intake)
     ctx.artifacts["intake"] = intake
     ev = {k: intake.get(k) for k in ("template", "lang", "summary", "options", "inputs",
-                                     "dimensions", "variants", "currency", "sim")}
+                                     "dimensions", "variants", "currency", "sim",
+                                     "router_meta", "experiment", "survey", "sandbox")}
     if intake["template"] == "repeat_attempt":
         profile_info = intake["profile_info"]
         ctx.save(pp.F_PROFILE, profile_info)
@@ -2893,6 +2894,10 @@ def handle_decision_assumptions(ctx: NodeContext, node: WorkflowNode) -> None:
     generic = tmpl == "generic"
     if tmpl == "experiment":
         ctx.emit(node.id, 10, "Generating controlled factorial subjects & shuffled pools")
+    elif tmpl == "survey":
+        ctx.emit(node.id, 10, "Stratifying synthetic audience panel & quotas")
+    elif tmpl == "sandbox":
+        ctx.emit(node.id, 10, "Initializing interactive multi-round sandbox world")
     else:
         ctx.emit(node.id, 10, "Building the decision model" if generic else "Setting base rates and payoffs")
     info = p2.build_inputs(ctx.requirement, intake, world,
@@ -2906,6 +2911,15 @@ def handle_decision_assumptions(ctx: NodeContext, node: WorkflowNode) -> None:
         ctx.emit(node.id, 100,
                  f"Experiment pool ready · {len(pl['subjects']):,} subjects, "
                  f"{pl['n_cells']} cells, {pl['total_applications']:,} shuffled applications")
+    elif tmpl == "survey":
+        pl = info["plan"]
+        ctx.emit(node.id, 100,
+                 f"Synthetic panel ready · {len(pl['respondents']):,} respondents across "
+                 f"{len(pl['spec']['segments'])} segments ({pl['n_batches']} batches)")
+    elif tmpl == "sandbox":
+        sp = info["plan"]["spec"]
+        ctx.emit(node.id, 100,
+                 f"Sandbox ready · {sp['submode']} mode, {len(sp['actors'])} actors, {sp['rounds']} rounds")
     elif generic:
         m = info["model"]
         k = 1 + len(m.get("members") or [])
@@ -2926,21 +2940,34 @@ def handle_life_agents(ctx: NodeContext, node: WorkflowNode) -> None:
     world = _personal_artifact(ctx, "self_world", pp.F_WORLD)
     info = _personal_artifact(ctx, "assumptions", pp.F_ASSUMPTIONS)
     cfg = intake.get("sim") or {}
-    is_exp = intake["template"] == "experiment"
+    tmpl = intake["template"]
+    is_exp = tmpl == "experiment"
+    is_survey = tmpl == "survey"
+    is_sandbox = tmpl == "sandbox"
     if is_exp:
         n_ev = len((info.get("plan") or {}).get("evaluators") or [])
         ctx.emit(node.id, 5, f"Running {n_ev} independent blind evaluators")
+    elif is_survey:
+        n_resp = len((info.get("plan") or {}).get("respondents") or [])
+        ctx.emit(node.id, 5, f"Polling {n_resp:,} synthetic respondents")
+    elif is_sandbox:
+        n_r = ((info.get("plan") or {}).get("spec") or {}).get("rounds", 10)
+        ctx.emit(node.id, 5, f"Running {n_r} interactive sandbox rounds")
     else:
         ctx.emit(node.id, 5, f"Casting {cfg.get('agents', 10)} agents")
 
     def emit(kind, data):
         ctx.emit_event(kind, data)
         if kind == "round_progress":
-            lbl = (f"Evaluators {data['round']}/{data['total']}" if is_exp
-                   else f"Round {data['round']}/{data['total']}")
+            if is_exp:
+                lbl = f"Evaluators {data['round']}/{data['total']}"
+            elif is_survey:
+                lbl = f"Survey batches {data['round']}/{data['total']}"
+            else:
+                lbl = f"Round {data['round']}/{data['total']}"
             ctx.emit(node.id, 10 + int(85 * data["round"] / max(1, data["total"])), lbl)
 
-    llm_fn = _personal_llm(2400, 0.55) if is_exp else _agent_llm()
+    llm_fn = _personal_llm(2400, 0.55) if (is_exp or is_survey or is_sandbox) else _agent_llm()
     rec = p2.run_agent_layer(ctx.requirement, intake, world, info, llm_fn,
                              emit=emit, cancel_check=ctx.check_cancel)
     ctx.save(p2.F_AGENTS, rec)
@@ -2950,7 +2977,8 @@ def handle_life_agents(ctx: NodeContext, node: WorkflowNode) -> None:
     ctx.artifacts["assumptions"] = info
     ctx.emit_event("agents_done", {
         "agents": len(rec.get("roster") or []), "storylines": len(rec.get("storylines") or []),
-        "rounds": (rec.get("config") or {}).get("rounds"), "calls": rec["stats"]["calls"],
+        "rounds": (rec.get("config") or {}).get("rounds") or (rec.get("stats") or {}).get("rounds"),
+        "calls": rec["stats"]["calls"],
         "failed": rec["stats"]["failed"], "cast_fallback": rec.get("cast_fallback"),
         "calibration": {k: {kk: c[kk] for kk in ("label", "before", "after", "low", "high", "signal")}
                         for k, c in (rec.get("calibration") or {}).items()},
@@ -2960,6 +2988,12 @@ def handle_life_agents(ctx: NodeContext, node: WorkflowNode) -> None:
     if is_exp:
         ctx.emit(node.id, 100,
                  f"Evaluators done · {rec['stats'].get('llm_ok', 0)}/{rec['stats']['calls']} blind AI screenings")
+    elif is_survey:
+        ctx.emit(node.id, 100,
+                 f"Survey done · {rec['stats'].get('llm_ok', 0)}/{rec['stats'].get('total_respondents', 0)} AI persona responses")
+    elif is_sandbox:
+        ctx.emit(node.id, 100,
+                 f"Sandbox done · {rec['stats'].get('llm_ok', 0)}/{rec['stats']['calls']} AI interactive rounds")
     else:
         action_count = (f"{len(rec.get('verification') or [])} checks to verify" if rec.get("exploration") else
                         f"{len(rec.get('calibration') or {})} assumptions moved")
@@ -2986,6 +3020,38 @@ def handle_decision_engine(ctx: NodeContext, node: WorkflowNode) -> None:
         })
         ctx.emit(node.id, 100,
                  f"Aggregated {tot['applications']:,} applications · {tot['stage1']:,} stage-1, {tot['stage2']:,} stage-2")
+        return
+    if intake["template"] == "survey":
+        rec = _personal_artifact(ctx, "life_agents", p2.F_AGENTS)
+        ctx.emit(node.id, 20, "Aggregating synthetic audience survey & elasticity")
+        res = p2.run_any_engine(intake, info, cancel_check=ctx.check_cancel, eval_rec=rec)
+        ctx.save(pp.F_DECISION, res)
+        ctx.artifacts["decision"] = res
+        ov = res["overall"]
+        ctx.emit_event("decision_ready", {
+            "template": "survey",
+            "overall": ov,
+            "optimal_price": res.get("optimal_price"),
+            "currency": (res.get("spec") or {}).get("currency", "CNY"),
+            "segments": [{"label": s["label"], "intent_rate": s["intent_rate"]} for s in res.get("segments") or []],
+        })
+        ctx.emit(node.id, 100,
+                 f"Aggregated {ov['n']:,} respondents · positive intent {ov['intent_rate'] * 100:.1f}%")
+        return
+    if intake["template"] == "sandbox":
+        rec = _personal_artifact(ctx, "life_agents", p2.F_AGENTS)
+        ctx.emit(node.id, 20, "Computing multi-round sandbox equilibrium & trajectories")
+        res = p2.run_any_engine(intake, info, cancel_check=ctx.check_cancel, eval_rec=rec)
+        ctx.save(pp.F_DECISION, res)
+        ctx.artifacts["decision"] = res
+        ctx.emit_event("decision_ready", {
+            "template": "sandbox",
+            "submode": res.get("submode"),
+            "kpis": res.get("kpis") or {},
+            "currency": (res.get("spec") or {}).get("currency", "CNY"),
+        })
+        ctx.emit(node.id, 100,
+                 f"Sandbox settled · {res.get('submode')} ({(res.get('kpis') or {}).get('rounds', 0)} rounds)")
         return
 
     fixed = (info.get("model") or {}).get("fixed_cash_schedule")
@@ -3045,7 +3111,7 @@ def handle_decision_report(ctx: NodeContext, node: WorkflowNode) -> None:
     # What a reader would see wrong (wide tables, stray **, swapped labels …).
     # Never blocks the report; logged and kept next to it for diagnosis.
     lint = []
-    if intake["template"] != "experiment":
+    if intake["template"] not in ("experiment", "survey", "sandbox"):
         try:
             from .personal import report_lint as rl
             model = info.get("model") if intake["template"] == "generic" else None
