@@ -1,30 +1,30 @@
 """
-report_video.py — Two-step script-editable, voiceover-driven black-gold explainer
+report_video.py — Two-step script-editable, voiceover-driven editorial explainer
 video generator for Loka reports (16:9 1280x720, target ~1:30).
 
 Workflow:
   Step 1 (Script):
-    DeepSeek generates a 6-7 scene (~90s) structured storyboard JSON saved to
-    05e_report_script.json. Users can inspect and edit every chapter label,
-    headline, visual payload, and voiceover line in the frontend modal.
+    LLM generates a 6-7 scene (~90s) structured storyboard JSON saved to
+    05e_report_script.json, grounded in real report exhibits & Discussion quotes.
+    Users can pick an editorial visual theme, edit voiceover copy, or tweak
+    photo keywords / 3D prop prompts in the frontend modal.
   Step 2 (Render):
-    Using the confirmed/edited storyboard JSON, edge-tts synthesizes fixed-voice
-    audio (zh-CN-XiaoxiaoNeural / en-US-ChristopherNeural), ffprobe measures
-    exact durations, padding gently aligns total runtime near 1:30, and
-    Playwright Chromium renders 1280x720 @ 24fps piped into FFmpeg → 05e_report.mp4.
+    - edge-tts synthesizes voiceover + synced captions
+    - video_assets.py hydrates real photography (Pexels / Unsplash / Wikimedia)
+      and optional AI 3D transparent prop cutouts (#E9E9EE -> feathered PNG)
+    - Playwright Chromium renders 1280x720 @ 24fps piped into FFmpeg → 05e_report.mp4.
 
-Visual template (horizontal 16:9 black-gold editorial style):
-  - Top brand bar + golden chapter-progress navigation bar across all scenes
-  - Warm obsidian cinematic backdrop + serif/sans high-contrast white & amber-gold
-  - 6 focused scene types:
-      1. arrow     — [Left concept] ──→ [Right outcome] frosted glass cards + gold arrow
-      2. icon_card — Wide frosted card: gold line icon + title/sub + big gold keyword
-      3. hero_stat — Centered giant amber-gold number/percentage + italic top kicker
-      4. compare   — Side-by-side black-gold option cards with winning gold highlight
-      5. quote     — Two-line bold serif punchline with amber-gold highlighted phrase
-      6. outro     — Brand signature + gold divider + slogan + AI disclaimer
-  - Bottom-left subtle source badge (e.g. "• 模型模拟")
-  - Clean single-language frameless cinema subtitles synced to edge-tts
+Scene types (10 editorial layouts, inspired by Vox / WSJ / wallstreet-explainer):
+  1. photo_split    — 55/45 editorial split with real photo (Ken Burns) + bold headline
+  2. chart          — Animated SVG bar / ranking / trend-line chart from report data
+  3. evidence       — Tilted report/interview clipping with animated highlighter sweep
+  4. prop_spotlight — Kinetic headline + floating 2.5D transparent 3D prop cutout
+  5. arrow          — [Left concept] ──→ [Right outcome] causal transition
+  6. hero_stat      — Giant typographic KPI number + optional atmospheric photo
+  7. compare        — Side-by-side option cards with winning accent highlight
+  8. icon_card      — Editorial callout card with icon/3D prop + key takeaway
+  9. quote          — Two-line bold serif punchline with highlighted phrase
+ 10. outro          — Brand signature + accent divider + slogan + AI disclaimer
 """
 
 from __future__ import annotations
@@ -43,6 +43,27 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+try:
+    from .video_assets import (
+        DEFAULT_THEME,
+        PALETTES,
+        extract_discussion_quotes,
+        get_palette,
+        hydrate_storyboard_assets,
+        normalize_exhibit_for_video,
+        pick_default_theme,
+    )
+except ImportError:
+    from video_assets import (  # type: ignore[no-redef]
+        DEFAULT_THEME,
+        PALETTES,
+        extract_discussion_quotes,
+        get_palette,
+        hydrate_storyboard_assets,
+        normalize_exhibit_for_video,
+        pick_default_theme,
+    )
+
 logger = logging.getLogger(__name__)
 
 SCRIPT_FILENAME = "05e_report_script.json"
@@ -60,7 +81,18 @@ DEFAULT_VOICES = {
     "en": ["en-US-ChristopherNeural", "en-US-AndrewNeural"],
 }
 
-SCENE_TYPES = ("arrow", "icon_card", "hero_stat", "compare", "quote", "outro")
+SCENE_TYPES = (
+    "photo_split",
+    "chart",
+    "evidence",
+    "prop_spotlight",
+    "arrow",
+    "hero_stat",
+    "compare",
+    "icon_card",
+    "quote",
+    "outro",
+)
 
 _RENDER_SEM = threading.Semaphore(1)
 _JOBS_LOCK = threading.Lock()
@@ -128,20 +160,24 @@ def estimate_duration_s(scenes: List[Dict[str, Any]], lang: str) -> float:
 def _storyboard_sys(lang: str) -> str:
     if lang == "zh":
         return (
-            "你是一位顶级财经/决策解读短视频编导（黑金电影质感、节奏沉稳克制、每幕一个记忆点）。\n"
+            "你是一位顶级财经/深度杂志解说视频编导（类似 Vox / WSJ / 华尔街深度解读风格：视觉层次丰富、实景配图 + 动态数据图 + 荧光笔证据卡 + 3D 视觉道具交错，绝不做千篇一律的纯文字 PPT）。\n"
             "请把下面的模拟报告改编成一条 **约 1 分 30 秒（90 秒）** 的 6–7 幕解说脚本。\n\n"
             "严格要求：\n"
-            "1. **只用报告里的真实数字和结论**，严禁编造任何数字，也严禁照抄示例数字。\n"
+            "1. **只用报告和访谈里的真实数字、原话和结论**，严禁编造数字，也严禁照抄示例数字。\n"
             "2. **总口播字数严格控制在 350–410 个汉字**（共 6–7 幕，每幕 narration 约 48–68 字，最后一幕 outro 约 25–40 字），确保按正常语速刚好约 1 分 30 秒。\n"
-            "3. 每幕必须有一个简短的顶部章节标签 `chapter`（3–5 个汉字，如：核心矛盾、关键数字、方案对比、下行风险、现实摩擦、核实清单、结语），用于顶部金色进度导航条。\n"
-            "4. 画面类型丰富搭配，从以下 6 种中选择（每幕必须合法，最后一幕必须是 outro）：\n"
-            "   - `arrow`：因果/核心冲突双框箭头，字段 `left`、`right`（各<=8字）、`sub`（简短副标题）\n"
-            "   - `hero_stat`：居中巨型金色数字，字段 `kicker`（顶部斜体小标<=14字）、`stat`（巨型数字如 43.2万 或 38.3%）、`sub`（下方一句解读<=28字）\n"
-            "   - `compare`：左右双方案黑金对比卡，字段 `title`、`left`:{label,value,sub,win}、`right`:{label,value,sub,win}\n"
-            "   - `icon_card`：居中宽幅磨砂信息卡，字段 `icon`（coins|shield|users|chart|clock|target）、`title`（<=14字）、`sub`（<=32字）、`keyword`（右侧大号金字<=8字）\n"
-            "   - `quote`：两行震撼金句大字，字段 `line1`（<=14字）、`line2`（<=16字）、`highlight`（line2中要染金的关键词）\n"
-            "   - `outro`：品牌结尾幕，字段 `brand`（Loka World）、`slogan`（<=14字）、`disclaimer`（简短免责声明）\n"
-            "5. 每幕可带 `badge`（左下角小角标，如「模型模拟」「核心结论」「现实摩擦」）。\n"
+            "3. 每幕必须有简短的顶部章节标签 `chapter`（3–5 字），用于顶部进度导航条。\n"
+            "4. **画面多样性硬规则**（相邻两幕绝不重复同一种 type；必须包含至少 1 幕 `photo_split`、至少 1 幕 `chart`、至少 1 幕 `evidence`；最后一幕必须是 `outro`）：\n"
+            "   - `photo_split`：实景摄影图文分屏（最适合第 1 幕开场），字段 `kicker`(<=12字)、`headline`(<=18字)、`sub`(<=36字)、`photo_query`(2–4个英文摄影搜索词，如 `modern apartment skyline` 或 `dog owner collar`)、`align`(`left`|`right`)、可选 `prop_prompt`(英文3D单个物体描述)\n"
+            "   - `chart`：动态生长数据图（把报告真实数据画成柱状图或折线图），字段 `title`(<=22字)、`sub`(<=32字)、`chart`: `{kind:'bar'|'hbar'|'line', unit:'万元'|'%'|..., bars:[{label,value,display?}] 或 x:[...], series:[{name,values:[...]}]}`\n"
+            "   - `evidence`：杂志剪报/荧光笔划词证据卡（优先用提供给你的真实受访者/讨论原话），字段 `speaker`(说话人)、`role`(身份标签<=16字)、`source`(来源如「模拟访谈」)、`quote`(原话<=72字)、`highlight`(quote里最关键的6–16字，画面上会用荧光笔动画划出)\n"
+            "   - `prop_spotlight`：3D 道具视觉锚点 + 大字排版，字段 `kicker`(<=12字)、`headline`(<=18字)、`bullets`(2–3条短要点，每条<=20字)、`prop_prompt`(英文单个3D物体描述，如 `minimalist miniature house model with brass key`)、`photo_query`(备用英文配图词)\n"
+            "   - `hero_stat`：巨型核心数字，字段 `kicker`(<=14字)、`stat`(巨型数字如 `43.2万` 或 `38.3%`)、`sub`(<=28字)、可选 `photo_query`(英文低饱和氛围背景图词)\n"
+            "   - `compare`：左右双方案对比卡，字段 `title`、`left`:{label,value,sub,win}、`right`:{label,value,sub,win}\n"
+            "   - `arrow`：因果/转折双框箭头，字段 `left`、`right`(各<=8字)、`sub`、可选 `photo_query`\n"
+            "   - `icon_card`：居中宽幅信息卡，字段 `icon`(coins|shield|users|chart|clock|target)、`title`、`sub`、`keyword`、可选 `prop_prompt`\n"
+            "   - `quote`：两行震撼金句大字，字段 `line1`、`line2`、`highlight`(line2中要高亮的词)、可选 `photo_query`\n"
+            "   - `outro`：品牌结尾幕，字段 `brand`、`slogan`、`disclaimer`\n"
+            "5. `photo_query` 和 `prop_prompt` 必须写**简短精准的英文视觉词**（不要写抽象概念或中文），便于精准检索实拍图与生成纯底 3D 道具；全片最多给 2–3 幕写 `prop_prompt`。\n"
             "6. 只输出严格合法的 JSON，不要任何多余文字。\n\n"
             "JSON 结构：\n"
             "{\n"
@@ -152,26 +188,48 @@ def _storyboard_sys(lang: str) -> str:
             "}"
         )
     return (
-        "You are a senior documentary-style explainer video producer (black-gold editorial aesthetic).\n"
+        "You are a senior Vox / WSJ-style editorial explainer video producer (rich visual pacing: real photography, animated data charts, highlighter evidence clippings, and 3D editorial props—never flat repetitive text slides).\n"
         "Turn the simulation report into a **~1:30 (90-second)** narrated script of 6–7 scenes.\n\n"
         "STRICT RULES:\n"
-        "1. Use ONLY real numbers and facts from the report. Never invent numbers or copy examples.\n"
-        "2. Keep total narration to **205–240 English words** across 6–7 scenes (30–42 words per scene; 15–25 words for the final outro) so spoken runtime lands cleanly near 1:30.\n"
-        "3. Every scene needs a short top-nav `chapter` label (2–3 words) for the golden chapter bar.\n"
-        "4. Vary scene types from these 6 (final scene MUST be `outro`):\n"
-        "   - `arrow`: `left`, `right`, `sub`\n"
-        "   - `hero_stat`: `kicker`, `stat`, `sub`\n"
+        "1. Use ONLY real numbers, quotes, and facts from the report and discussion snippets. Never invent numbers.\n"
+        "2. Keep total narration to **205–240 English words** across 6–7 scenes (30–42 words per scene; 15–25 for outro) so spoken runtime lands cleanly near 1:30.\n"
+        "3. Every scene needs a short top-nav `chapter` label (2–3 words).\n"
+        "4. Visual variety rules (never repeat the same `type` back-to-back; include at least 1 `photo_split`, 1 `chart`, and 1 `evidence`; final scene MUST be `outro`):\n"
+        "   - `photo_split`: `kicker`, `headline`, `sub`, `photo_query` (2–4 concrete photography keywords), `align` (`left`|`right`), optional `prop_prompt`\n"
+        "   - `chart`: `title`, `sub`, `chart`: `{kind:'bar'|'hbar'|'line', unit, bars:[{label,value,display?}] OR x:[...], series:[{name,values:[...]}]}`\n"
+        "   - `evidence`: `speaker`, `role`, `source`, `quote`, `highlight` (exact substring of `quote` to sweep with animated highlighter)\n"
+        "   - `prop_spotlight`: `kicker`, `headline`, `bullets` (2–3 concise bullets), `prop_prompt` (single concrete 3D object), `photo_query` (fallback photo keywords)\n"
+        "   - `hero_stat`: `kicker`, `stat`, `sub`, optional `photo_query`\n"
         "   - `compare`: `title`, `left`:{label,value,sub,win}, `right`:{label,value,sub,win}\n"
-        "   - `icon_card`: `icon` (coins|shield|users|chart|clock|target), `title`, `sub`, `keyword`\n"
-        "   - `quote`: `line1`, `line2`, `highlight` (substring of line2 to color gold)\n"
+        "   - `arrow`: `left`, `right`, `sub`, optional `photo_query`\n"
+        "   - `icon_card`: `icon` (coins|shield|users|chart|clock|target), `title`, `sub`, `keyword`, optional `prop_prompt`\n"
+        "   - `quote`: `line1`, `line2`, `highlight`, optional `photo_query`\n"
         "   - `outro`: `brand`, `slogan`, `disclaimer`\n"
-        "5. Include `badge` (e.g. \"Simulation\", \"Key Verdict\", \"Risk\").\n"
+        "5. Include `prop_prompt` on at most 2–3 scenes with concrete physical objects.\n"
         "6. Return ONLY valid JSON: {\"title\": \"...\", \"brand\": \"Loka World\", \"slogan\": \"...\", \"scenes\": [...]}"
     )
 
 
+def _sanitize_chart_spec(raw_chart: Any, fallback_title: str = "") -> Optional[Dict[str, Any]]:
+    if not isinstance(raw_chart, dict):
+        return None
+    norm = normalize_exhibit_for_video(raw_chart)
+    if norm:
+        if not norm.get("title") and fallback_title:
+            norm["title"] = fallback_title[:48]
+        kind = str(raw_chart.get("kind") or norm.get("kind") or "bar").strip().lower()
+        if kind in ("bar", "hbar", "line"):
+            if kind == "line" and norm.get("series"):
+                norm["kind"] = "line"
+            elif kind in ("bar", "hbar") and norm.get("bars"):
+                norm["kind"] = kind
+        return norm
+    return None
+
+
 def sanitize_storyboard(obj: Any, fallback_title: str = "Loka Analysis Report",
-                        lang: Optional[str] = None) -> Optional[Dict[str, Any]]:
+                        lang: Optional[str] = None,
+                        fallback_theme: Optional[str] = None) -> Optional[Dict[str, Any]]:
     if not isinstance(obj, dict) or not isinstance(obj.get("scenes"), list):
         return None
     detected_lang = lang or obj.get("lang") or _detect_lang(
@@ -188,7 +246,7 @@ def sanitize_storyboard(obj: Any, fallback_title: str = "Loka Analysis Report",
         narration = re.sub(r"\s+", " ", str(raw.get("narration") or "")).strip()
         if not narration:
             continue
-        chapter = str(raw.get("chapter") or f"第{idx + 1}幕" if detected_lang == "zh" else f"Part {idx + 1}").strip()[:14]
+        chapter = str(raw.get("chapter") or (f"第{idx + 1}幕" if detected_lang == "zh" else f"Part {idx + 1}")).strip()[:14]
         badge = str(raw.get("badge") or ("模型模拟" if detected_lang == "zh" else "Simulation")).strip()[:16]
         sc: Dict[str, Any] = {
             "chapter": chapter,
@@ -196,7 +254,54 @@ def sanitize_storyboard(obj: Any, fallback_title: str = "Loka Analysis Report",
             "badge": badge,
             "narration": narration[:380],
         }
-        if stype == "arrow":
+        photo_q = str(raw.get("photo_query") or "").strip()[:80]
+        if photo_q:
+            sc["photo_query"] = photo_q
+        prop_p = str(raw.get("prop_prompt") or "").strip()[:120]
+        if prop_p:
+            sc["prop_prompt"] = prop_p
+
+        if stype == "photo_split":
+            sc["kicker"] = str(raw.get("kicker") or chapter).strip()[:28]
+            sc["headline"] = str(raw.get("headline") or raw.get("title") or fallback_title).strip()[:42]
+            sc["sub"] = str(raw.get("sub") or "").strip()[:90]
+            align = str(raw.get("align") or "left").strip().lower()
+            sc["align"] = align if align in ("left", "right") else "left"
+            if not sc.get("photo_query"):
+                sc["photo_query"] = "modern city architecture minimal"
+        elif stype == "chart":
+            sc["title"] = str(raw.get("title") or chapter).strip()[:48]
+            sc["sub"] = str(raw.get("sub") or "").strip()[:80]
+            ch = _sanitize_chart_spec(raw.get("chart") or raw, sc["title"])
+            if ch:
+                sc["chart"] = ch
+            else:
+                # Degrade cleanly to icon_card if no valid chart data was supplied
+                sc["type"] = "icon_card"
+                sc["icon"] = "chart"
+                sc["keyword"] = chapter[:12]
+        elif stype == "evidence":
+            sc["speaker"] = str(raw.get("speaker") or ("模拟受访者" if detected_lang == "zh" else "Simulated Respondent")).strip()[:28]
+            sc["role"] = str(raw.get("role") or "").strip()[:36]
+            sc["source"] = str(raw.get("source") or ("模拟访谈" if detected_lang == "zh" else "Simulation Transcript")).strip()[:24]
+            sc["quote"] = str(raw.get("quote") or raw.get("sub") or narration[:90]).strip()[:160]
+            sc["highlight"] = str(raw.get("highlight") or "").strip()[:48]
+        elif stype == "prop_spotlight":
+            sc["kicker"] = str(raw.get("kicker") or chapter).strip()[:28]
+            sc["headline"] = str(raw.get("headline") or raw.get("title") or chapter).strip()[:40]
+            raw_b = raw.get("bullets")
+            bullets: List[str] = []
+            if isinstance(raw_b, list):
+                for item in raw_b[:3]:
+                    t = str(item or "").strip()[:46]
+                    if t:
+                        bullets.append(t)
+            elif isinstance(raw_b, str) and raw_b.strip():
+                bullets = [x.strip()[:46] for x in re.split(r"[\n;；|]+", raw_b) if x.strip()][:3]
+            sc["bullets"] = bullets
+            if not sc.get("prop_prompt"):
+                sc["prop_prompt"] = "minimalist brass compass and stacked coins"
+        elif stype == "arrow":
             sc["left"] = str(raw.get("left") or raw.get("title") or "方案 A").strip()[:22]
             sc["right"] = str(raw.get("right") or "结果").strip()[:22]
             sc["sub"] = str(raw.get("sub") or "").strip()[:70]
@@ -243,6 +348,9 @@ def sanitize_storyboard(obj: Any, fallback_title: str = "Loka Analysis Report",
         scenes.append(sc)
     if not scenes:
         return None
+    theme = str(obj.get("theme") or fallback_theme or DEFAULT_THEME).strip().lower()
+    if theme not in PALETTES:
+        theme = fallback_theme if fallback_theme in PALETTES else DEFAULT_THEME
     return {
         "title": str(obj.get("title") or fallback_title).strip()[:60],
         "brand": str(obj.get("brand") or "Loka World").strip()[:30],
@@ -251,13 +359,21 @@ def sanitize_storyboard(obj: Any, fallback_title: str = "Loka Analysis Report",
         )).strip()[:48],
         "lang": detected_lang,
         "tone": str(obj.get("tone") or "rational").strip()[:24],
+        "theme": theme,
         "target_duration_s": TARGET_DURATION_S,
         "estimated_duration_s": estimate_duration_s(scenes, detected_lang),
         "scenes": scenes,
     }
 
 
-def _fallback_storyboard(report_md: str, title: str, lang: str) -> Dict[str, Any]:
+def _fallback_storyboard(
+    report_md: str,
+    title: str,
+    lang: str,
+    *,
+    exhibits: Optional[List[Dict[str, Any]]] = None,
+    quotes: Optional[List[Dict[str, str]]] = None,
+) -> Dict[str, Any]:
     sections = re.split(r"^##\s+", report_md, flags=re.M)[1:]
     bullets: List[str] = []
     for sec in sections[:5]:
@@ -268,20 +384,52 @@ def _fallback_storyboard(report_md: str, title: str, lang: str) -> Dict[str, Any
             if len(bullets) >= 8:
                 break
     b = lambda i, d="": bullets[i] if i < len(bullets) else d  # noqa: E731
+    first_chart = None
+    for ex in (exhibits or []):
+        first_chart = normalize_exhibit_for_video(ex)
+        if first_chart:
+            break
+    first_q = (quotes or [None])[0]
+    theme = pick_default_theme(title, report_md)
+
     if lang == "zh":
+        chart_scene = (
+            {
+                "chapter": "数据图表", "type": "chart", "badge": "量化结果",
+                "title": first_chart.get("title") or "核心指标对比",
+                "sub": b(1, b(0, title))[:56],
+                "chart": first_chart,
+                "narration": f"把模拟数据摊开来看：{b(1, b(0, title))}。图表把不同路径的真实差距清楚地摆在了台面上。",
+            }
+            if first_chart
+            else {
+                "chapter": "关键对比", "type": "icon_card", "badge": "模型模拟",
+                "icon": "coins", "title": "方案之间的真实差距", "sub": b(1, b(0, title))[:50], "keyword": "量化差距",
+                "narration": f"进一步拆开看：{b(1, b(0, title))}。把隐性成本算进去之后，差距会比表面上更清楚。",
+            }
+        )
+        ev_scene = {
+            "chapter": "一线声音", "type": "evidence", "badge": "模拟原话",
+            "speaker": (first_q or {}).get("speaker") or "关键受访者",
+            "role": (first_q or {}).get("role") or "模拟参与主体",
+            "source": (first_q or {}).get("source") or "模拟访谈",
+            "quote": (first_q or {}).get("quote") or b(2, "真正改变结果的往往不是平均值，而是最坏情景下的现金流与现实阻力。"),
+            "highlight": ((first_q or {}).get("quote") or b(2, "现实阻力"))[:14],
+            "narration": f"在多轮推演与访谈里，参与者的真实反馈很直接：{(first_q or {}).get('quote') or b(2, '需要提前预留安全垫')}。",
+        }
         scenes = [
-            {"chapter": "核心问题", "type": "arrow", "badge": "模型模拟",
-             "left": "直觉判断", "right": "推演验证", "sub": title[:34],
-             "narration": f"面对{title}，靠直觉做决定往往容易忽略长期代价。我们用多智能体和上万次模拟，把每条路的真实账本摊开来看。"},
-            {"chapter": "核心结论", "type": "icon_card", "badge": "核心结论",
-             "icon": "chart", "title": "模拟给出的首要发现", "sub": b(0, title)[:50], "keyword": "先看底线",
-             "narration": f"先看最核心的发现：{b(0, title)}。这决定了两个方案最本质的取舍方向。"},
-            {"chapter": "关键对比", "type": "icon_card", "badge": "模型模拟",
-             "icon": "coins", "title": "方案之间的真实差距", "sub": b(1, b(0, title))[:50], "keyword": "量化差距",
-             "narration": f"进一步拆开看：{b(1, b(0, title))}。把隐性成本算进去之后，差距会比表面上更清楚。"},
-            {"chapter": "风险与摩擦", "type": "icon_card", "badge": "现实摩擦",
-             "icon": "shield", "title": "不能忽视的下行压力", "sub": b(2, "极端情景下的现金流与现实阻力")[:50], "keyword": "防清零",
-             "narration": f"在多轮推演里，真正容易打翻原计划的往往不是平均值，而是最坏情景下的风险：{b(2, '需要提前预留安全垫')}。"},
+            {"chapter": "核心问题", "type": "photo_split", "badge": "模型模拟",
+             "kicker": "LOKA 深度推演", "headline": title[:26], "sub": b(0, "用多智能体模拟把每条路的真实账本摊开来看")[:60],
+             "photo_query": "modern city skyline architecture", "align": "left",
+             "narration": f"面对{title}，靠直觉做决定往往容易忽略长期代价。我们用多智能体与多轮模拟，把每条路的真实账本摊开来看。"},
+            chart_scene,
+            ev_scene,
+            {"chapter": "关键变量", "type": "prop_spotlight", "badge": "现实摩擦",
+             "kicker": "决策杠杆", "headline": "决定胜负的关键变量",
+             "bullets": [b(0, "先看底线与现金流缓冲")[:30], b(2, "关注隐性成本与执行摩擦")[:30]],
+             "prop_prompt": "minimalist brass balance scale and stacked coins",
+             "photo_query": "business desk notebook strategy",
+             "narration": f"回到核心机制：{b(0, title)}。提前把关键变量和下行缓冲算清楚，比事后补救有效得多。"},
             {"chapter": "行动清单", "type": "quote", "badge": "行动建议",
              "line1": "做决定前先核实关键假设", "line2": "把不确定变成可验证的数字", "highlight": "可验证的数字",
              "narration": f"所以在拍板之前，建议优先核实：{b(3, '最关键的金额、时间和外部承诺')}。把关键变量落到实处再行动。"},
@@ -291,19 +439,43 @@ def _fallback_storyboard(report_md: str, title: str, lang: str) -> Dict[str, Any
              "narration": "世界从不奖励盲目冲动，只奖励清醒的判断力。这里是 Loka World，在行动前先看清未来。"},
         ]
     else:
+        chart_scene = (
+            {
+                "chapter": "The Data", "type": "chart", "badge": "Data",
+                "title": first_chart.get("title") or "Key Simulation Metrics",
+                "sub": b(1, b(0, title))[:64],
+                "chart": first_chart,
+                "narration": f"Looking directly at the simulation chart: {b(1, b(0, title))}. The gap becomes unmistakable once quantified.",
+            }
+            if first_chart
+            else {
+                "chapter": "Comparison", "type": "icon_card", "badge": "Simulation",
+                "icon": "coins", "title": "How the paths diverge", "sub": b(1, b(0, title))[:60], "keyword": "The Gap",
+                "narration": f"Looking closer at the numbers: {b(1, b(0, title))}. Once hidden costs are included, the gap becomes much clearer.",
+            }
+        )
+        ev_scene = {
+            "chapter": "Evidence", "type": "evidence", "badge": "Transcript",
+            "speaker": (first_q or {}).get("speaker") or "Key Participant",
+            "role": (first_q or {}).get("role") or "Simulated Agent",
+            "source": (first_q or {}).get("source") or "Simulation",
+            "quote": (first_q or {}).get("quote") or b(2, "What reverses decisions is rarely the median—it is the downside tail."),
+            "highlight": ((first_q or {}).get("quote") or "downside tail")[:22],
+            "narration": f"Inside the simulation transcript, one signal stood out: {(first_q or {}).get('quote') or b(2, 'build a real buffer before committing')}.",
+        }
         scenes = [
-            {"chapter": "The Choice", "type": "arrow", "badge": "Simulation",
-             "left": "Intuition", "right": "Simulation", "sub": title[:48],
-             "narration": f"When facing {title}, intuition alone hides long-term trade-offs. We ran thousands of simulated lives to see how each path actually plays out."},
-            {"chapter": "Key Verdict", "type": "icon_card", "badge": "Key Verdict",
-             "icon": "chart", "title": "Primary finding", "sub": b(0, title)[:60], "keyword": "Trade-off",
-             "narration": f"Start with the core result: {b(0, title)}. That frames the real choice ahead."},
-            {"chapter": "Comparison", "type": "icon_card", "badge": "Simulation",
-             "icon": "coins", "title": "How the paths diverge", "sub": b(1, b(0, title))[:60], "keyword": "The Gap",
-             "narration": f"Looking closer at the numbers: {b(1, b(0, title))}. Once hidden costs are included, the gap becomes much clearer."},
-            {"chapter": "Downside", "type": "icon_card", "badge": "Risk",
-             "icon": "shield", "title": "What could break the plan", "sub": b(2, "Tail risk and real-world friction")[:60], "keyword": "Tail Risk",
-             "narration": f"What reverses decisions is rarely the median—it is the downside tail: {b(2, 'build a real buffer before committing')}."},
+            {"chapter": "The Choice", "type": "photo_split", "badge": "Simulation",
+             "kicker": "LOKA EXPLAINER", "headline": title[:38], "sub": b(0, "Testing every path before you commit")[:70],
+             "photo_query": "modern city architecture aerial", "align": "left",
+             "narration": f"When facing {title}, intuition alone hides long-term trade-offs. We ran multi-agent simulations to see how each path actually plays out."},
+            chart_scene,
+            ev_scene,
+            {"chapter": "Key Levers", "type": "prop_spotlight", "badge": "Mechanics",
+             "kicker": "CORE DRIVERS", "headline": "What actually moves the needle",
+             "bullets": [b(0, "Check downside buffer first")[:38], b(2, "Account for hidden friction")[:38]],
+             "prop_prompt": "minimalist brass balance scale and coins",
+             "photo_query": "editorial desk notebook analysis",
+             "narration": f"Start with the core mechanics: {b(0, title)}. Quantifying the leverage points upfront beats reacting late."},
             {"chapter": "Verify First", "type": "quote", "badge": "Next Steps",
              "line1": "Verify the key assumptions first", "line2": "Turn guesswork into real numbers", "highlight": "real numbers",
              "narration": f"Before you commit, verify the highest-leverage assumptions: {b(3, 'confirm actual quotes, timelines, and commitments')}."},
@@ -312,33 +484,46 @@ def _fallback_storyboard(report_md: str, title: str, lang: str) -> Dict[str, Any
              "disclaimer": "Simulated outcomes are model-based estimates, not financial or legal advice.",
              "narration": "Good decisions come from seeing the mechanics before you commit. This is Loka World."},
         ]
-    return sanitize_storyboard({"title": title[:60], "scenes": scenes}, title, lang)
+    return sanitize_storyboard({"title": title[:60], "theme": theme, "scenes": scenes}, title, lang, fallback_theme=theme)
 
 
-def generate_storyboard(report_md: str, complete_fn: Optional[CompleteFn] = None) -> Dict[str, Any]:
+def generate_storyboard(
+    report_md: str,
+    complete_fn: Optional[CompleteFn] = None,
+    *,
+    project_dir: Optional[Path] = None,
+) -> Dict[str, Any]:
     core_md, exhibits, title = _clean_report_for_script(report_md)
     lang = _detect_lang(core_md or title)
+    default_theme = pick_default_theme(title, core_md)
+    norm_charts = [c for c in (normalize_exhibit_for_video(ex) for ex in exhibits) if c]
+    quotes = extract_discussion_quotes(project_dir, limit=6) if project_dir else []
+
     if complete_fn is None:
         try:
             from .llm_adapter import complete as _c
-            complete_fn = lambda s, u: _c(s, u, temperature=0.35, max_tokens=2800)  # noqa: E731
+            complete_fn = lambda s, u: _c(s, u, temperature=0.38, max_tokens=3200)  # noqa: E731
         except Exception:
             complete_fn = None
     if complete_fn is not None:
         user = f"REPORT TITLE: {title}\n\nREPORT CONTENT:\n{core_md}"
-        if exhibits:
+        if norm_charts:
+            user += "\n\nNORMALIZED CHART DATA (use directly in a `chart` scene):\n" + json.dumps(norm_charts[:3], ensure_ascii=False)
+        elif exhibits:
             user += "\n\nCHART DATA:\n" + json.dumps(exhibits[:3], ensure_ascii=False)
+        if quotes:
+            user += "\n\nREAL SIMULATION QUOTES (use verbatim in an `evidence` scene):\n" + json.dumps(quotes[:5], ensure_ascii=False)
         try:
             raw = complete_fn(_storyboard_sys(lang), user)
             m = _JSON_RE.search(raw or "")
             if m:
                 parsed = json.loads(m.group(0))
-                sb = sanitize_storyboard(parsed, title, lang)
+                sb = sanitize_storyboard(parsed, title, lang, fallback_theme=default_theme)
                 if sb and len(sb["scenes"]) >= 3:
                     return sb
         except Exception as e:
             logger.warning(f"report_video: storyboard LLM failed, using fallback: {e}")
-    return _fallback_storyboard(core_md, title, lang)
+    return _fallback_storyboard(core_md, title, lang, exhibits=exhibits, quotes=quotes)
 
 
 def load_saved_script(project_dir: Path) -> Optional[Dict[str, Any]]:
@@ -372,7 +557,11 @@ def ensure_script(project_dir: Path, *, force: bool = False,
     report_path = project_dir / "05c_report.md"
     if not report_path.exists():
         raise FileNotFoundError("05c_report.md not found")
-    sb = generate_storyboard(report_path.read_text(encoding="utf-8"), complete_fn=complete_fn)
+    sb = generate_storyboard(
+        report_path.read_text(encoding="utf-8"),
+        complete_fn=complete_fn,
+        project_dir=project_dir,
+    )
     return save_script(project_dir, sb)
 
 
@@ -402,21 +591,24 @@ def rewrite_storyboard(
     *,
     instruction: str = "",
     tone: str = "",
+    project_dir: Optional[Path] = None,
     complete_fn: Optional[CompleteFn] = None,
 ) -> Dict[str, Any]:
     """Rewrite an existing storyboard according to a tone preset and/or user instruction."""
     core_md, exhibits, title = _clean_report_for_script(report_md)
     lang = storyboard.get("lang") or _detect_lang(core_md or title)
+    keep_theme = storyboard.get("theme") or pick_default_theme(title, core_md)
     tone_key = str(tone or storyboard.get("tone") or "rational").strip().lower()
     if tone_key not in TONE_PROMPTS:
         tone_key = "rational"
     tone_desc = TONE_PROMPTS[tone_key]["zh" if lang == "zh" else "en"]
     instr = str(instruction or "").strip()[:500]
+    quotes = extract_discussion_quotes(project_dir, limit=5) if project_dir else []
 
     if complete_fn is None:
         try:
             from .llm_adapter import complete as _c
-            complete_fn = lambda s, u: _c(s, u, temperature=0.45, max_tokens=2800)  # noqa: E731
+            complete_fn = lambda s, u: _c(s, u, temperature=0.45, max_tokens=3200)  # noqa: E731
         except Exception:
             complete_fn = None
 
@@ -425,7 +617,7 @@ def rewrite_storyboard(
             "\n\nRewrite rules:\n"
             "- Keep all numbers strictly grounded in the original report.\n"
             "- Apply the requested tone and user rewrite instruction across the narration and on-screen copy.\n"
-            "- Keep 6-7 scenes (~90s total) and keep the final scene as `outro`."
+            "- Preserve visual variety (photo_split, chart, evidence, prop_spotlight) and keep 6-7 scenes (~90s) ending with `outro`."
         )
         user_prompt = (
             f"REPORT TITLE: {title}\n\n"
@@ -438,20 +630,23 @@ def rewrite_storyboard(
         )
         if exhibits:
             user_prompt += "\n\nCHART DATA:\n" + json.dumps(exhibits[:3], ensure_ascii=False)
+        if quotes:
+            user_prompt += "\n\nREAL SIMULATION QUOTES:\n" + json.dumps(quotes[:4], ensure_ascii=False)
         try:
             raw = complete_fn(sys_prompt, user_prompt)
             m = _JSON_RE.search(raw or "")
             if m:
                 parsed = json.loads(m.group(0))
                 parsed["tone"] = tone_key
-                sb = sanitize_storyboard(parsed, title, lang)
+                parsed["theme"] = keep_theme
+                sb = sanitize_storyboard(parsed, title, lang, fallback_theme=keep_theme)
                 if sb and len(sb["scenes"]) >= 3:
                     return sb
         except Exception as e:
             logger.warning(f"report_video: rewrite LLM failed, keeping previous storyboard: {e}")
 
-    fallback = sanitize_storyboard({**storyboard, "tone": tone_key}, title, lang)
-    return fallback or _fallback_storyboard(core_md, title, lang)
+    fallback = sanitize_storyboard({**storyboard, "tone": tone_key, "theme": keep_theme}, title, lang, fallback_theme=keep_theme)
+    return fallback or _fallback_storyboard(core_md, title, lang, exhibits=exhibits, quotes=quotes)
 
 
 def rewrite_script(
@@ -468,12 +663,15 @@ def rewrite_script(
     report_md = report_path.read_text(encoding="utf-8")
     base = sanitize_storyboard(storyboard) if isinstance(storyboard, dict) else None
     if base is None:
-        base = load_saved_script(project_dir) or generate_storyboard(report_md, complete_fn=complete_fn)
+        base = load_saved_script(project_dir) or generate_storyboard(
+            report_md, complete_fn=complete_fn, project_dir=project_dir,
+        )
     rewritten = rewrite_storyboard(
         report_md,
         base,
         instruction=instruction,
         tone=tone,
+        project_dir=project_dir,
         complete_fn=complete_fn,
     )
     return save_script(project_dir, rewritten)
@@ -613,388 +811,737 @@ def synthesize_audio(storyboard: Dict[str, Any], work_dir: Path) -> Tuple[Path, 
     return master_wav, round(t_cursor, 3)
 
 
-# ─────────────────────────────────── Black-Gold Editorial 16:9 Template ──
+# ─────────────────────────────────── Editorial Magazine 16:9 Template ──
 
-def build_player_html(storyboard: Dict[str, Any], total_duration_s: float) -> str:
-    """1280x720 black-gold editorial template with golden chapter progress bar."""
-    payload_json = json.dumps({
-        "title": storyboard["title"],
-        "brand": storyboard.get("brand") or "Loka World",
-        "slogan": storyboard.get("slogan") or "",
-        "lang": storyboard.get("lang") or "zh",
-        "totalDuration": total_duration_s,
-        "scenes": storyboard["scenes"],
-    }, ensure_ascii=False).replace("</", "<\\/")
-
-    return f"""<!DOCTYPE html>
-<html lang="{html.escape(storyboard.get('lang') or 'zh')}">
+_PLAYER_HTML_TEMPLATE = """<!DOCTYPE html>
+<html lang="__LANG__">
 <head>
 <meta charset="utf-8" />
 <style>
-  * {{ box-sizing: border-box; margin: 0; padding: 0; }}
-  html, body {{
-    width: {VIDEO_WIDTH}px;
-    height: {VIDEO_HEIGHT}px;
+  :root {
+__CSS_VARS__
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: __W__px;
+    height: __H__px;
     overflow: hidden;
-    background: #0B0A09;
-    color: #F5F2EB;
+    background: var(--bg);
+    color: var(--text);
     font-family: "Noto Serif CJK SC", "Source Han Serif SC", "Songti SC", "STSong", Georgia, "Noto Sans CJK SC", "Microsoft YaHei", serif;
     -webkit-font-smoothing: antialiased;
-  }}
-  .stage {{
+  }
+  .stage {
     position: relative;
-    width: {VIDEO_WIDTH}px;
-    height: {VIDEO_HEIGHT}px;
-    background:
-      radial-gradient(760px 440px at 50% 48%, rgba(245, 176, 65, 0.13), transparent 68%),
-      radial-gradient(640px 380px at 18% 82%, rgba(180, 120, 40, 0.08), transparent 65%),
-      linear-gradient(180deg, #0D0C0B 0%, #151311 48%, #090807 100%);
-    padding: 30px 64px 96px 64px;
+    width: __W__px;
+    height: __H__px;
+    background: var(--bg-grad);
+    padding: 26px 56px 92px 56px;
     display: flex;
     flex-direction: column;
-  }}
-  .vignette {{
+    overflow: hidden;
+  }
+  /* Subtle editorial architectural grid */
+  .grid-overlay {
     position: absolute;
     inset: 0;
-    background: radial-gradient(ellipse at center, transparent 52%, rgba(0, 0, 0, 0.72) 100%);
+    background-image:
+      linear-gradient(to right, var(--grid-line) 1px, transparent 1px),
+      linear-gradient(to bottom, var(--grid-line) 1px, transparent 1px);
+    background-size: 64px 64px;
     pointer-events: none;
-  }}
+    z-index: 1;
+  }
+  /* Procedural tactile film grain / paper weave */
+  .grain {
+    position: absolute;
+    inset: 0;
+    opacity: var(--grain-opacity);
+    pointer-events: none;
+    z-index: 2;
+    background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.55'/%3E%3C/svg%3E");
+  }
+  /* Optional atmospheric photo layer with Ken Burns + editorial scrim */
+  .bg-photo-wrap {
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    overflow: hidden;
+    display: none;
+  }
+  .bg-photo-wrap.is-on { display: block; }
+  .bg-photo-img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    filter: saturate(0.55) contrast(1.06);
+    transform-origin: center center;
+  }
+  .bg-photo-scrim {
+    position: absolute;
+    inset: 0;
+    background: var(--scrim);
+  }
+  .vignette {
+    position: absolute;
+    inset: 0;
+    background: radial-gradient(ellipse at center, transparent 56%, var(--vignette-edge) 100%);
+    pointer-events: none;
+    z-index: 3;
+  }
 
-  /* ── Top Brand + Golden Chapter Navigation Bar ── */
-  .header {{
+  /* ── Top Brand + Editorial Chapter Progress Bar ── */
+  .header {
     position: relative;
     z-index: 10;
-    margin-bottom: 18px;
-  }}
-  .brand-row {{
+    margin-bottom: 14px;
+  }
+  .brand-row {
     display: flex;
     align-items: baseline;
     justify-content: space-between;
-    margin-bottom: 14px;
-  }}
-  .brand-left {{
+    margin-bottom: 11px;
+  }
+  .brand-left {
     display: flex;
     align-items: baseline;
-    gap: 14px;
-  }}
-  .brand-name {{
-    font-size: 20px;
-    font-weight: 800;
+    gap: 12px;
+  }
+  .brand-name {
+    font-size: 19px;
+    font-weight: 900;
     letter-spacing: 0.04em;
-    color: #F5F2EB;
-  }}
-  .brand-slogan {{
+    color: var(--text);
+  }
+  .brand-slogan {
     font-family: "Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei", sans-serif;
-    font-size: 13px;
-    color: #D4A152;
-    letter-spacing: 0.06em;
-  }}
-  .brand-time {{
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--accent);
+    letter-spacing: 0.05em;
+  }
+  .brand-time {
     font-family: "Inter", "Noto Sans CJK SC", monospace;
-    font-size: 13px;
-    color: rgba(245, 242, 235, 0.45);
+    font-size: 12.5px;
+    color: var(--text-muted);
     font-variant-numeric: tabular-nums;
-  }}
-  .chapters {{
+  }
+  .chapters {
     display: flex;
-    gap: 10px;
+    gap: 9px;
     width: 100%;
-  }}
-  .ch-item {{
+  }
+  .ch-item {
     flex: 1;
     display: flex;
     flex-direction: column;
-    gap: 6px;
+    gap: 5px;
     min-width: 0;
-  }}
-  .ch-label {{
+  }
+  .ch-label {
     font-family: "Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei", sans-serif;
-    font-size: 14px;
+    font-size: 13px;
     font-weight: 700;
-    color: rgba(245, 242, 235, 0.42);
+    color: var(--text-muted);
+    opacity: 0.55;
     text-align: center;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-  }}
-  .ch-item.is-done .ch-label {{ color: rgba(245, 242, 235, 0.74); }}
-  .ch-item.is-active .ch-label {{ color: #F5B041; }}
-  .ch-rail {{
+  }
+  .ch-item.is-done .ch-label { opacity: 0.82; }
+  .ch-item.is-active .ch-label { color: var(--accent); opacity: 1; }
+  .ch-rail {
     height: 3px;
     width: 100%;
-    background: rgba(255, 255, 255, 0.14);
+    background: var(--border);
     border-radius: 2px;
     overflow: hidden;
-  }}
-  .ch-fill {{
+  }
+  .ch-fill {
     height: 100%;
     width: 0%;
-    background: linear-gradient(90deg, #D98E26, #F8C466);
-    box-shadow: 0 0 8px rgba(245, 176, 65, 0.65);
-  }}
+    background: var(--accent);
+    box-shadow: 0 0 8px var(--accent-glow);
+  }
 
   /* ── Main Center Canvas ── */
-  .canvas {{
+  .canvas {
     position: relative;
-    z-index: 5;
+    z-index: 6;
     flex: 1;
     display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: center;
-  }}
+    min-height: 0;
+  }
 
-  /* 1. ARROW: [Left] ──→ [Right] */
-  .arrow-row {{
+  /* ── NEW 1: PHOTO_SPLIT (55/45 Editorial Photography + Typography) ── */
+  .ps-grid {
+    width: 100%;
+    height: 100%;
+    max-height: 492px;
+    display: grid;
+    grid-template-columns: 1.12fr 0.88fr;
+    gap: 36px;
+    align-items: center;
+  }
+  .ps-grid.is-right {
+    grid-template-columns: 0.88fr 1.12fr;
+  }
+  .ps-photo-frame {
+    position: relative;
+    width: 100%;
+    height: 440px;
+    border-radius: 16px;
+    overflow: hidden;
+    border: 1px solid var(--border);
+    box-shadow: 0 26px 60px rgba(0, 0, 0, 0.28);
+    background: var(--surface);
+  }
+  .ps-photo-img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    transform-origin: center center;
+  }
+  .ps-photo-fallback {
+    width: 100%;
+    height: 100%;
     display: flex;
     align-items: center;
     justify-content: center;
-    gap: 36px;
-    margin-bottom: 24px;
-  }}
-  .glass-box {{
-    min-width: 280px;
-    padding: 30px 44px;
-    border-radius: 18px;
-    background: rgba(255, 255, 255, 0.06);
-    border: 1px solid rgba(245, 242, 235, 0.16);
-    box-shadow: 0 24px 54px rgba(0, 0, 0, 0.55);
-    text-align: center;
-    font-size: 52px;
+    background: radial-gradient(circle at 30% 30%, var(--accent-soft), transparent 68%), var(--surface);
+    position: relative;
+  }
+  .ps-photo-fallback-ring {
+    width: 220px;
+    height: 220px;
+    border-radius: 50%;
+    border: 2px dashed var(--accent);
+    opacity: 0.45;
+  }
+  .ps-credit {
+    position: absolute;
+    right: 12px;
+    bottom: 10px;
+    font-family: "Inter", "Noto Sans CJK SC", sans-serif;
+    font-size: 11px;
+    color: rgba(255, 255, 255, 0.86);
+    background: rgba(0, 0, 0, 0.54);
+    padding: 3px 8px;
+    border-radius: 4px;
+  }
+  .ps-copy {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    position: relative;
+  }
+  .ps-kicker {
+    font-family: "Noto Sans CJK SC", "Inter", sans-serif;
+    font-size: 14px;
+    font-weight: 800;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--accent);
+  }
+  .ps-rule {
+    width: 56px;
+    height: 3.5px;
+    background: var(--accent);
+    border-radius: 2px;
+  }
+  .ps-headline {
+    font-size: 46px;
     font-weight: 900;
-    color: #FFFFFF;
-    letter-spacing: 0.02em;
-  }}
-  .glass-box.gold {{
-    border-color: rgba(245, 176, 65, 0.45);
-    color: #F5B041;
-    background: rgba(245, 176, 65, 0.08);
-  }}
-  .arrow-svg {{
+    line-height: 1.22;
+    color: var(--text);
+    letter-spacing: -0.01em;
+  }
+  .ps-sub {
+    font-family: "Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei", sans-serif;
+    font-size: 20px;
+    line-height: 1.55;
+    color: var(--text-muted);
+  }
+  .ps-prop-badge {
+    position: absolute;
+    right: -12px;
+    bottom: -24px;
     width: 150px;
+    height: 150px;
+    object-fit: contain;
+    filter: drop-shadow(0 18px 28px rgba(0, 0, 0, 0.32));
+    pointer-events: none;
+  }
+
+  /* ── NEW 2: CHART (Animated SVG Data Visualization) ── */
+  .ch-card {
+    width: 100%;
+    max-width: 1060px;
+    padding: 28px 36px 24px 36px;
+    border-radius: 18px;
+    background: var(--surface-strong);
+    border: 1px solid var(--border);
+    box-shadow: 0 24px 56px rgba(0, 0, 0, 0.22);
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .ch-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 16px;
+  }
+  .ch-title {
+    font-size: 30px;
+    font-weight: 900;
+    color: var(--text);
+    line-height: 1.2;
+  }
+  .ch-unit {
+    font-family: "Inter", "Noto Sans CJK SC", sans-serif;
+    font-size: 14px;
+    font-weight: 700;
+    color: var(--accent);
+    background: var(--accent-soft);
+    padding: 4px 11px;
+    border-radius: 999px;
+    white-space: nowrap;
+  }
+  .ch-sub {
+    font-family: "Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei", sans-serif;
+    font-size: 16px;
+    color: var(--text-muted);
+    margin-top: -6px;
+  }
+  .ch-svg-box {
+    width: 100%;
+    height: 330px;
+  }
+  .ch-svg-box svg {
+    width: 100%;
+    height: 100%;
+    overflow: visible;
+  }
+
+  /* ── NEW 3: EVIDENCE (Snap-News Highlighter Clipping Card) ── */
+  .ev-card {
+    width: 100%;
+    max-width: 960px;
+    padding: 40px 48px 38px 48px;
+    border-radius: 14px;
+    background: var(--surface-strong);
+    border: 1px solid var(--border);
+    border-left: 6px solid var(--accent);
+    box-shadow: 0 28px 64px rgba(0, 0, 0, 0.24);
+    transform: rotate(-0.55deg);
+    position: relative;
+  }
+  .ev-meta {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    margin-bottom: 22px;
+    padding-bottom: 14px;
+    border-bottom: 1px solid var(--border);
+  }
+  .ev-who {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+  }
+  .ev-avatar {
+    width: 46px;
+    height: 46px;
+    border-radius: 50%;
+    background: var(--accent-soft);
+    border: 1.5px solid var(--accent);
+    color: var(--accent);
+    font-family: "Noto Sans CJK SC", sans-serif;
+    font-size: 20px;
+    font-weight: 900;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .ev-speaker {
+    font-family: "Noto Sans CJK SC", sans-serif;
+    font-size: 20px;
+    font-weight: 800;
+    color: var(--text);
+  }
+  .ev-role {
+    font-family: "Noto Sans CJK SC", sans-serif;
+    font-size: 14px;
+    color: var(--text-muted);
+    margin-top: 2px;
+  }
+  .ev-source {
+    font-family: "Noto Sans CJK SC", "Inter", sans-serif;
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--accent);
+    background: var(--accent-soft);
+    padding: 5px 13px;
+    border-radius: 999px;
+    letter-spacing: 0.04em;
+  }
+  .ev-quote {
+    font-size: 36px;
+    font-weight: 800;
+    line-height: 1.58;
+    color: var(--text);
+    letter-spacing: 0.01em;
+  }
+  .ev-hl {
+    padding: 2px 6px;
+    border-radius: 4px;
+    background-image: linear-gradient(90deg, var(--hl-bg) 0%, var(--hl-bg) 100%);
+    background-repeat: no-repeat;
+    background-position: left center;
+    background-size: 0% 100%;
+    color: var(--text);
+    box-decoration-break: clone;
+    -webkit-box-decoration-break: clone;
+  }
+
+  /* ── NEW 4: PROP_SPOTLIGHT (2.5D Cutout 3D Prop + Editorial Copy) ── */
+  .sp-grid {
+    width: 100%;
+    max-width: 1080px;
+    display: grid;
+    grid-template-columns: 1.15fr 0.85fr;
+    gap: 40px;
+    align-items: center;
+  }
+  .sp-copy {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+  .sp-bullets {
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    margin-top: 6px;
+  }
+  .sp-bullets li {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    font-family: "Noto Sans CJK SC", "PingFang SC", sans-serif;
+    font-size: 21px;
+    line-height: 1.45;
+    color: var(--text);
+  }
+  .sp-dot {
+    flex: 0 0 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: var(--accent);
+    margin-top: 10px;
+    box-shadow: 0 0 10px var(--accent-glow);
+  }
+  .sp-stage {
+    position: relative;
+    height: 410px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .sp-halo {
+    position: absolute;
+    width: 310px;
+    height: 310px;
+    border-radius: 50%;
+    background: radial-gradient(circle, var(--accent-soft) 0%, transparent 72%);
+    border: 1px solid var(--border);
+  }
+  .sp-prop-img {
+    position: relative;
+    z-index: 2;
+    max-width: 340px;
+    max-height: 340px;
+    object-fit: contain;
+    filter: drop-shadow(0 28px 34px rgba(0, 0, 0, 0.36));
+  }
+  .sp-photo-fallback {
+    position: relative;
+    z-index: 2;
+    width: 360px;
+    height: 340px;
+    border-radius: 20px;
+    overflow: hidden;
+    border: 1px solid var(--border);
+    box-shadow: 0 24px 48px rgba(0, 0, 0, 0.32);
+  }
+  .sp-photo-fallback img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+
+  /* ── 5. ARROW: [Left] ──→ [Right] ── */
+  .arrow-row {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 34px;
+    margin-bottom: 24px;
+  }
+  .glass-box {
+    min-width: 280px;
+    padding: 28px 42px;
+    border-radius: 16px;
+    background: var(--surface-strong);
+    border: 1px solid var(--border);
+    box-shadow: 0 22px 48px rgba(0, 0, 0, 0.22);
+    text-align: center;
+    font-size: 48px;
+    font-weight: 900;
+    color: var(--text);
+    letter-spacing: 0.02em;
+  }
+  .glass-box.accent {
+    border-color: var(--accent);
+    color: var(--accent);
+    background: var(--accent-soft);
+  }
+  .arrow-svg {
+    width: 146px;
     height: 44px;
-    filter: drop-shadow(0 0 12px rgba(245, 176, 65, 0.55));
-  }}
-  .scene-sub {{
+    filter: drop-shadow(0 0 10px var(--accent-glow));
+  }
+  .scene-sub {
     font-family: "Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei", sans-serif;
     font-size: 21px;
-    color: rgba(245, 242, 235, 0.78);
+    color: var(--text-muted);
     text-align: center;
     max-width: 860px;
-    line-height: 1.45;
-  }}
+    line-height: 1.48;
+  }
 
-  /* 2. HERO STAT: Giant amber-gold number */
-  .stat-wrap {{
-    text-align: center;
-  }}
-  .stat-kicker {{
-    font-size: 28px;
+  /* ── 6. HERO STAT ── */
+  .stat-wrap { text-align: center; }
+  .stat-kicker {
+    font-size: 26px;
     font-style: italic;
     font-weight: 700;
-    color: #E2B366;
+    color: var(--accent);
     margin-bottom: 10px;
     letter-spacing: 0.04em;
-  }}
-  .stat-mega {{
+  }
+  .stat-mega {
     font-family: "Inter", "Noto Sans CJK SC", sans-serif;
-    font-size: 132px;
+    font-size: 130px;
     font-weight: 900;
     line-height: 1.05;
     letter-spacing: -0.03em;
     font-variant-numeric: tabular-nums;
-    background: linear-gradient(180deg, #FDE3A7 0%, #F5B041 55%, #C77E1A 100%);
-    -webkit-background-clip: text;
-    -webkit-text-fill-color: transparent;
-    filter: drop-shadow(0 16px 36px rgba(245, 176, 65, 0.28));
-    margin-bottom: 18px;
-  }}
+    color: var(--accent);
+    text-shadow: 0 14px 36px var(--accent-glow);
+    margin-bottom: 16px;
+  }
 
-  /* 3. ICON CARD: Wide frosted glass card with icon + title/sub + gold keyword */
-  .icard {{
+  /* ── 7. ICON CARD ── */
+  .icard {
     width: 100%;
-    max-width: 920px;
+    max-width: 940px;
     display: flex;
     align-items: center;
-    gap: 32px;
-    padding: 38px 44px;
-    border-radius: 22px;
-    background: rgba(255, 255, 255, 0.06);
-    border: 1px solid rgba(245, 242, 235, 0.16);
-    box-shadow: 0 28px 60px rgba(0, 0, 0, 0.58);
-  }}
-  .icard-ico {{
-    flex: 0 0 84px;
-    height: 84px;
+    gap: 30px;
+    padding: 36px 42px;
+    border-radius: 20px;
+    background: var(--surface-strong);
+    border: 1px solid var(--border);
+    box-shadow: 0 24px 56px rgba(0, 0, 0, 0.24);
+  }
+  .icard-ico {
+    flex: 0 0 88px;
+    height: 88px;
     border-radius: 50%;
-    border: 1.5px solid rgba(245, 176, 65, 0.55);
-    background: rgba(245, 176, 65, 0.09);
+    border: 1.5px solid var(--accent);
+    background: var(--accent-soft);
     display: flex;
     align-items: center;
     justify-content: center;
-    color: #F5B041;
-  }}
-  .icard-ico svg {{ width: 38px; height: 38px; }}
-  .icard-mid {{ flex: 1; }}
-  .icard-t {{
-    font-size: 38px;
+    color: var(--accent);
+    overflow: hidden;
+  }
+  .icard-ico svg { width: 38px; height: 38px; }
+  .icard-ico img { width: 72px; height: 72px; object-fit: contain; }
+  .icard-mid { flex: 1; }
+  .icard-t {
+    font-size: 36px;
     font-weight: 900;
-    color: #FFFFFF;
+    color: var(--text);
     margin-bottom: 10px;
     line-height: 1.25;
-  }}
-  .icard-s {{
+  }
+  .icard-s {
     font-family: "Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei", sans-serif;
     font-size: 20px;
     line-height: 1.5;
-    color: rgba(245, 242, 235, 0.72);
-  }}
-  .icard-kw {{
+    color: var(--text-muted);
+  }
+  .icard-kw {
     flex: 0 0 auto;
-    font-size: 54px;
+    font-size: 48px;
     font-weight: 900;
-    color: #F5B041;
+    color: var(--accent);
     letter-spacing: 0.02em;
-    text-shadow: 0 6px 24px rgba(245, 176, 65, 0.28);
     padding-left: 12px;
-  }}
+  }
 
-  /* 4. COMPARE: Dual black-gold option cards */
-  .cmp-title {{
+  /* ── 8. COMPARE ── */
+  .cmp-title {
     font-size: 34px;
     font-weight: 900;
-    color: #F5F2EB;
-    margin-bottom: 28px;
+    color: var(--text);
+    margin-bottom: 26px;
     text-align: center;
-  }}
-  .cmp-grid {{
+  }
+  .cmp-grid {
     width: 100%;
     max-width: 960px;
     display: grid;
     grid-template-columns: 1fr 1fr;
-    gap: 32px;
-  }}
-  .cmp-card {{
-    padding: 36px 34px;
-    border-radius: 20px;
-    background: rgba(255, 255, 255, 0.05);
-    border: 1px solid rgba(245, 242, 235, 0.14);
-    box-shadow: 0 24px 52px rgba(0, 0, 0, 0.55);
+    gap: 30px;
+  }
+  .cmp-card {
+    padding: 34px 32px;
+    border-radius: 18px;
+    background: var(--surface-strong);
+    border: 1px solid var(--border);
+    box-shadow: 0 22px 48px rgba(0, 0, 0, 0.20);
     text-align: center;
-  }}
-  .cmp-card.is-win {{
-    background: linear-gradient(180deg, rgba(245, 176, 65, 0.14) 0%, rgba(245, 176, 65, 0.04) 100%);
-    border-color: rgba(245, 176, 65, 0.55);
-  }}
-  .cmp-lbl {{
+  }
+  .cmp-card.is-win {
+    background: var(--accent-soft);
+    border: 2px solid var(--accent);
+  }
+  .cmp-lbl {
     font-family: "Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei", sans-serif;
     font-size: 21px;
     font-weight: 700;
-    color: rgba(245, 242, 235, 0.80);
-    margin-bottom: 16px;
-  }}
-  .cmp-val {{
+    color: var(--text-muted);
+    margin-bottom: 14px;
+  }
+  .cmp-val {
     font-family: "Inter", "Noto Sans CJK SC", sans-serif;
-    font-size: 62px;
-    font-weight: 900;
-    font-variant-numeric: tabular-nums;
-    color: #FFFFFF;
-    margin-bottom: 12px;
-  }}
-  .cmp-card.is-win .cmp-val {{ color: #F5B041; }}
-  .cmp-sub {{
-    font-family: "Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei", sans-serif;
-    font-size: 17px;
-    color: rgba(245, 242, 235, 0.65);
-  }}
-
-  /* 5. QUOTE: Two-line bold serif punchline */
-  .quote-wrap {{
-    text-align: center;
-    max-width: 1020px;
-  }}
-  .quote-line {{
     font-size: 58px;
     font-weight: 900;
-    line-height: 1.38;
-    color: #FFFFFF;
-    letter-spacing: 0.02em;
-    text-shadow: 0 8px 30px rgba(0, 0, 0, 0.65);
-  }}
-  .quote-gold {{ color: #F5B041; }}
+    font-variant-numeric: tabular-nums;
+    color: var(--text);
+    margin-bottom: 10px;
+  }
+  .cmp-card.is-win .cmp-val { color: var(--accent); }
+  .cmp-sub {
+    font-family: "Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei", sans-serif;
+    font-size: 17px;
+    color: var(--text-muted);
+  }
 
-  /* 6. OUTRO: Brand + gold line + slogan + disclaimer */
-  .outro-wrap {{
+  /* ── 9. QUOTE ── */
+  .quote-wrap { text-align: center; max-width: 1020px; }
+  .quote-line {
+    font-size: 54px;
+    font-weight: 900;
+    line-height: 1.38;
+    color: var(--text);
+    letter-spacing: 0.02em;
+  }
+  .quote-accent { color: var(--accent); }
+
+  /* ── 10. OUTRO ── */
+  .outro-wrap {
     text-align: center;
     display: flex;
     flex-direction: column;
     align-items: center;
-  }}
-  .outro-brand {{
-    font-size: 66px;
+  }
+  .outro-brand {
+    font-size: 64px;
     font-weight: 900;
-    color: #FFFFFF;
+    color: var(--text);
     letter-spacing: 0.03em;
-    margin-bottom: 18px;
-  }}
-  .outro-line {{
-    width: 240px;
-    height: 2px;
-    background: linear-gradient(90deg, transparent, #F5B041, transparent);
-    margin-bottom: 22px;
-  }}
-  .outro-slogan {{
-    font-size: 38px;
+    margin-bottom: 16px;
+  }
+  .outro-line {
+    width: 220px;
+    height: 3px;
+    background: var(--accent);
+    margin-bottom: 20px;
+    border-radius: 2px;
+  }
+  .outro-slogan {
+    font-size: 36px;
     font-weight: 800;
-    color: #F5B041;
+    color: var(--accent);
     letter-spacing: 0.04em;
-    margin-bottom: 42px;
-  }}
-  .outro-disc {{
+    margin-bottom: 38px;
+  }
+  .outro-disc {
     font-family: "Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei", sans-serif;
     font-size: 14px;
-    color: rgba(245, 242, 235, 0.45);
+    color: var(--text-muted);
     letter-spacing: 0.02em;
-  }}
+  }
 
-  /* ── Bottom-left source badge (matches • 作者模拟) ── */
-  .src-badge {{
+  /* ── Bottom-left source badge ── */
+  .src-badge {
     position: absolute;
-    left: 64px;
-    bottom: 92px;
+    left: 56px;
+    bottom: 84px;
     z-index: 12;
     font-family: "Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei", sans-serif;
-    font-size: 14px;
-    font-weight: 600;
-    color: #E2B366;
-    padding: 5px 12px;
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--accent);
+    padding: 4px 11px;
     border-radius: 6px;
-    background: rgba(15, 13, 10, 0.72);
-    border: 1px solid rgba(245, 176, 65, 0.32);
-  }}
+    background: var(--surface-strong);
+    border: 1px solid var(--border);
+  }
 
-  /* ── Bottom single-language frameless cinema subtitle ── */
-  .caption-bar {{
+  /* ── Bottom cinema subtitle ── */
+  .caption-bar {
     position: absolute;
-    left: 64px;
-    right: 64px;
-    bottom: 28px;
+    left: 56px;
+    right: 56px;
+    bottom: 22px;
     z-index: 15;
     text-align: center;
-  }}
-  .caption-text {{
+  }
+  .caption-text {
+    display: inline-block;
     font-family: "Noto Serif CJK SC", "Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei", serif;
-    font-size: 28px;
+    font-size: 26px;
     font-weight: 800;
     line-height: 1.35;
-    color: #FFFFFF;
-    text-shadow: 0 3px 14px rgba(0, 0, 0, 0.95), 0 1px 3px rgba(0, 0, 0, 0.95);
+    color: var(--cap-text);
+    background: var(--cap-bg);
+    padding: 5px 18px;
+    border-radius: 8px;
     letter-spacing: 0.02em;
-  }}
+  }
+  .caption-text:empty { display: none; }
 </style>
 </head>
 <body>
   <div class="stage">
+    <div class="bg-photo-wrap" id="bgPhotoWrap">
+      <img class="bg-photo-img" id="bgPhotoImg" alt="" />
+      <div class="bg-photo-scrim"></div>
+    </div>
+    <div class="grid-overlay"></div>
+    <div class="grain"></div>
     <div class="vignette"></div>
     <div class="header">
       <div class="brand-row">
@@ -1011,7 +1558,8 @@ def build_player_html(storyboard: Dict[str, Any], total_duration_s: float) -> st
     <div class="caption-bar"><span class="caption-text" id="caption"></span></div>
   </div>
 <script>
-const DATA = {payload_json};
+const DATA = __PAYLOAD_JSON__;
+const CHART_COLORS = DATA.chartColors || ['#C83E2B', '#1F4E79', '#2E7D5B', '#D98E26', '#6D4C7D'];
 const brandNameEl = document.getElementById('brandName');
 const brandSloganEl = document.getElementById('brandSlogan');
 const timeCodeEl = document.getElementById('timeCode');
@@ -1019,164 +1567,438 @@ const chaptersEl = document.getElementById('chapters');
 const canvasEl = document.getElementById('canvas');
 const srcBadgeEl = document.getElementById('srcBadge');
 const captionEl = document.getElementById('caption');
+const bgPhotoWrap = document.getElementById('bgPhotoWrap');
+const bgPhotoImg = document.getElementById('bgPhotoImg');
 let lastIdx = -1;
 
-const ICONS = {{
+const ICONS = {
   coins: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><ellipse cx="12" cy="6" rx="7" ry="3"/><path d="M5 6v6c0 1.66 3.13 3 7 3s7-1.34 7-3V6"/><path d="M5 12v6c0 1.66 3.13 3 7 3s7-1.34 7-3v-6"/></svg>',
   shield: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>',
   users: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>',
   chart: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>',
   clock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>',
   target: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></svg>',
-}};
+};
 
-function esc(s) {{
-  return String(s || '').replace(/[&<>"']/g, c => ({{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}}[c]));
-}}
-function fmtTime(sec) {{
+function esc(s) {
+  return String(s || '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+function fmtTime(sec) {
   const s = Math.max(0, Math.floor(sec));
   return String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0');
-}}
-function easeOut(x) {{
+}
+function easeOut(x) {
   const t = Math.max(0, Math.min(1, x));
   return 1 - Math.pow(1 - t, 3);
-}}
+}
+function fmtVal(v, display) {
+  if (display) return String(display);
+  const n = Number(v);
+  if (!Number.isFinite(n)) return String(v || '');
+  if (Math.abs(n) >= 1000) return n.toLocaleString('en-US', { maximumFractionDigits: 1 });
+  return Number.isInteger(n) ? String(n) : n.toFixed(1);
+}
+
+function buildChartSvg(chart) {
+  if (!chart) return '';
+  const W = 980, H = 320;
+  const kind = chart.kind || 'bar';
+  if (kind === 'line' && Array.isArray(chart.series) && chart.series.length) {
+    const padL = 62, padR = 36, padT = 38, padB = 46;
+    const plotW = W - padL - padR, plotH = H - padT - padB;
+    const xs = chart.x || [];
+    const allV = chart.series.flatMap(s => s.values || []).filter(Number.isFinite);
+    const minV = Math.min(...allV, 0);
+    const maxV = Math.max(...allV, 1);
+    const span = Math.max(1e-6, maxV - minV);
+    const grid = [0, 0.25, 0.5, 0.75, 1].map(r => {
+      const y = padT + plotH * (1 - r);
+      const val = minV + span * r;
+      return `<line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="var(--border)" stroke-dasharray="4 4"/>
+              <text x="${padL - 10}" y="${(y + 4).toFixed(1)}" text-anchor="end" fill="var(--text-muted)" font-size="13" font-family="Inter,sans-serif">${esc(fmtVal(val))}</text>`;
+    }).join('');
+    const xTicks = xs.map((lbl, i) => {
+      const x = padL + (xs.length > 1 ? (plotW * i / (xs.length - 1)) : plotW / 2);
+      return `<text x="${x.toFixed(1)}" y="${H - 14}" text-anchor="middle" fill="var(--text-muted)" font-size="14" font-family="Noto Sans CJK SC,Inter,sans-serif">${esc(lbl)}</text>`;
+    }).join('');
+    const legend = chart.series.map((s, si) => {
+      const col = CHART_COLORS[si % CHART_COLORS.length];
+      const lx = padL + si * 210;
+      return `<rect x="${lx}" y="6" width="16" height="4" rx="2" fill="${col}"/>
+              <text x="${lx + 24}" y="13" fill="var(--text)" font-size="14" font-weight="700" font-family="Noto Sans CJK SC,sans-serif">${esc(s.name)}</text>`;
+    }).join('');
+    const paths = chart.series.map((s, si) => {
+      const col = CHART_COLORS[si % CHART_COLORS.length];
+      const vals = s.values || [];
+      const pts = vals.map((v, i) => {
+        const x = padL + (vals.length > 1 ? (plotW * i / (vals.length - 1)) : plotW / 2);
+        const y = padT + plotH * (1 - (v - minV) / span);
+        return [x, y, v];
+      });
+      const d = pts.map((p, i) => `${i === 0 ? 'M' : 'L'}${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(' ');
+      let pathLen = 0;
+      for (let i = 1; i < pts.length; i++) {
+        pathLen += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
+      }
+      pathLen = Math.max(10, Math.ceil(pathLen));
+      const last = pts[pts.length - 1];
+      const dots = pts.map(p => `<circle cx="${p[0].toFixed(1)}" cy="${p[1].toFixed(1)}" r="5" fill="${col}" stroke="var(--surface-strong)" stroke-width="2" class="chart-dot"/>`).join('');
+      return `<path d="${d}" fill="none" stroke="${col}" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" class="chart-line" data-len="${pathLen}" stroke-dasharray="${pathLen}" stroke-dashoffset="${pathLen}"/>
+              ${dots}
+              <text x="${(last[0] + 8).toFixed(1)}" y="${(last[1] + 5).toFixed(1)}" fill="${col}" font-size="14" font-weight="800" font-family="Inter,sans-serif" class="chart-dot">${esc(fmtVal(last[2]))}</text>`;
+    }).join('');
+    return `<svg viewBox="0 0 ${W} ${H}">${legend}${grid}${xTicks}${paths}</svg>`;
+  }
+
+  const bars = chart.bars || [];
+  if (!bars.length) return '';
+  const maxV = Math.max(...bars.map(b => Math.abs(Number(b.value) || 0)), 1);
+
+  if (kind === 'hbar') {
+    const padL = 210, padR = 96, padT = 14, padB = 14;
+    const rowH = Math.min(56, (H - padT - padB) / bars.length);
+    const barH = Math.max(18, rowH * 0.56);
+    const plotW = W - padL - padR;
+    const rows = bars.map((b, i) => {
+      const y = padT + i * rowH + (rowH - barH) / 2;
+      const targetW = Math.max(6, (Math.abs(Number(b.value) || 0) / maxV) * plotW);
+      const col = i === 0 ? CHART_COLORS[0] : CHART_COLORS[i % CHART_COLORS.length];
+      return `
+        <text x="${padL - 16}" y="${(y + barH / 2 + 6).toFixed(1)}" text-anchor="end" fill="var(--text)" font-size="17" font-weight="700" font-family="Noto Sans CJK SC,sans-serif">${esc(b.label)}</text>
+        <rect x="${padL}" y="${y.toFixed(1)}" width="${plotW}" height="${barH.toFixed(1)}" rx="6" fill="var(--border)" opacity="0.35"/>
+        <rect x="${padL}" y="${y.toFixed(1)}" width="0" height="${barH.toFixed(1)}" rx="6" fill="${col}" class="chart-hbar" data-w="${targetW.toFixed(1)}" data-i="${i}"/>
+        <text x="${(padL + targetW + 12).toFixed(1)}" y="${(y + barH / 2 + 6).toFixed(1)}" fill="var(--text)" font-size="17" font-weight="800" font-family="Inter,Noto Sans CJK SC,sans-serif" class="chart-val" data-i="${i}">${esc(fmtVal(b.value, b.display))}</text>`;
+    }).join('');
+    return `<svg viewBox="0 0 ${W} ${H}">${rows}</svg>`;
+  }
+
+  // Default vertical bar chart
+  const padL = 44, padR = 44, padT = 40, padB = 54;
+  const plotW = W - padL - padR, plotH = H - padT - padB;
+  const slot = plotW / bars.length;
+  const bw = Math.min(110, slot * 0.54);
+  const baseLine = `<line x1="${padL}" y1="${padT + plotH}" x2="${W - padR}" y2="${padT + plotH}" stroke="var(--border)" stroke-width="1.5"/>`;
+  const cols = bars.map((b, i) => {
+    const cx = padL + slot * i + slot / 2;
+    const x = cx - bw / 2;
+    const targetH = Math.max(8, (Math.abs(Number(b.value) || 0) / maxV) * plotH);
+    const col = i === 0 ? CHART_COLORS[0] : CHART_COLORS[i % CHART_COLORS.length];
+    return `
+      <rect x="${x.toFixed(1)}" y="${(padT + plotH).toFixed(1)}" width="${bw.toFixed(1)}" height="0" rx="8" fill="${col}" class="chart-vbar" data-base="${(padT + plotH).toFixed(1)}" data-h="${targetH.toFixed(1)}" data-i="${i}"/>
+      <text x="${cx.toFixed(1)}" y="${(padT + plotH - targetH - 12).toFixed(1)}" text-anchor="middle" fill="${col}" font-size="20" font-weight="900" font-family="Inter,Noto Sans CJK SC,sans-serif" class="chart-val" data-i="${i}">${esc(fmtVal(b.value, b.display))}</text>
+      <text x="${cx.toFixed(1)}" y="${H - 16}" text-anchor="middle" fill="var(--text)" font-size="16" font-weight="700" font-family="Noto Sans CJK SC,sans-serif">${esc(b.label)}</text>`;
+  }).join('');
+  return `<svg viewBox="0 0 ${W} ${H}">${baseLine}${cols}</svg>`;
+}
 
 brandNameEl.textContent = DATA.brand || 'Loka World';
 brandSloganEl.textContent = DATA.slogan ? '— ' + DATA.slogan : '';
 chaptersEl.innerHTML = DATA.scenes.map((sc, i) => `
-  <div class="ch-item" data-i="${{i}}">
-    <div class="ch-label">${{esc(sc.chapter || ('0' + (i + 1)))}}</div>
+  <div class="ch-item" data-i="${i}">
+    <div class="ch-label">${esc(sc.chapter || ('0' + (i + 1)))}</div>
     <div class="ch-rail"><div class="ch-fill"></div></div>
   </div>`).join('');
 
-function renderScene(sc) {{
-  srcBadgeEl.textContent = sc.badge ? '• ' + sc.badge : '';
-  srcBadgeEl.style.display = (sc.badge && sc.type !== 'outro') ? 'block' : 'none';
+function renderScene(sc) {
+  const badgeParts = [];
+  if (sc.badge) badgeParts.push('• ' + sc.badge);
+  if (sc._photo_credit && sc.type !== 'photo_split') badgeParts.push(sc._photo_credit);
+  srcBadgeEl.textContent = badgeParts.join(' · ');
+  srcBadgeEl.style.display = (badgeParts.length && sc.type !== 'outro') ? 'block' : 'none';
 
-  if (sc.type === 'arrow') {{
+  // Atmospheric backdrop photo for non-split scenes that have a photo
+  const useBgPhoto = Boolean(sc._photo_uri && sc.type !== 'photo_split' && sc.type !== 'prop_spotlight');
+  bgPhotoWrap.classList.toggle('is-on', useBgPhoto);
+  if (useBgPhoto) bgPhotoImg.src = sc._photo_uri;
+
+  if (sc.type === 'photo_split') {
+    const photoHtml = sc._photo_uri
+      ? `<div class="ps-photo-frame anim" data-d="0.04">
+           <img class="ps-photo-img kb-img" src="${sc._photo_uri}" alt="" />
+           ${sc._photo_credit ? `<div class="ps-credit">${esc(sc._photo_credit)}</div>` : ''}
+         </div>`
+      : `<div class="ps-photo-frame anim" data-d="0.04">
+           <div class="ps-photo-fallback"><div class="ps-photo-fallback-ring"></div></div>
+         </div>`;
+    const copyHtml = `
+      <div class="ps-copy">
+        <div class="ps-kicker anim" data-d="0.08">${esc(sc.kicker || sc.chapter)}</div>
+        <div class="ps-rule anim" data-d="0.14"></div>
+        <div class="ps-headline anim" data-d="0.18">${esc(sc.headline)}</div>
+        ${sc.sub ? `<div class="ps-sub anim" data-d="0.28">${esc(sc.sub)}</div>` : ''}
+        ${sc._prop_uri ? `<img class="ps-prop-badge float-prop anim" data-d="0.34" src="${sc._prop_uri}" alt="" />` : ''}
+      </div>`;
+    const isRight = sc.align === 'right';
+    canvasEl.innerHTML = `<div class="ps-grid ${isRight ? 'is-right' : ''}">${isRight ? copyHtml + photoHtml : photoHtml + copyHtml}</div>`;
+  } else if (sc.type === 'chart') {
+    const unit = (sc.chart && sc.chart.unit) || '';
+    canvasEl.innerHTML = `
+      <div class="ch-card anim" data-d="0.04">
+        <div class="ch-head">
+          <div class="ch-title">${esc(sc.title || (sc.chart && sc.chart.title) || sc.chapter)}</div>
+          ${unit ? `<div class="ch-unit">${esc(unit)}</div>` : ''}
+        </div>
+        ${sc.sub ? `<div class="ch-sub">${esc(sc.sub)}</div>` : ''}
+        <div class="ch-svg-box">${buildChartSvg(sc.chart)}</div>
+      </div>`;
+  } else if (sc.type === 'evidence') {
+    let qHtml = esc(sc.quote || '');
+    const hl = esc(sc.highlight || '');
+    if (hl && qHtml.includes(hl)) {
+      qHtml = qHtml.replace(hl, `<span class="ev-hl">${hl}</span>`);
+    }
+    const initials = (sc.speaker || 'L').slice(0, 1);
+    canvasEl.innerHTML = `
+      <div class="ev-card anim" data-d="0.06">
+        <div class="ev-meta">
+          <div class="ev-who">
+            <div class="ev-avatar">${esc(initials)}</div>
+            <div>
+              <div class="ev-speaker">${esc(sc.speaker)}</div>
+              ${sc.role ? `<div class="ev-role">${esc(sc.role)}</div>` : ''}
+            </div>
+          </div>
+          ${sc.source ? `<div class="ev-source">${esc(sc.source)}</div>` : ''}
+        </div>
+        <div class="ev-quote">“${qHtml}”</div>
+      </div>`;
+  } else if (sc.type === 'prop_spotlight') {
+    const bulletsHtml = (sc.bullets || []).map((b, i) => `
+      <li class="anim" data-d="${(0.24 + i * 0.12).toFixed(2)}"><span class="sp-dot"></span><span>${esc(b)}</span></li>`).join('');
+    let visualHtml = `<div class="sp-halo"></div>`;
+    if (sc._prop_uri) {
+      visualHtml += `<img class="sp-prop-img float-prop anim" data-d="0.10" src="${sc._prop_uri}" alt="" />`;
+    } else if (sc._photo_uri) {
+      visualHtml += `<div class="sp-photo-fallback anim" data-d="0.10"><img class="kb-img" src="${sc._photo_uri}" alt="" /></div>`;
+    } else {
+      visualHtml += `<div class="icard-ico anim" data-d="0.10" style="width:150px;height:150px;z-index:2">${ICONS.target}</div>`;
+    }
+    canvasEl.innerHTML = `
+      <div class="sp-grid">
+        <div class="sp-copy">
+          <div class="ps-kicker anim" data-d="0.06">${esc(sc.kicker || sc.chapter)}</div>
+          <div class="ps-rule anim" data-d="0.12"></div>
+          <div class="ps-headline anim" data-d="0.16">${esc(sc.headline)}</div>
+          ${bulletsHtml ? `<ul class="sp-bullets">${bulletsHtml}</ul>` : ''}
+        </div>
+        <div class="sp-stage">${visualHtml}</div>
+      </div>`;
+  } else if (sc.type === 'arrow') {
     canvasEl.innerHTML = `
       <div class="arrow-row">
-        <div class="glass-box anim" data-d="0.04">${{esc(sc.left)}}</div>
+        <div class="glass-box anim" data-d="0.04">${esc(sc.left)}</div>
         <svg class="arrow-svg anim" data-d="0.18" viewBox="0 0 150 44" fill="none">
-          <line x1="6" y1="22" x2="132" y2="22" stroke="#F5B041" stroke-width="5" stroke-linecap="round"/>
-          <polyline points="116,8 136,22 116,36" stroke="#F5B041" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+          <line x1="6" y1="22" x2="132" y2="22" stroke="var(--accent)" stroke-width="5" stroke-linecap="round"/>
+          <polyline points="116,8 136,22 116,36" stroke="var(--accent)" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
         </svg>
-        <div class="glass-box gold anim" data-d="0.28">${{esc(sc.right)}}</div>
+        <div class="glass-box accent anim" data-d="0.28">${esc(sc.right)}</div>
       </div>
-      ${{sc.sub ? `<div class="scene-sub anim" data-d="0.38">${{esc(sc.sub)}}</div>` : ''}}
-    `;
-  }} else if (sc.type === 'hero_stat') {{
+      ${sc.sub ? `<div class="scene-sub anim" data-d="0.38">${esc(sc.sub)}</div>` : ''}`;
+  } else if (sc.type === 'hero_stat') {
     canvasEl.innerHTML = `
       <div class="stat-wrap">
-        <div class="stat-kicker anim" data-d="0.04">${{esc(sc.kicker)}}</div>
-        <div class="stat-mega anim" data-d="0.12">${{esc(sc.stat)}}</div>
-        ${{sc.sub ? `<div class="scene-sub anim" data-d="0.26">${{esc(sc.sub)}}</div>` : ''}}
-      </div>
-    `;
-  }} else if (sc.type === 'icon_card') {{
-    const ico = ICONS[sc.icon] || ICONS.chart;
+        <div class="stat-kicker anim" data-d="0.04">${esc(sc.kicker)}</div>
+        <div class="stat-mega anim" data-d="0.12">${esc(sc.stat)}</div>
+        ${sc.sub ? `<div class="scene-sub anim" data-d="0.26">${esc(sc.sub)}</div>` : ''}
+      </div>`;
+  } else if (sc.type === 'icon_card') {
+    const ico = sc._prop_uri ? `<img src="${sc._prop_uri}" alt="" />` : (ICONS[sc.icon] || ICONS.chart);
     canvasEl.innerHTML = `
       <div class="icard anim" data-d="0.06">
-        <div class="icard-ico">${{ico}}</div>
+        <div class="icard-ico">${ico}</div>
         <div class="icard-mid">
-          <div class="icard-t">${{esc(sc.title)}}</div>
-          ${{sc.sub ? `<div class="icard-s">${{esc(sc.sub)}}</div>` : ''}}
+          <div class="icard-t">${esc(sc.title)}</div>
+          ${sc.sub ? `<div class="icard-s">${esc(sc.sub)}</div>` : ''}
         </div>
-        ${{sc.keyword ? `<div class="icard-kw anim" data-d="0.24">${{esc(sc.keyword)}}</div>` : ''}}
-      </div>
-    `;
-  }} else if (sc.type === 'compare') {{
-    const L = sc.left || {{}}, R = sc.right || {{}};
+        ${sc.keyword ? `<div class="icard-kw anim" data-d="0.24">${esc(sc.keyword)}</div>` : ''}
+      </div>`;
+  } else if (sc.type === 'compare') {
+    const L = sc.left || {}, R = sc.right || {};
     canvasEl.innerHTML = `
-      ${{sc.title ? `<div class="cmp-title anim" data-d="0.04">${{esc(sc.title)}}</div>` : ''}}
+      ${sc.title ? `<div class="cmp-title anim" data-d="0.04">${esc(sc.title)}</div>` : ''}
       <div class="cmp-grid">
-        <div class="cmp-card ${{L.win ? 'is-win' : ''}} anim" data-d="0.12">
-          <div class="cmp-lbl">${{esc(L.label)}}</div>
-          <div class="cmp-val">${{esc(L.value)}}</div>
-          <div class="cmp-sub">${{esc(L.sub)}}</div>
+        <div class="cmp-card ${L.win ? 'is-win' : ''} anim" data-d="0.12">
+          <div class="cmp-lbl">${esc(L.label)}</div>
+          <div class="cmp-val">${esc(L.value)}</div>
+          <div class="cmp-sub">${esc(L.sub)}</div>
         </div>
-        <div class="cmp-card ${{R.win ? 'is-win' : ''}} anim" data-d="0.22">
-          <div class="cmp-lbl">${{esc(R.label)}}</div>
-          <div class="cmp-val">${{esc(R.value)}}</div>
-          <div class="cmp-sub">${{esc(R.sub)}}</div>
+        <div class="cmp-card ${R.win ? 'is-win' : ''} anim" data-d="0.22">
+          <div class="cmp-lbl">${esc(R.label)}</div>
+          <div class="cmp-val">${esc(R.value)}</div>
+          <div class="cmp-sub">${esc(R.sub)}</div>
         </div>
-      </div>
-    `;
-  }} else if (sc.type === 'quote') {{
+      </div>`;
+  } else if (sc.type === 'quote') {
     let l2 = esc(sc.line2 || '');
     const hl = esc(sc.highlight || '');
-    if (hl && l2.includes(hl)) {{
-      l2 = l2.replace(hl, `<span class="quote-gold">${{hl}}</span>`);
-    }}
+    if (hl && l2.includes(hl)) {
+      l2 = l2.replace(hl, `<span class="quote-accent">${hl}</span>`);
+    }
     canvasEl.innerHTML = `
       <div class="quote-wrap">
-        <div class="quote-line anim" data-d="0.06">${{esc(sc.line1)}}</div>
-        ${{l2 ? `<div class="quote-line anim" data-d="0.20">${{l2}}</div>` : ''}}
-      </div>
-    `;
-  }} else if (sc.type === 'outro') {{
+        <div class="quote-line anim" data-d="0.06">${esc(sc.line1)}</div>
+        ${l2 ? `<div class="quote-line anim" data-d="0.20">${l2}</div>` : ''}
+      </div>`;
+  } else if (sc.type === 'outro') {
     canvasEl.innerHTML = `
       <div class="outro-wrap">
-        <div class="outro-brand anim" data-d="0.06">${{esc(sc.brand || DATA.brand)}}</div>
+        <div class="outro-brand anim" data-d="0.06">${esc(sc.brand || DATA.brand)}</div>
         <div class="outro-line anim" data-d="0.16"></div>
-        <div class="outro-slogan anim" data-d="0.22">${{esc(sc.slogan || DATA.slogan)}}</div>
-        ${{sc.disclaimer ? `<div class="outro-disc anim" data-d="0.34">${{esc(sc.disclaimer)}}</div>` : ''}}
-      </div>
-    `;
-  }}
-}}
+        <div class="outro-slogan anim" data-d="0.22">${esc(sc.slogan || DATA.slogan)}</div>
+        ${sc.disclaimer ? `<div class="outro-disc anim" data-d="0.34">${esc(sc.disclaimer)}</div>` : ''}
+      </div>`;
+  }
+}
 
-window.__seek = function(tSec) {{
+window.__seek = function(tSec) {
   const total = Math.max(0.1, DATA.totalDuration || 1);
   const clamped = Math.max(0, Math.min(total - 0.001, tSec));
   timeCodeEl.textContent = fmtTime(clamped) + ' / ' + fmtTime(total);
 
   let idx = DATA.scenes.length - 1;
-  for (let i = 0; i < DATA.scenes.length; i++) {{
-    if (clamped < DATA.scenes[i].end_s) {{ idx = i; break; }}
-  }}
+  for (let i = 0; i < DATA.scenes.length; i++) {
+    if (clamped < DATA.scenes[i].end_s) { idx = i; break; }
+  }
   const sc = DATA.scenes[idx];
   const localT = Math.max(0, clamped - sc.start_s);
-  const localPct = Math.max(0, Math.min(100, (localT / Math.max(0.1, sc.duration_s)) * 100));
+  const dur = Math.max(0.1, sc.duration_s);
+  const localFrac = Math.max(0, Math.min(1, localT / dur));
 
-  chaptersEl.querySelectorAll('.ch-item').forEach((el, i) => {{
+  chaptersEl.querySelectorAll('.ch-item').forEach((el, i) => {
     el.classList.toggle('is-done', i < idx);
     el.classList.toggle('is-active', i === idx);
     const fill = el.querySelector('.ch-fill');
-    if (fill) fill.style.width = (i < idx ? 100 : (i === idx ? localPct : 0)).toFixed(1) + '%';
-  }});
+    if (fill) fill.style.width = (i < idx ? 100 : (i === idx ? localFrac * 100 : 0)).toFixed(1) + '%';
+  });
 
-  if (idx !== lastIdx) {{
+  if (idx !== lastIdx) {
     lastIdx = idx;
     renderScene(sc);
-  }}
+  }
 
-  const fadeOut = Math.max(0, Math.min(1, (sc.duration_s - localT) / 0.25));
-  canvasEl.querySelectorAll('.anim').forEach(el => {{
+  const fadeOut = Math.max(0, Math.min(1, (dur - localT) / 0.25));
+  canvasEl.querySelectorAll('.anim').forEach(el => {
     const d = parseFloat(el.dataset.d || '0');
     const p = easeOut((localT - d) / 0.45);
     el.style.opacity = (p * fadeOut).toFixed(3);
-    el.style.transform = `translateY(${{((1 - p) * 18).toFixed(1)}}px)`;
-  }});
+    if (el.classList.contains('float-prop')) {
+      const bob = Math.sin(localT * 2.4) * 7;
+      el.style.transform = `translateY(${(((1 - p) * 20) + bob).toFixed(1)}px) scale(${(0.92 + 0.08 * p).toFixed(3)})`;
+    } else if (el.classList.contains('ev-card')) {
+      el.style.transform = `rotate(-0.55deg) translateY(${((1 - p) * 18).toFixed(1)}px)`;
+    } else {
+      el.style.transform = `translateY(${((1 - p) * 18).toFixed(1)}px)`;
+    }
+  });
+
+  // Ken Burns slow drift on real photos
+  const kbScale = (1.02 + 0.09 * localFrac).toFixed(4);
+  const kbX = ((localFrac - 0.5) * -14).toFixed(1);
+  if (bgPhotoWrap.classList.contains('is-on')) {
+    bgPhotoImg.style.transform = `scale(${kbScale}) translateX(${kbX}px)`;
+  }
+  canvasEl.querySelectorAll('.kb-img').forEach(img => {
+    img.style.transform = `scale(${kbScale}) translateX(${kbX}px)`;
+  });
+
+  // Evidence highlighter sweep animation (starts at 0.55s, sweeps over 0.9s)
+  canvasEl.querySelectorAll('.ev-hl').forEach(hl => {
+    const hp = easeOut((localT - 0.55) / 0.90);
+    hl.style.backgroundSize = `${(hp * 100).toFixed(1)}% 100%`;
+  });
+
+  // Animated SVG charts
+  canvasEl.querySelectorAll('.chart-vbar').forEach(bar => {
+    const i = parseInt(bar.dataset.i || '0', 10);
+    const p = easeOut((localT - (0.28 + i * 0.12)) / 0.65);
+    const base = parseFloat(bar.dataset.base || '0');
+    const h = parseFloat(bar.dataset.h || '0') * p;
+    bar.setAttribute('height', h.toFixed(1));
+    bar.setAttribute('y', (base - h).toFixed(1));
+  });
+  canvasEl.querySelectorAll('.chart-hbar').forEach(bar => {
+    const i = parseInt(bar.dataset.i || '0', 10);
+    const p = easeOut((localT - (0.24 + i * 0.10)) / 0.65);
+    const w = parseFloat(bar.dataset.w || '0') * p;
+    bar.setAttribute('width', w.toFixed(1));
+  });
+  canvasEl.querySelectorAll('.chart-val').forEach(txt => {
+    const i = parseInt(txt.dataset.i || '0', 10);
+    const p = easeOut((localT - (0.55 + i * 0.10)) / 0.35);
+    txt.setAttribute('opacity', (p * fadeOut).toFixed(3));
+  });
+  canvasEl.querySelectorAll('.chart-line').forEach(path => {
+    const len = parseFloat(path.dataset.len || '100');
+    const p = easeOut((localT - 0.25) / 1.35);
+    path.setAttribute('stroke-dashoffset', (len * (1 - p)).toFixed(1));
+  });
+  canvasEl.querySelectorAll('.chart-dot').forEach(dot => {
+    const p = easeOut((localT - 0.95) / 0.45);
+    dot.setAttribute('opacity', (p * fadeOut).toFixed(3));
+  });
 
   const caps = sc.captions || [];
   let capText = '';
-  for (let i = 0; i < caps.length; i++) {{
-    if (localT >= caps[i].start && localT <= caps[i].end + 0.18) {{
+  for (let i = 0; i < caps.length; i++) {
+    if (localT >= caps[i].start && localT <= caps[i].end + 0.18) {
       capText = caps[i].text;
       break;
-    }}
-  }}
-  if (!capText && caps.length && localT <= (sc.audio_s || sc.duration_s)) {{
+    }
+  }
+  if (!capText && caps.length && localT <= (sc.audio_s || sc.duration_s)) {
     capText = caps[caps.length - 1].text;
-  }}
+  }
   captionEl.textContent = capText;
-}};
+};
 window.__seek(0);
 </script>
 </body>
 </html>"""
+
+
+def build_player_html(storyboard: Dict[str, Any], total_duration_s: float) -> str:
+    """1280x720 editorial magazine player with theme palette, charts, photos & 3D props."""
+    pal = get_palette(storyboard.get("theme"))
+    is_light = pal.get("mode") == "light"
+    css_vars = "\n".join([
+        f"    --bg: {pal['bg']};",
+        f"    --bg-grad: {pal['bg_grad']};",
+        f"    --surface: {pal['surface']};",
+        f"    --surface-strong: {pal['surface_strong']};",
+        f"    --border: {pal['border']};",
+        f"    --text: {pal['text']};",
+        f"    --text-muted: {pal['text_muted']};",
+        f"    --accent: {pal['accent']};",
+        f"    --accent-soft: {pal['accent_soft']};",
+        f"    --accent-glow: {pal['accent_glow']};",
+        f"    --hl-bg: {pal['highlight_bg']};",
+        f"    --hl-text: {pal['highlight_text']};",
+        f"    --cap-bg: {pal['caption_bg']};",
+        f"    --cap-text: {pal['caption_text']};",
+        f"    --scrim: {pal['scrim']};",
+        f"    --grid-line: {'rgba(24,23,21,0.035)' if is_light else 'rgba(255,255,255,0.03)'};",
+        f"    --grain-opacity: {'0.16' if is_light else '0.11'};",
+        f"    --vignette-edge: {'rgba(24,20,14,0.12)' if is_light else 'rgba(0,0,0,0.62)'};",
+    ])
+    payload_json = json.dumps({
+        "title": storyboard["title"],
+        "brand": storyboard.get("brand") or "Loka World",
+        "slogan": storyboard.get("slogan") or "",
+        "lang": storyboard.get("lang") or "zh",
+        "theme": pal["id"],
+        "chartColors": pal["chart_colors"],
+        "totalDuration": total_duration_s,
+        "scenes": storyboard["scenes"],
+    }, ensure_ascii=False).replace("</", "<\\/")
+
+    return (
+        _PLAYER_HTML_TEMPLATE
+        .replace("__LANG__", html.escape(storyboard.get("lang") or "zh"))
+        .replace("__W__", str(VIDEO_WIDTH))
+        .replace("__H__", str(VIDEO_HEIGHT))
+        .replace("__CSS_VARS__", css_vars)
+        .replace("__PAYLOAD_JSON__", payload_json)
+    )
 
 
 # ────────────────────────────────────────────────── Playwright + FFmpeg ──
@@ -1261,13 +2083,17 @@ def generate_report_video(project_dir: Path, *, force: bool = False,
     with tempfile.TemporaryDirectory(prefix="loka_vid_") as tmp:
         work = Path(tmp)
         if progress_cb:
-            progress_cb(16, "Synthesizing voiceover (edge-tts)...")
+            progress_cb(12, "Synthesizing voiceover (edge-tts)...")
         master_wav, total_dur = synthesize_audio(sb, work)
 
         if progress_cb:
-            progress_cb(28, "Building black-gold editorial deck...")
+            progress_cb(18, "Sourcing editorial photos & 3D props...")
+        hydrated_sb = hydrate_storyboard_assets(sb, project_dir, progress_cb=progress_cb)
+
+        if progress_cb:
+            progress_cb(28, "Building editorial visual deck...")
         html_path = work / "deck.html"
-        html_path.write_text(build_player_html(sb, total_dur), encoding="utf-8")
+        html_path.write_text(build_player_html(hydrated_sb, total_dur), encoding="utf-8")
 
         render_video_mp4(html_path, master_wav, total_dur, out_mp4, progress_cb=progress_cb)
 
@@ -1277,6 +2103,7 @@ def generate_report_video(project_dir: Path, *, force: bool = False,
         "stage": "Ready",
         "title": sb["title"],
         "lang": sb.get("lang") or "zh",
+        "theme": sb.get("theme") or DEFAULT_THEME,
         "duration_s": total_dur,
         "scenes": len(sb["scenes"]),
         "size_bytes": out_mp4.stat().st_size,
