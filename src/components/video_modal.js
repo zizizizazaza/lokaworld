@@ -653,7 +653,7 @@ export function openVideoModal({ projectId, projectTitle = '', readonly = false,
       <div class="${NS}__head">
         <div>
           <h2 class="${NS}__title" data-role="head-title">Report Explainer Video</h2>
-          <p class="${NS}__sub" data-role="head-sub">${_esc(projectTitle || '16:9 black-gold editorial video · ~1:30')}</p>
+          <p class="${NS}__sub" data-role="head-sub">${_esc(projectTitle || '16:9 editorial explainer video · ~1:30')}</p>
         </div>
         <div class="${NS}__head-right">
           <span class="${NS}__pill" data-role="head-pill" style="display:none"></span>
@@ -693,7 +693,7 @@ export function openVideoModal({ projectId, projectTitle = '', readonly = false,
 
   function setDefaultHeader() {
     headTitle.textContent = 'Report Explainer Video';
-    headSub.textContent = projectTitle || '16:9 black-gold editorial video · ~1:30';
+    headSub.textContent = projectTitle || '16:9 editorial explainer video · ~1:30';
     headPill.style.display = 'none';
   }
 
@@ -703,7 +703,7 @@ export function openVideoModal({ projectId, projectTitle = '', readonly = false,
       <div class="${NS}__stage">
         <div style="font-size:15px;font-weight:600;">${_esc(stage || 'Preparing...')}</div>
         <div class="${NS}__bar"><div class="${NS}__fill" style="width:${Math.max(4, Math.min(100, pct || 5))}%"></div></div>
-        <div class="${NS}__meta">${Math.round(pct || 0)}% · ${_esc(note || '16:9 black-gold 720p MP4 (~1:30)')}</div>
+        <div class="${NS}__meta">${Math.round(pct || 0)}% · ${_esc(note || '16:9 editorial 720p MP4 (~1:30)')}</div>
       </div>
     `;
     footEl.innerHTML = `<span class="${NS}__meta">You can close this window — rendering continues in the background.</span>`;
