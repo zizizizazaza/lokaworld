@@ -985,6 +985,7 @@ export function createStudio(onExit, onProfile) {
     const kind = String(d.action_type || d.action || '').toUpperCase();
     const who = d.agent_name || d.agent || String(d.agent_id || 'agent');
     const content = String(d.content || d.text || d.message || '');
+    const actionId = d.scenario_id == null ? null : d.id;
     // Only CREATE_POST is an original topic. A QUOTE_POST is engagement with
     // another agent's post (its content is the quoter's comment), so it falls
     // through to the engagement branch below — same fix as rebuildRounds…,
@@ -992,8 +993,9 @@ export function createStudio(onExit, onProfile) {
     if (kind === 'CREATE_POST' && content) {
       // Skip duplicate log entries of the same post (per-platform twins and
       // the seed batch re-logged on the first active round).
-      if (LIVE.allTopics.some((x) => x.agent.name === who && x.topic === content)) return;
+      if (LIVE.allTopics.some((x) => actionId ? x.id === actionId : x.agent.name === who && x.topic === content)) return;
       const t = {
+        id: actionId,
         round: r,
         agent: { name: who, faction: d.department || '', is_core: isCoreDept(d.department), type: d.type || '' },
         topic: content,
@@ -1023,7 +1025,8 @@ export function createStudio(onExit, onProfile) {
     const pc = kind === 'CREATE_COMMENT' ? String(d.post_content || '').trim().slice(0, 60)
       : kind === 'QUOTE_POST' ? String(d.quoted_content || d.original_content || d.quote_content || d.post_content || '').trim().slice(0, 60)
       : content.trim().slice(0, 60);
-    if (pc) t = LIVE.allTopics.find((x) => x.topic.startsWith(pc)) || null;
+    if (actionId && d.reply_to) t = LIVE.allTopics.find((x) => x.id === d.reply_to) || null;
+    if (!t && pc) t = LIVE.allTopics.find((x) => x.topic.startsWith(pc)) || null;
     // A QUOTE_POST names the quoted author in original_author_name; fall back to
     // that when there's no explicit target_name so it attaches to their post.
     const targetName = d.target_name || d.original_author_name || '';
@@ -6991,12 +6994,14 @@ export function createStudio(onExit, onProfile) {
   }
   // One feed item can hold a discussion thread or an independent run record.
   function discThreadHtml(t) {
-    const msgs = t.standalone ? [] : topicChat(t);
+    const msgs = t.recordedReplies ?? (t.standalone ? [] : topicChat(t));
     const chat = msgs.map((m) => `
       <div class="${NS}-cmsg">
         <span class="${NS}-cmsg-av" style="--c:${agentColor(m.agent)}"><img src="${AVATAR_URL(m.agent.name)}" alt="" loading="lazy"></span>
         <div class="${NS}-cmsg-body">
-          <div class="${NS}-cmsg-hd"><b>${_esc(m.agent.name)}</b> <span>@${_esc(facShort(m.agent.faction))}</span>${tsHtml(m.ts)}</div>
+          <div class="${NS}-cmsg-hd"><b>${_esc(m.agent.name)}</b>
+            ${m.agent.faction ? ` <span>@${_esc(facShort(m.agent.faction))}</span>` : ''}
+            ${m.context ? ` <span>· ${_esc(m.context)}</span>` : tsHtml(m.ts)}</div>
           <div class="${NS}-cmsg-bubble">${_esc(m.content)}</div>
         </div>
       </div>`).join('');
@@ -7034,11 +7039,9 @@ export function createStudio(onExit, onProfile) {
   function renderRecordWork() {
     teardownKG();
     const view = isPersonal() ? personalRunPresentation(LIVE.personal) : null;
-    if (view?.record) {
-      const { activity } = view.record;
-      const total = view.activityTotal ?? activity.length;
-      const count = total > activity.length ? `${activity.length} of ${total}` : activity.length;
-      const unit = `${view.activityUnit}${total === 1 ? '' : 's'}`;
+    const discussion = view?.record?.discussion ?? (view ? LIVE.personal.discussion : null);
+    if (view?.record || discussion) {
+      const activity = discussion ?? view.record.activity;
       let lastGroup = '';
       const items = activity.map((item) => {
         const heading = item.group && item.group !== lastGroup ? `<div class="${NS}-tsep">${_esc(item.group)}</div>` : '';
@@ -7047,7 +7050,18 @@ export function createStudio(onExit, onProfile) {
       }).join('');
       const empty = state.phase === 'report' ? 'No individual records are available for this run.'
         : 'Individual records appear when the run is saved.';
-      return renderDiscussionFeed(`${view.activityLabel} · ${count} ${unit}`,
+      let description;
+      if (discussion) {
+        const replies = discussion.reduce((n, item) => n + item.recordedReplies.length, 0);
+        const unit = view.record ? 'replies' : 'comments';
+        description = `${discussion.length} posts · ${replies} ${unit}`;
+      } else {
+        const total = view.activityTotal ?? activity.length;
+        const count = total > activity.length ? `${activity.length} of ${total}` : activity.length;
+        const unit = `${view.activityUnit}${total === 1 ? '' : 's'}`;
+        description = `${view.activityLabel} · ${count} ${unit}`;
+      }
+      return renderDiscussionFeed(description,
         items ? `<div class="${NS}-dths">${items}</div>` : `<div class="${NS}-empty"><p>${_esc(empty)}</p></div>`);
     }
     const groups = roundGroupsNow();

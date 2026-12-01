@@ -2,6 +2,7 @@
 
 import json
 import mimetypes
+import re
 import sys
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -15,6 +16,27 @@ sys.path.insert(0, str(ROOT / "backend/app/services/personal"))
 import pipeline_v2 as pipeline
 
 
+def scenario_model(system, user):
+    if system.startswith("Participants already submitted"):
+        return json.dumps([{"reply_to": item["reply_to"], "text": "That changes which trade-off I would prioritize."}
+                           for item in json.loads(user)])
+    if "price_delta_pct" in system:
+        ids = re.findall(r"^- (\S+) \(", user, re.M)
+        return json.dumps({"moves": [
+            {"id": actor, "action": "subsidize", "subsidy_per_order": 2.5, "rationale": "Defend share.",
+             "reply_to_actor_id": ids[i - 1], "reply": "I'm responding to your prior price."}
+            for i, actor in enumerate(ids)
+        ]})
+    if "synthetic audience survey panel" in system:
+        return json.dumps([{"id": int(i), "intent": 4, "wtp": 200, "quote": "This would save me time.",
+                            "concern": "Accuracy", "appeal": "Efficiency"}
+                           for i in re.findall(r"^- #(\d+) \|", user, re.M)])
+    if "Shuffled pool" in user:
+        ids = [int(i) for i in re.findall(r"^#(\d+) ", user, re.M)]
+        return json.dumps({"stage1": ids[:5], "stage2": ids[:1], "reason": "Clear evidence of fit."})
+    return ""
+
+
 def engine_fixture(question, kind, submode=None):
     card = pipeline.resolve_intake(question, card=None, complete_fn=None)
     assert card["template"] == kind
@@ -23,13 +45,13 @@ def engine_fixture(question, kind, submode=None):
     if kind == "experiment":
         card["experiment"].update(n_subjects=1000, n_evaluators=100, apps_per_subject=10)
     info = pipeline.build_inputs(question, card, world={})
-    # Deterministic fallback records exercise the real schema without calling a model.
-    agents = pipeline.run_agent_layer(question, card, {}, info, complete_fn=lambda *_: "")
+    # Exercise the engine and its actual records without a remote model.
+    agents = pipeline.run_agent_layer(question, card, {}, info, complete_fn=scenario_model)
     results = pipeline.run_any_engine(card, info, eval_rec=agents)
     return {"intake": card, "assumptions": info, "agents": agents, "results": results}
 
 
-def life_fixture(template):
+def life_fixture(template, canonical=False):
     actions = []
     for round_num in range(1, 4):
         for storyline in range(2):
@@ -53,6 +75,21 @@ def life_fixture(template):
         "actions": actions,
         "stats": {"calls": 2, "failed": 0},
     }
+    if canonical:
+        from scenario_record import saved_record
+        agents["roster"] += [{"id": "advisor", "name": "Advisor", "type": "Person", "department": "Family"}]
+        for actor in agents["roster"]:
+            actor.update(role="", group=actor["department"], record_profile={})
+        parent = None
+        for action in actions:
+            story = action["timestamp"].split("-")[1]
+            action.update(id=action["timestamp"], agent_id=action["agent_name"].lower(),
+                          scenario_id="a" if story == "s0" else "b", source="simulation")
+            if action["action_type"] == "CREATE_POST":
+                parent = action["id"]
+            else:
+                action["reply_to"] = parent
+        agents.update(saved_record(agents["roster"], agents["storylines"], actions))
     options = [{"id": "o1", "label": "Start a business"}, {"id": "o2", "label": "Take the job"}]
     results = {"template": template, "options": options, "best": "o1", "sims": 723}
     if template == "repeat_attempt":
@@ -69,7 +106,7 @@ def timeline_result(r):
         "generic": ("options", "best", "sims", "fixed_cash_schedule"),
         "repeat_attempt": (),
     }[template]
-    data = {key: r[key] for key in fields if key in r}
+    data = {key: r[key] for key in (*fields, "scenarios", "repetitions") if key in r}
     if template == "repeat_attempt":
         data["p_success"] = r["headline"]["p_success_mc"]
     return {"template": template, **data}
@@ -84,7 +121,7 @@ def attach_fixture(page, decision, authenticated, live=False):
         "decision": decision, "report_markdown": "# Fixture results\n\n## 1. Verdict\n\nSaved simulation output.",
     }
     saved_agents = decision["agents"]
-    actions = saved_agents.get("actions") or []
+    actions = saved_agents.get("actions") or [] if decision["intake"]["template"] in ("generic", "repeat_attempt") else []
     events = [
         ("personal_profile", decision["intake"]),
         ("assumptions_ready", {"template": decision["intake"]["template"]}),
@@ -94,6 +131,7 @@ def attach_fixture(page, decision, authenticated, live=False):
             "content": action["action_args"]["content"],
             "target_name": action["action_args"].get("post_author_name"),
             "post_content": action["action_args"].get("post_content"),
+            **{k: action[k] for k in ("id", "agent_id", "scenario_id", "reply_to") if k in action},
         }) for action in actions],
         ("round_progress", {"round": 1, "total": saved_agents["stats"]["calls"]}),
         ("agents_done", {"agents": len(saved_agents["roster"]), "calls": saved_agents["stats"]["calls"],
@@ -148,9 +186,11 @@ def attach_fixture(page, decision, authenticated, live=False):
 def check_life_replies(page, actions):
     posts = [a["action_args"]["content"] for a in actions if a["action_type"] == "CREATE_POST"]
     replies = [a["action_args"]["content"] for a in actions if a["action_type"] == "CREATE_COMMENT"]
-    expect(page.locator(".st-dth .st-dm-txt")).to_have_text(posts)
+    expect(page.locator(".st-dth .st-dm-txt")).to_have_count(len(posts))
     expect(page.locator(".st-pane-hd p")).to_contain_text(f"{len(replies)} comments")
-    expect(page.locator(".st-dth .st-cmsg-bubble")).to_have_text(replies)
+    expect(page.locator(".st-dth .st-cmsg-bubble")).to_have_count(len(replies))
+    assert sorted(page.locator(".st-dth .st-dm-txt").all_text_contents()) == sorted(posts)
+    assert sorted(page.locator(".st-dth .st-cmsg-bubble").all_text_contents()) == sorted(replies)
 
 
 def check_panels(page, decision, count_label, activity_count):
@@ -176,15 +216,30 @@ def check_panels(page, decision, count_label, activity_count):
         page.keyboard.press("Escape")
     page.get_by_role("tab", name="Discussion", exact=True).click()
     expect(page.locator(".st-dth")).to_have_count(activity_count)
+    if record.get("record_version") in (1, 2) and template in ("survey", "experiment", "sandbox"):
+        replies = [a["action_args"]["content"] for a in record["actions"] if a["action_type"] == "CREATE_COMMENT"]
+        expect(page.locator(".st-dth .st-cmsg-bubble")).to_have_count(len(replies))
+        assert sorted(page.locator(".st-dth .st-cmsg-bubble").all_text_contents()) == sorted(replies)
+        if replies:
+            parent_id = next(a["reply_to"] for a in record["actions"] if a["action_type"] == "CREATE_COMMENT")
+            posts = [a["id"] for a in record["actions"] if a["action_type"] == "CREATE_POST"]
+            expected = [a["action_args"]["content"] for a in record["actions"] if a.get("reply_to") == parent_id]
+            expect(page.locator(".st-dth").nth(posts.index(parent_id)).locator(".st-cmsg-bubble")).to_have_text(expected)
     if template == "sandbox":
-        expect(page.locator(".st-tsep")).to_have_count(6)
+        expect(page.locator(".st-tsep")).to_have_count(12 if decision["results"].get("scenarios") else 6)
         field = {"game": "Cumulative profit", "market": "Clearing price", "network": "Sentiment"}[decision["results"]["submode"]]
         expect(page.locator(".st-dths")).to_contain_text(field)
     if template in ("survey", "experiment", "sandbox"):
         expect(page.locator(".st-dths .st-tw")).to_have_count(0)
         page.get_by_role("tab", name="Run", exact=True).click()
         expect(page.locator(".st-pr")).not_to_contain_text("Parallel lives")
-        expect(page.locator(".st-pr")).not_to_contain_text("storylines")
+        if record.get("record_version") in (1, 2):
+            expect(page.locator(".st-pr")).to_contain_text("storylines")
+            if decision["results"].get("scenarios"):
+                expect(page.locator(".st-pr-scenarios")).to_contain_text("Scenario results")
+                expect(page.locator(".st-pr-scenarios details")).to_have_count(len(decision["results"]["scenarios"]))
+        else:
+            expect(page.locator(".st-pr")).not_to_contain_text("storylines")
     elif activity_count:
         check_life_replies(page, record["actions"])
     else:
@@ -195,9 +250,9 @@ def main():
     if not (DIST / "index.html").is_file():
         raise SystemExit("Build the frontend with npm run build first.")
     cases = [
-        (life_fixture("generic"), "723 simulated lives", 6),
+        (life_fixture("generic", canonical=True), "723 simulated lives", 6),
         (life_fixture("repeat_attempt"), "723 simulated lives", 6),
-        (engine_fixture("Run a market research survey of 150 synthetic respondents for a meeting assistant.",
+        (engine_fixture("Run a market research survey of 150 synthetic respondents for a $199 meeting assistant.",
                         "survey"), "150 synthetic respondents", 150),
         (engine_fixture("Simulate a price war between two delivery platforms over 6 rounds.",
                         "sandbox", "game"), "6 interactive rounds", 12),
@@ -211,6 +266,12 @@ def main():
     # Some older projects contain the screening decisions but no full sample plan.
     saved_experiment, label, records = cases[-1]
     older_experiment = {key: value for key, value in saved_experiment.items() if key != "assumptions"}
+    older_experiment["agents"] = {k: v for k, v in saved_experiment["agents"].items()
+                                   if k not in ("record_version", "actions", "storylines", "replicated_screenings")}
+    older_experiment["agents"]["roster"] = [{"id": f"hr_{d['evaluator_id']}", "name": d["company"], "role": d["persona"]}
+                                            for d in saved_experiment["agents"]["decisions"][:12]]
+    older_experiment["results"] = {k: v for k, v in saved_experiment["results"].items()
+                                    if k not in ("scenarios", "repetitions")}
     cases.append((older_experiment, label, records))
     missing = life_fixture("generic")
     missing["results"].pop("sims")
@@ -227,7 +288,9 @@ def main():
                 errors = []
                 page.on("pageerror", lambda error: errors.append(str(error)))
                 attach_fixture(page, decision, authenticated, live=live)
-                check_panels(page, decision, count_label, records)
+                actions = decision["agents"].get("actions") or []
+                count = sum(a["action_type"] == "CREATE_POST" for a in actions) if decision["agents"].get("record_version") else records
+                check_panels(page, decision, count_label, count)
                 assert not errors, errors
                 page.close()
                 case = decision["results"].get("submode") or decision["intake"]["template"]

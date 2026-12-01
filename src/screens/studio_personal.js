@@ -597,7 +597,8 @@ export function personalRunPresentation(P) {
     activityTotal: template === 'sandbox' ? undefined : total,
     activityLabel: template === 'sandbox' && total != null ? counted(total, 'interactive round') : config.activityLabel,
     countLabel: total == null ? config.name : counted(total, unit),
-    stats: stats.filter(([n]) => n != null).map(([n, label]) => ({ n: n.toLocaleString(), label })),
+    stats: [...stats, [D.scenarios?.length || record.storylineCount, 'storylines']]
+      .filter(([n]) => n != null).map(([n, label]) => ({ n: n.toLocaleString(), label })),
   };
 }
 
@@ -655,20 +656,23 @@ function sandboxRecord(spec, roster, history, fallbackCurrency) {
   });
   const byId = new Map(participants.map((actor) => [actor.id, actor]));
   const rounds = history.filter((entry) => entry.round > 0);
-  const activity = rounds.flatMap((entry) => (entry.moves || []).map((move) => {
-    const metrics = entry.metrics?.[move.id] || {};
-    const summary = [
-      move.action && `Action: ${String(move.action).replaceAll('_', ' ')}`,
-      move.price != null && `${submode === 'market' ? 'Clearing price' : 'Price'} ${fmtMoney(move.price, currency)}`,
-      move.subsidy != null && `Subsidy ${fmtMoney(move.subsidy, currency)}`,
-      metrics.share != null && `Market share ${fmtPct(metrics.share)}`,
-      metrics.cum_profit != null && `Cumulative profit ${fmtMoney(metrics.cum_profit, currency)}`,
-      move.sentiment != null && `Sentiment ${Number(move.sentiment).toFixed(2)}`,
-    ].filter(Boolean).join(' · ');
-    return { agent: byId.get(`sandbox:${move.id}`) || { name: move.name || String(move.id) },
-      topic: move.rationale, summary, group: `Round ${entry.round}` };
-  }));
+  const activity = rounds.flatMap((entry) => (entry.moves || []).map((move) => ({
+    agent: byId.get(`sandbox:${move.id}`) || { name: move.name || String(move.id) },
+    topic: move.rationale, summary: sandboxMoveSummary(move, entry.metrics?.[move.id] || {}, submode, currency),
+    group: `Round ${entry.round}`,
+  })));
   return { participants, activity, rounds: rounds.length || undefined };
+}
+
+function sandboxMoveSummary(move, metrics, submode, currency) {
+  return [
+    move.action && `Action: ${String(move.action).replaceAll('_', ' ')}`,
+    move.price != null && `${submode === 'market' ? 'Clearing price' : 'Price'} ${fmtMoney(move.price, currency)}`,
+    move.subsidy != null && `Subsidy ${fmtMoney(move.subsidy, currency)}`,
+    metrics.share != null && `Market share ${fmtPct(metrics.share)}`,
+    metrics.cum_profit != null && `Cumulative profit ${fmtMoney(metrics.cum_profit, currency)}`,
+    move.sentiment != null && `Sentiment ${Number(move.sentiment).toFixed(2)}`,
+  ].filter(Boolean).join(' · ');
 }
 
 function experimentRecord(plan, record, spec) {
@@ -703,6 +707,79 @@ function experimentRecord(plan, record, spec) {
     activity: entries.filter(({ decision }) => decision).map(({ agent, decision, summary }) =>
       ({ agent, topic: decision.reason, summary })),
   };
+}
+
+function scenarioDiscussion(record, agentRun, template, submode, currency) {
+  const people = new Map(record.participants.map((agent) => [agent.id, agent]));
+  const stories = new Map((agentRun.storylines || []).map((s) => [s.key, s]));
+  const order = new Map([...stories.keys()].map((key, index) => [key, index]));
+  const actions = agentRun.actions || [];
+  const history = { baseline: agentRun.history, ...agentRun.scenario_histories };
+  const summaries = new Map();
+  for (const [scenario, steps] of Object.entries(history)) {
+    for (const step of steps || []) {
+      for (const move of step.moves || []) {
+        summaries.set(`${scenario}:${step.round}:${move.id}`,
+          sandboxMoveSummary(move, step.metrics?.[move.id] || {}, submode, currency));
+      }
+    }
+  }
+  const posts = new Map();
+  for (const action of actions) {
+    const story = stories.get(action.scenario_id);
+    const agent = people.get(action.agent_id);
+    if (action.action_type !== 'CREATE_POST' || !story || !agent) continue;
+    const detail = summaries.get(`${action.scenario_id}:${action.round_num}:${action.reference?.actor_id}`) || action.summary;
+    const source = action.source === 'rule' ? 'Includes rule-based output'
+      : action.source === 'scenario' ? 'Scenario setting' : '';
+    const includeRound = !['survey', 'experiment'].includes(template);
+    posts.set(action.id, {
+      agent, topic: action.action_args?.content, recordedReplies: [],
+      group: includeRound ? `${story.label} · Round ${action.round_num}` : story.label,
+      scenarioOrder: order.get(action.scenario_id), round: action.round_num,
+      summary: [detail, source].filter(Boolean).join(' · '),
+    });
+  }
+  for (const action of actions) {
+    const post = posts.get(action.reply_to);
+    const agent = people.get(action.agent_id);
+    if (action.action_type !== 'CREATE_COMMENT' || !post || !agent) continue;
+    post.recordedReplies.push({
+      agent, content: action.action_args?.content,
+      context: action.source === 'ai_debrief' ? 'Debrief' : `Round ${action.round_num}`,
+    });
+  }
+  return [...posts.values()].sort((a, b) => a.scenarioOrder - b.scenarioOrder || a.round - b.round);
+}
+
+function scenarioResultsHtml(decision, currency, NS, esc) {
+  if (!decision?.scenarios?.length) return '';
+  const fmt = (value, unit) => unit === 'money' ? fmtMoney(value, currency)
+    : unit === 'ratio' ? fmtPct(value)
+      : unit === 'pp' ? `${value >= 0 ? '+' : ''}${(value * 100).toFixed(1)} pp`
+        : value.toLocaleString();
+  const repetition = decision.repetitions;
+  const label = repetition ? {
+    per_scenario: `${repetition.count} settlement replays per scenario`,
+    paired_panels: `${repetition.count} paired panel resamples`,
+    assignment_runs: `${repetition.count} independent assignment runs`,
+  }[repetition.unit] : '';
+  return `
+    <div class="${NS}-pr-scenarios">
+      <h5>Scenario results</h5>
+      ${label ? `<p><b>${esc(label)}</b> · ${esc(repetition.method || '')}</p>` : ''}
+      ${repetition?.coverage ? `<p class="${NS}-pr-note">Complete AI screenings · ${esc(repetition.coverage.map(r => `${r.ai}/${r.screenings}`).join(' · '))}</p>` : ''}
+      ${decision.scenarios.map(s => `
+        <details${decision.scenarios.length <= 4 ? ' open' : ''}>
+          <summary>${esc(s.label)}</summary>
+          <div class="${NS}-pr-kv">${s.metrics.map(m => {
+            const lines = [fmt(m.value, m.unit)];
+            if (m.range) lines.push(`P10–P90 ${fmt(m.range.p10, m.unit)}–${fmt(m.range.p90, m.unit)}`);
+            if (m.reruns?.length) lines.push(`Reruns ${m.reruns.map(v => fmt(v, m.unit)).join(' · ')}`);
+            return `<div><span>${esc(m.label)}</span><b>${esc(lines.join(' · '))}</b></div>`;
+          }).join('')}</div>
+        </details>`).join('')}
+    </div>`;
 }
 
 // P = { card, world, assumptions, agents, decision, report } — each filled by
@@ -903,7 +980,8 @@ export function personalRunHtml(P, stageIdx, phase, NS, esc) {
   const headings = view.record ? view.stages.map((s) => s.name)
     : ['The decision', 'Their world', startup ? 'Assumptions' : 'Decision model', 'Agents play it out',
       D?.fixed_cash_schedule ? 'Cash flow results' : 'Parallel lives', 'Decision report'];
-  return `<div class="${NS}-pr">${[dec0, world, assm, ag, dec, rep].map((body, i) => step(i, headings[i], body)).join('')}</div>`;
+  return `<div class="${NS}-pr">${[dec0, world, assm, ag, dec + scenarioResultsHtml(D, D?.currency || cur, NS, esc), rep]
+    .map((body, i) => step(i, headings[i], body)).join('')}</div>`;
 }
 
 // Timeline events and saved results carry different amounts of detail.
@@ -911,11 +989,12 @@ export function personalDecisionFromResult(r, card) {
   if (!r) return null;
   const { template } = r;
   const currency = r.currency || r.spec?.currency || card?.currency;
+  const scenarios = { scenarios: r.scenarios, repetitions: r.repetitions };
   if (template === 'experiment') {
-    return { template, totals: r.totals || {}, factors: r.factors || (r.factor_tables || []).map((f) => ({ id: f.factor_id, label: f.label })) };
+    return { template, ...scenarios, totals: r.totals || {}, factors: r.factors || (r.factor_tables || []).map((f) => ({ id: f.factor_id, label: f.label })) };
   }
-  if (template === 'survey') return { template, overall: r.overall || {}, optimal_price: r.optimal_price, currency, segments: r.segments };
-  if (template === 'sandbox') return { template, submode: r.submode, kpis: r.kpis || {}, currency };
+  if (template === 'survey') return { template, ...scenarios, overall: r.overall || {}, optimal_price: r.optimal_price, currency, segments: r.segments };
+  if (template === 'sandbox') return { template, ...scenarios, submode: r.submode, kpis: r.kpis || {}, currency };
   if (template === 'generic') {
     return { template, best: r.best, runner_up: r.runner_up, options: r.options,
       p_best: r.p_best || Object.fromEntries(Object.entries(r.per_option || {}).map(([o, v]) => [o, v.p_best])),
@@ -968,21 +1047,41 @@ export function personalFromBundle(decision) {
   const dec = personalDecisionFromResult(r, card);
   const personal = { card, world: decision.world || null, assumptions, agents, decision: dec, report: null };
   const template = personalRunTemplate(personal);
-  if (template === 'survey') {
+  if (template === 'survey') agents.respondents = ag?.stats?.total_respondents ?? ag?.responses?.length;
+  if (template === 'sandbox') {
+    agents.rounds ??= ag?.stats?.rounds;
+    agents.aiRounds = ag?.stats?.llm_ok;
+  }
+  if (ag?.record_version === 2) {
+    const participants = ag.roster.map((agent) => ({
+      id: agent.id, name: agent.name, type: agent.type, bio: agent.role,
+      faction: agent.group, recordProfile: agent.record_profile,
+    }));
+    const discussion = scenarioDiscussion({ participants }, ag, template, r.submode, dec?.currency || card?.currency);
+    if (['survey', 'sandbox', 'experiment'].includes(template)) {
+      personal.record = { participants, activity: discussion, discussion, storylineCount: agents.storylines };
+    } else {
+      personal.discussion = discussion;
+    }
+  } else if (template === 'survey') {
     personal.record = surveyRecord(a?.plan?.respondents || [], ag?.responses || [], r, dec?.currency || card?.currency);
-    agents.respondents = ag?.stats?.total_respondents ?? ag?.responses?.length;
   } else if (template === 'sandbox') {
     personal.record = sandboxRecord(r.spec || a?.plan?.spec || card?.sandbox, ag?.roster || [],
       ag?.history?.length ? ag.history : r.history || [], dec?.currency || card?.currency);
-    agents.rounds ??= ag?.stats?.rounds;
-    agents.aiRounds = ag?.stats?.llm_ok;
   } else if (template === 'experiment') {
     personal.record = experimentRecord(a?.plan, ag, r.spec || a?.plan?.spec || card?.experiment);
+  }
+  if (personal.record && ag?.record_version === 1) {
+    personal.record.discussion = scenarioDiscussion(personal.record, ag, template, r.submode, dec?.currency || card?.currency);
   }
   return personal;
 }
 
 export const PERSONAL_CSS = `
+  .st-pr-scenarios{margin-top:1rem;}
+  .st-pr-scenarios h5{margin:0 0 .5rem; font-size:.85rem;}
+  .st-pr-scenarios details{border-top:1px solid var(--st-line-soft); padding:.45rem 0;}
+  .st-pr-scenarios summary{cursor:pointer; font-size:.82rem; font-weight:600;}
   .st-pf-router{background:rgba(42,91,215,0.045); border:1px solid rgba(42,91,215,0.18); border-radius:10px; padding:.55rem .7rem; margin-bottom:.7rem; display:flex; flex-direction:column; gap:.4rem;}
   .st-pf-router-top{display:flex; align-items:center; justify-content:space-between; gap:.5rem; font-size:.73rem; color:var(--st-mut);}
   .st-pf-router-top em{font-style:normal; font-size:.71rem; color:var(--st-accent); font-weight:600; background:rgba(42,91,215,0.09); padding:.12rem .45rem; border-radius:999px;}

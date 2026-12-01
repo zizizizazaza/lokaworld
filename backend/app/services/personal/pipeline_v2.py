@@ -156,12 +156,12 @@ def run_agent_layer(question: str, intake: Dict[str, Any], world: Dict[str, Any]
                     emit=None, cancel_check=None) -> Dict[str, Any]:
     """Explore decisions along sample paths; run evaluators, synthetic respondents, or sandbox rounds."""
     if intake["template"] == "experiment":
-        return ee.run_experiment_evaluators(
+        return ee.run_experiment_scenarios(
             question, intake, assm_info["plan"], complete_fn,
             emit=emit, cancel_check=cancel_check,
         )
     if intake["template"] == "survey":
-        return se.run_survey_respondents(
+        return se.run_survey_scenarios(
             question, intake, assm_info["plan"], complete_fn,
             emit=emit, cancel_check=cancel_check,
         )
@@ -200,11 +200,11 @@ def run_any_engine(intake: Dict[str, Any], assm_info: Dict[str, Any], *,
                    sims: int = de.DEFAULT_SIMS, cancel_check=None,
                    eval_rec: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     if intake["template"] == "experiment":
-        return ee.aggregate_experiment(intake, assm_info["plan"], eval_rec or {})
+        return ee.aggregate_experiment(intake, assm_info["plan"], eval_rec or {}, cancel_check=cancel_check)
     if intake["template"] == "survey":
-        return se.aggregate_survey(intake, assm_info["plan"], eval_rec or {})
+        return se.aggregate_survey(intake, assm_info["plan"], eval_rec or {}, cancel_check=cancel_check)
     if intake["template"] == "sandbox":
-        return sb.aggregate_sandbox(intake, assm_info["plan"], eval_rec or {})
+        return sb.aggregate_sandbox(intake, assm_info["plan"], eval_rec or {}, cancel_check=cancel_check)
     if intake["template"] == "repeat_attempt":
         res = run_engine(intake["profile_info"], assm_info, sims=sims, cancel_check=cancel_check)
         res["template"] = "repeat_attempt"

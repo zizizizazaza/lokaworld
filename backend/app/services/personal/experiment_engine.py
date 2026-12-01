@@ -25,6 +25,11 @@ from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+try:
+    from .scenario_record import ScenarioRecord, fmt_metric, report_section
+except ImportError:  # standalone
+    from scenario_record import ScenarioRecord, fmt_metric, report_section  # type: ignore
+
 logger = logging.getLogger(__name__)
 
 CompleteFn = Callable[[str, str], str]
@@ -279,6 +284,7 @@ def _sanitize_spec(raw: Dict[str, Any], question: str, lang: str) -> Dict[str, A
         "stage1_quota": stage1_quota,
         "stage2_label": str(raw.get("stage2_label") or fb["stage2_label"]).strip()[:24],
         "stage2_quota": stage2_quota,
+        "assignment_runs": _clamp_int(raw.get("assignment_runs"), 3, 1, 3),
         "factors": factors,
         "confounders": [str(x).strip()[:200] for x in (raw.get("confounders") or []) if str(x).strip()][:5],
         "constraints": [str(x).strip()[:120] for x in (raw.get("constraints") or []) if str(x).strip()][:6],
@@ -307,6 +313,8 @@ def _spec_to_card(spec: Dict[str, Any], lang: str) -> Dict[str, Any]:
         {"id": "n_evaluators", "label": "独立岗位/评审数" if zh else "Independent evaluators", "value": spec["n_evaluators"], "unit": "count", "stated": True},
         {"id": "apps_per_subject", "label": "每个样本随机投递数" if zh else "Applications per subject", "value": spec["apps_per_subject"], "unit": "count", "stated": True},
         {"id": "stage1_quota", "label": f"每岗{spec['stage1_label']}名额" if zh else f"{spec['stage1_label']} quota / evaluator", "value": spec["stage1_quota"], "unit": "count", "stated": True},
+        {"id": "assignment_runs", "label": "独立分配与筛选次数（1–3）" if zh else "Independent assignment runs (1–3)",
+         "value": spec.get("assignment_runs", 3), "unit": "count", "stated": True},
     ]
     if spec["stage2_quota"] > 0:
         inputs.append({
@@ -384,7 +392,7 @@ def normalize_experiment_card(card: Dict[str, Any], question: str) -> Dict[str, 
 
     # Sync any numeric edits the user made on the confirmation card
     inp_map = {str(i.get("id")): i.get("value") for i in (card.get("inputs") or []) if isinstance(i, dict)}
-    for k in ("n_subjects", "n_evaluators", "apps_per_subject", "stage1_quota", "stage2_quota"):
+    for k in ("n_subjects", "n_evaluators", "apps_per_subject", "stage1_quota", "stage2_quota", "assignment_runs"):
         if k in inp_map and inp_map[k] is not None:
             spec[k] = inp_map[k]
 
@@ -402,6 +410,11 @@ def _make_fictional_name(idx: int, lang: str, rng: random.Random) -> str:
     f = _EN_FIRST[(idx * 5 + rng.randint(0, 2)) % len(_EN_FIRST)]
     l = _EN_LAST[(idx * 11 + idx // 13) % len(_EN_LAST)]
     return f"{f} {l}"
+
+
+def _is_hiring_experiment(question, spec):
+    description = " ".join([question, spec["domain"], spec["subject_role"], spec["evaluator_role"]])
+    return bool(re.search(r"招聘|简历|履历|面试|resume|hiring|recruit|job candidate|interview", description, re.I))
 
 
 def build_experiment_plan(
@@ -423,6 +436,7 @@ def build_experiment_plan(
     n_subjects = spec["n_subjects"]
     n_evaluators = spec["n_evaluators"]
     apps_per_subject = min(spec["apps_per_subject"], n_evaluators)
+    hiring = _is_hiring_experiment(question, spec)
 
     snippets = _ZH_PROJECT_SNIPPETS if lang == "zh" else _EN_PROJECT_SNIPPETS
     companies = _ZH_FAKE_COMPANIES if lang == "zh" else _EN_FAKE_COMPANIES
@@ -435,10 +449,14 @@ def build_experiment_plan(
         attr_labels = {factors[fi]["id"]: combo[fi]["label"] for fi in range(len(factors))}
         cues = [combo[fi]["cue"] for fi in range(len(factors))]
         cell_key = " · ".join(combo[fi]["label"] for fi in range(len(factors)))
-        name = _make_fictional_name(i, lang, rng)
-        proj = snippets[(i + rng.randint(0, len(snippets) - 1)) % len(snippets)]
+        if hiring:
+            name = _make_fictional_name(i, lang, rng)
+            description = snippets[(i + rng.randint(0, len(snippets) - 1)) % len(snippets)]
+        else:
+            name = f"样本 {i + 1}" if lang == "zh" else f"Sample {i + 1}"
+            description = spec["baseline_profile"]
         # Compact one-line blinded card for evaluator screening
-        card_line = f"{name} | " + " | ".join(cues) + f" | {proj}"
+        card_line = f"{name} | " + " | ".join(cues) + f" | {description}"
         subjects.append({
             "id": i + 1,
             "name": name,
@@ -448,26 +466,16 @@ def build_experiment_plan(
             "card_line": card_line,
         })
 
-    # Random assignment: each subject applies to `apps_per_subject` distinct evaluators
-    eval_pools: List[List[int]] = [[] for _ in range(n_evaluators)]
-    all_eval_ids = list(range(n_evaluators))
-    for s in subjects:
-        chosen = rng.sample(all_eval_ids, apps_per_subject)
-        for ev_idx in chosen:
-            eval_pools[ev_idx].append(s["id"])
-
     evaluators: List[Dict[str, Any]] = []
     for j in range(n_evaluators):
-        pool = list(eval_pools[j])
-        rng.shuffle(pool)  # independently shuffle order per evaluator
-        comp = companies[j % len(companies)]
-        persona = personas[j % len(personas)]
+        comp = companies[j % len(companies)] if hiring else spec["evaluator_role"]
+        persona = personas[j % len(personas)] if hiring else spec["evaluator_role"]
         evaluators.append({
             "id": j + 1,
             "company": f"{comp}#{j + 1:03d}",
             "persona": persona,
-            "applicant_ids": pool,
         })
+    evaluators = _assign_experiment_pools(subjects, evaluators, apps_per_subject, rng)
 
     return {
         "template": "experiment",
@@ -479,6 +487,23 @@ def build_experiment_plan(
         "subjects": subjects,
         "evaluators": evaluators,
     }
+
+
+def _assign_experiment_pools(subjects, evaluators, apps_per_subject, rng):
+    pools = [[] for _ in evaluators]
+    indices = range(len(evaluators))
+    for subject in subjects:
+        for index in rng.sample(indices, apps_per_subject):
+            pools[index].append(subject["id"])
+    for pool in pools:
+        rng.shuffle(pool)
+    return [{**ev, "applicant_ids": pool} for ev, pool in zip(evaluators, pools)]
+
+
+def _reassign_experiment(plan, seed):
+    n = min(plan["spec"]["apps_per_subject"], len(plan["evaluators"]))
+    evaluators = _assign_experiment_pools(plan["subjects"], plan["evaluators"], n, random.Random(seed))
+    return {**plan, "seed": seed, "evaluators": evaluators}
 
 
 # ────────────────────────────────────────── independent blind evaluation ──
@@ -496,9 +521,9 @@ def _eval_sys(spec: Dict[str, Any], lang: str) -> str:
             else f'{{"stage1":[编号1,...共{q1}个整数],"reason":"30字内说明你的筛选直觉"}}'
         )
         return (
-            f"你正在扮演一名真实的「{spec['evaluator_role']}」，正在独立筛选本岗位收到的匿名候选人列表。\n"
-            f"所有候选人基准背景相当：{spec['baseline_profile']}。\n"
-            f"请完全凭你作为真实招聘官/评审的直觉与偏好，从下面打乱顺序的列表中独立选出最想推进的 {q1} 人进入「{s1}」{q2_part}。\n"
+            f"你正在扮演「{spec['evaluator_role']}」，独立筛选下方匿名样本。\n"
+            f"样本基准背景相当：{spec['baseline_profile']}。\n"
+            f"请按你的角色偏好，从打乱顺序的列表中独立选出 {q1} 个样本进入「{s1}」{q2_part}。\n"
             f"严格规则：\n"
             f"1. 所有编号必须严格来自下方列表中的 `#数字`（输出纯整数，不要带#号），不能编造，不能重复。\n"
             f"2. `stage1` 必须恰好 {q1} 个整数；若有 `stage2`，必须是 `stage1` 的子集且恰好 {q2} 个整数。\n"
@@ -506,9 +531,9 @@ def _eval_sys(spec: Dict[str, Any], lang: str) -> str:
         )
     q2_part = f", then choose {q2} finalist(s) from them for '{s2}'" if q2 > 0 else ""
     return (
-        f"You are role-playing an independent {spec['evaluator_role']} screening a shuffled pool of applicants.\n"
-        f"Baseline qualifications are equivalent: {spec['baseline_profile']}.\n"
-        f"Rely on realistic hiring/reviewer judgment to pick exactly {q1} ID(s) for '{s1}'{q2_part}.\n"
+        f"You are role-playing an independent {spec['evaluator_role']} reviewing a shuffled pool of samples.\n"
+        f"Baseline sample profile: {spec['baseline_profile']}.\n"
+        f"Use the criteria appropriate to your role to pick exactly {q1} ID(s) for '{s1}'{q2_part}.\n"
         f"Return ONLY valid JSON: {{\"stage1\":[...], \"stage2\":[...], \"reason\":\"short rationale\"}}"
     )
 
@@ -552,7 +577,9 @@ def _validate_picks(
                     if len(s2) >= q2:
                         break
 
-    ok = len(s1) == min(q1, len(valid_ids)) and (q2 == 0 or len(s2) == min(q2, len(s1)))
+    ok = bool(valid_ids) and isinstance(parsed, dict) and len(s1) == min(q1, len(valid_ids)) and (
+        q2 == 0 or len(s2) == min(q2, len(s1))
+    )
     # Top up any missing slots deterministically only if LLM returned partial/invalid output
     if len(s1) < min(q1, len(valid_ids)):
         rem = [x for x in valid_ids if x not in s1]
@@ -597,11 +624,11 @@ def run_experiment_evaluators(
         lines = [f"#{sid} {subj_map[sid]['card_line']}" for sid in valid_ids]
         user_prompt = (
             f"评审身份：{ev['company']} — {ev['persona']}\n"
-            f"本岗位收到 {len(lines)} 份候选人简历（顺序已随机打乱）：\n"
+            f"收到 {len(lines)} 份样本（顺序已随机打乱）：\n"
             + "\n".join(lines)
             if lang == "zh"
             else f"Evaluator: {ev['company']} — {ev['persona']}\n"
-            f"Shuffled pool ({len(lines)} applicants):\n"
+            f"Shuffled pool ({len(lines)} samples):\n"
             + "\n".join(lines)
         )
         parsed = None
@@ -643,7 +670,7 @@ def run_experiment_evaluators(
     return {
         "template": "experiment",
         "decisions": decisions,
-        "roster": [{"id": f"hr_{e['id']}", "name": e["company"], "role": e["persona"]} for e in evaluators[:12]],
+        "roster": [{"id": f"hr_{e['id']}", "name": e["company"], "role": e["persona"]} for e in evaluators],
         "storylines": [],
         "exploration": True,
         "verification": [],
@@ -656,12 +683,84 @@ def run_experiment_evaluators(
     }
 
 
+def run_experiment_scenarios(question, intake, plan, complete_fn=None, *, emit=None, cancel_check=None):
+    lang, spec = plan["lang"], plan["spec"]
+    zh = lang == "zh"
+    eval_count = len(plan["evaluators"])
+    seeds = [plan["seed"] + i for i in range(spec.get("assignment_runs", 3))]
+    record = ScenarioRecord()
+    base_run = None
+    replications = []
+    for index, seed in enumerate(seeds):
+        run_plan = plan if index == 0 else _reassign_experiment(plan, seed)
+
+        def progress(kind, data):
+            emit(kind, {**data, "round": index * eval_count + data["round"], "total": len(seeds) * eval_count})
+
+        result = run_experiment_evaluators(question, intake, run_plan, complete_fn,
+                                           emit=progress if emit else None, cancel_check=cancel_check)
+        if index == 0:
+            base_run = result
+        else:
+            replications.append({"seed": seed, "decisions": result["decisions"], "stats": result["stats"]})
+
+    record.storyline("screenings", "独立评审" if zh else "Independent screenings", kind="screenings")
+    subject_cells = {s["id"]: s["cell_key"] for s in plan["subjects"]}
+    cells = {cell: f"cell-{i+1}" for i, cell in enumerate(dict.fromkeys(subject_cells.values()))}
+    for cell, key in cells.items():
+        record.storyline(key, cell, kind="factor_cell")
+
+    debrief = []
+    posted_cells = set()
+    subject_names = {s["id"]: s["name"] for s in plan["subjects"]}
+    for evaluator, decision in zip(plan["evaluators"], base_run["decisions"]):
+        agent_id = f"experiment:{evaluator['id']}"
+        picks = [(spec["stage1_label"], decision["stage1"])]
+        if spec["stage2_quota"]:
+            picks.append((spec["stage2_label"], decision["stage2"]))
+        tags = [f"{label} {len(ids)}" for label, ids in picks]
+        detail = [f"{label} · " + ", ".join(subject_names[i] for i in ids) for label, ids in picks if ids]
+        summary = " · ".join(tags)
+        source = "ai" if decision["llm_ok"] else "rule"
+        if source == "rule":
+            detail.append("Includes rule-based selections")
+        record.participant(agent_id, evaluator["company"], "Evaluator", evaluator["persona"], profile={
+            "fields": [["Assigned applications", decision["pool_size"]]], "tags": tags,
+            "bioTitle": "Evaluator profile", "detailTitle": "Screening decision",
+            "quote": decision["reason"], "detail": "\n".join(detail),
+        })
+        post = record.post("screenings", 1, agent_id, decision["reason"] or summary, source,
+                           summary=summary, reference={"evaluator_id": evaluator["id"]})
+        if source == "ai" and decision["reason"] and len(debrief) < 6:
+            debrief.append(post)
+
+        # One traceable representative screening per cell. All decisions remain in the raw data.
+        for sid in evaluator["applicant_ids"]:
+            cell = subject_cells[sid]
+            if cell in posted_cells:
+                continue
+            posted_cells.add(cell)
+            pool = {i for i in evaluator["applicant_ids"] if subject_cells[i] == cell}
+            first = len(pool.intersection(decision["stage1"]))
+            second = len(pool.intersection(decision["stage2"]))
+            detail = f"{spec['stage1_label']} {first}/{len(pool)}"
+            if spec["stage2_quota"]:
+                detail += f" · {spec['stage2_label']} {second}/{len(pool)}"
+            topic = "该条件下的一次实际筛选记录" if zh else "Recorded screening example for this condition"
+            record.post(cells[cell], 1, agent_id, topic, source, summary=detail,
+                        reference={"evaluator_id": evaluator["id"], "cell": cell})
+    record.debrief(debrief, complete_fn, lang, cancel_check=cancel_check)
+    return {**base_run, **record.payload(), "replicated_screenings": replications}
+
+
 # ────────────────────────────────────────── exact Python aggregation ──
 
 def aggregate_experiment(
     intake: Dict[str, Any],
     plan: Dict[str, Any],
     eval_rec: Dict[str, Any],
+    *,
+    cancel_check=None,
 ) -> Dict[str, Any]:
     """Compute exact counts, rates, cross-cell rankings, and distributions from real decisions."""
     spec = plan["spec"]
@@ -774,6 +873,50 @@ def aggregate_experiment(
             "stage2": {str(k): int(v) for k, v in sorted(s2_dist.items())},
         },
         "reasons": reasons,
+        **_experiment_scenario_results(intake, plan, eval_rec, cells, cancel_check=cancel_check),
+    }
+
+
+def _experiment_scenario_results(intake, plan, eval_rec, base_cells, *, cancel_check=None):
+    replicates = eval_rec.get("replicated_screenings")
+    if replicates is None:
+        return {}
+    spec = plan["spec"]
+    zh = plan["lang"] == "zh"
+    by_run = []
+    coverage = [{"seed": plan["seed"], "screenings": len(eval_rec["decisions"]),
+                 "ai": eval_rec["stats"]["llm_ok"]}]
+    for replication in replicates:
+        if cancel_check:
+            cancel_check()
+        seed = replication["seed"]
+        result = aggregate_experiment(intake, _reassign_experiment(plan, seed), replication)
+        by_run.append({cell["cell"]: cell for cell in result["cells"]})
+        coverage.append({"seed": seed, "screenings": result["totals"]["evaluators"],
+                         "ai": result["totals"]["llm_ok_evaluators"]})
+
+    base_by_cell = {cell["cell"]: cell for cell in base_cells}
+    scenarios = []
+    for story in eval_rec["storylines"]:
+        if story["kind"] != "factor_cell":
+            continue
+        cell = story["label"]
+        original = base_by_cell[cell]
+        metrics = []
+        for stage in range(1, 3 if spec["stage2_quota"] else 2):
+            rate_key = f"stage{stage}_rate"
+            stage_label = spec[f"stage{stage}_label"]
+            metrics.append({
+                "label": f"{stage_label}率" if zh else f"{stage_label} rate",
+                "value": original[rate_key], "unit": "ratio",
+                "reruns": [other[cell][rate_key] for other in by_run],
+            })
+        scenarios.append({"key": story["key"], "label": cell, "metrics": metrics})
+    return {
+        "scenarios": scenarios,
+        "repetitions": {"count": len(coverage), "unit": "assignment_runs", "coverage": coverage,
+                        "method": "固定样本和评审画像，每次重新随机分配样本、打乱顺序并独立筛选。表中展示逐次结果。"
+                        if zh else "Reassigns the same samples to the same evaluator profiles and reruns each blind screening."},
     }
 
 
@@ -781,6 +924,23 @@ def aggregate_experiment(
 
 def _pct(x: float) -> str:
     return f"{x * 100:.2f}%"
+
+
+def _stage_ranking(rows, stage, zh):
+    rate_key = f"stage{stage}_rate"
+    eligible = [r for r in rows if r["applications"] > 0]
+    if not eligible:
+        return "没有分组获得展示。" if zh else "No group received an exposure."
+    reported = [(r["label"], round(r[rate_key] * 100, 2)) for r in eligible]
+    high, low = max(rate for _, rate in reported), min(rate for _, rate in reported)
+    join = "、" if zh else ", "
+    leaders = join.join(label for label, rate in reported if rate == high)
+    trailers = join.join(label for label, rate in reported if rate == low)
+    if high == low:
+        return f"{leaders}的比率均为 {high:.2f}%，并列。" if zh else f"{leaders} tied at {high:.2f}%."
+    if zh:
+        return f"最高组为 {leaders}（{high:.2f}%），最低组为 {trailers}（{low:.2f}%）。"
+    return f"{leaders} had the highest rate ({high:.2f}%). {trailers} had the lowest ({low:.2f}%)."
 
 
 def _exhibit(spec: Dict[str, Any]) -> str:
@@ -831,41 +991,6 @@ def build_experiment_report(
         if zh else f"Personal decision: {factor_names} controlled simulation"
     )
 
-    try:
-        from . import narrative_writer as _nw
-    except ImportError:
-        import narrative_writer as _nw  # type: ignore
-    narr = _nw.synthesize_narrative(
-        "experiment",
-        question,
-        {
-            "totals": tot,
-            "stage1_label": s1_lbl,
-            "stage2_label": s2_lbl if has_s2 else None,
-            "factor_tables": [
-                {
-                    "label": ft["label"],
-                    "rows": [
-                        {
-                            "label": r["label"], "candidates": r["candidates"],
-                            "stage1_count": r["stage1_count"], "stage1_rate_pct": round(r["stage1_rate"] * 100, 2),
-                            "stage1_share_pct": round(r["stage1_share"] * 100, 1),
-                            **({"stage2_count": r["stage2_count"], "stage2_rate_pct": round(r["stage2_rate"] * 100, 2)} if has_s2 else {}),
-                        }
-                        for r in ft["rows"]
-                    ],
-                }
-                for ft in results["factor_tables"]
-            ],
-            "top_cells": [{"cell": c["cell"], "stage1_count": c["stage1_count"], "stage1_rate_pct": round(c["stage1_rate"] * 100, 2)} for c in (results.get("cells") or [])[:5]],
-            "bottom_cells": [{"cell": c["cell"], "stage1_count": c["stage1_count"], "stage1_rate_pct": round(c["stage1_rate"] * 100, 2)} for c in (results.get("cells") or [])[-5:]],
-            "sample_reasons": [{"company": r["company"], "persona": r["persona"], "reason": r["reason"]} for r in (results.get("reasons") or [])[:8]],
-            "confounders": spec.get("confounders") or [],
-        },
-        complete_fn,
-        lang=lang,
-    )
-
     lines: List[str] = [f"# {title}", ""]
 
     # ── 1. 结论 (matches Personal Decision Section 1) ──
@@ -876,7 +1001,7 @@ def build_experiment_report(
             f"这是一次受控模拟实验，不是对现实的预测。本次共生成 **{tot['subjects']:,}** 名虚构样本"
             f"（覆盖 **{tot['cells']}** 种变量组合），随机投递 **{tot['applications']:,}** 次，"
             f"由 **{tot['evaluators']}** 个独立虚拟评审（其中 **{tot['llm_ok_evaluators']}/{tot['evaluators']}** "
-            f"由独立 AI 评审盲筛完成）按打乱顺序各自选出 **{tot['stage1']:,}** 次「{s1_lbl}」"
+            f"由独立 AI 评审盲筛完成）分别评审。合计 **{tot['stage1']:,}** 次「{s1_lbl}」"
             + (f"和 **{tot['stage2']:,}** 次「{s2_lbl}」。" if has_s2 else "。")
             + "以下所有数字均由模拟记录直接统计得出，未做编造。"
         )
@@ -891,36 +1016,17 @@ def build_experiment_report(
     lines.append("")
 
     for ft in results["factor_tables"]:
-        ranked = sorted(ft["rows"], key=lambda r: r["stage1_rate"], reverse=True)
-        top, bot = ranked[0], ranked[-1]
-        if zh:
-            s2_str = (
-                f"；「{s2_lbl}」方面，{top['label']}拿到 {top['stage2_count']} 次（{_pct(top['stage2_rate'])}），"
-                f"{bot['label']}为 {bot['stage2_count']} 次（{_pct(bot['stage2_rate'])}）"
-                if has_s2 else ""
-            )
-            lines.append(
-                f"- **{ft['label']}** **{top['label']}**最受青睐，「{s1_lbl}」{top['stage1_count']} 次"
-                f"（投递入选率 {_pct(top['stage1_rate'])}，占全部{s1_lbl}的 {_pct(top['stage1_share'])}）；"
-                f"**{bot['label']}**最低，为 {bot['stage1_count']} 次（{_pct(bot['stage1_rate'])}）{s2_str}。"
-            )
-        else:
-            lines.append(
-                f"- **{ft['label']}** **{top['label']}** led with {top['stage1_count']} {s1_lbl} "
-                f"({_pct(top['stage1_rate'])} per app), vs **{bot['label']}** at {bot['stage1_count']} "
-                f"({_pct(bot['stage1_rate'])})."
-            )
+        stages = [(1, s1_lbl)]
+        if has_s2:
+            stages.append((2, s2_lbl))
+        for stage, label in stages:
+            lines.append(f"- **{ft['label']} · {label}** · {_stage_ranking(ft['rows'], stage, zh)}")
     lines.append("")
-    if narr.get("sec1_prose"):
-        lines.append(narr["sec1_prose"])
-        lines.append("")
+    lines.extend(report_section(results, fmt_metric, question=question, complete_fn=complete_fn))
 
     # ── 2. 各维度差在哪 (matches Personal Decision Section 2 + inline grouped_bars charts) ──
     lines.append("## 2. 各维度差在哪" if zh else "## 2. How the factors compare")
     lines.append("")
-    if narr.get("sec2_prose"):
-        lines.append(narr["sec2_prose"])
-        lines.append("")
     lines.append(
         "表里与图里均为各分组在全部随机投递中的真实统计次数与比例。"
         if zh else "Tables and charts below report exact simulated counts and per-application rates."
@@ -969,15 +1075,17 @@ def build_experiment_report(
 
     # ── 3. 什么组合差距最大 (matches Personal Decision Section 3) ──
     cells = results.get("cells") or []
-    if len(cells) >= 4:
-        lines.append(f"## 3. 什么组合差距最大（共 {len(cells)} 组）" if zh else f"## 3. Which combinations lead and trail ({len(cells)} cells)")
+    lines.append(f"## 3. 各条件组合的筛选结果（共 {len(cells)} 组）" if zh else f"## 3. Results by condition ({len(cells)} cells)")
+    lines.append("")
+    if cells:
+        lines.append("按首次筛选入选率排序。完整分组和复跑结果见附录与第一章。"
+                     if zh else "Sorted by initial shortlist rate. See the appendix for all cells and section one for reruns.")
         lines.append("")
-        if narr.get("sec3_prose"):
-            lines.append(narr["sec3_prose"])
-            lines.append("")
-        top5 = cells[:5]
-        bot5 = list(reversed(cells[-5:])) if len(cells) > 5 else []
-        lines.append("### 最受青睐的前 5 组" if zh else "### Top 5 Combinations")
+        ordered = sorted(cells, key=lambda c: c["stage1_rate"], reverse=True)
+        top5 = ordered[:5]
+        bot5 = list(reversed(ordered[max(5, len(ordered) - 5):]))
+        if bot5:
+            lines.append(f"### 入选率较高的 {len(top5)} 组" if zh else f"### Highest shortlist rates ({len(top5)} groups)")
         lines.append("")
         if zh:
             lines.append(f"| 组合 | 人数 | {s1_lbl}次数 | 投递{s1_lbl}率 | {s2_lbl}次数 |" if has_s2 else f"| 组合 | 人数 | {s1_lbl}次数 | 投递{s1_lbl}率 |")
@@ -993,7 +1101,7 @@ def build_experiment_report(
                 lines.append(f"| {c['cell']} | {c['candidates']} | {c['stage1_count']} | {_pct(c['stage1_rate'])} |{tail}")
         lines.append("")
         if bot5:
-            lines.append("### 最不受青睐的后 5 组" if zh else "### Bottom 5 Combinations")
+            lines.append(f"### 入选率较低的 {len(bot5)} 组" if zh else f"### Lowest shortlist rates ({len(bot5)} groups)")
             lines.append("")
             if zh:
                 lines.append(f"| 组合 | 人数 | {s1_lbl}次数 | 投递{s1_lbl}率 | {s2_lbl}次数 |" if has_s2 else f"| 组合 | 人数 | {s1_lbl}次数 | 投递{s1_lbl}率 |")
@@ -1012,9 +1120,6 @@ def build_experiment_report(
     # ── 4. 现实里的摩擦与评审直觉 (matches Personal Decision Section 4) ──
     lines.append("## 4. 现实里的摩擦与评审直觉" if zh else "## 4. Real-world friction & evaluator rationales")
     lines.append("")
-    if narr.get("sec4_prose"):
-        lines.append(narr["sec4_prose"])
-        lines.append("")
     d1 = results["distributions"]["stage1"]
     dist_str = "、".join(f"{k}次: {v}人" for k, v in d1.items()) if zh else ", ".join(f"{k}: {v}" for k, v in d1.items())
     lines.append(
@@ -1038,9 +1143,6 @@ def build_experiment_report(
     # ── 5. 解读前，先核实什么 (matches Personal Decision Section 5) ──
     lines.append("## 5. 解读前，先核实什么" if zh else "## 5. Before drawing conclusions")
     lines.append("")
-    if narr.get("sec5_prose"):
-        lines.append(narr["sec5_prose"])
-        lines.append("")
     if spec.get("confounders"):
         for c in spec["confounders"]:
             lines.append(f"- **重要混杂因素**：{c}" if zh else f"- **Confounder**: {c}")

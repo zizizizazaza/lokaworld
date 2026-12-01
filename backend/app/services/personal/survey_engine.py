@@ -32,8 +32,10 @@ CompleteFn = Callable[[str, str], str]
 
 try:
     from . import person_profile as pf
+    from .scenario_record import ScenarioRecord, fmt_metric, interval, report_section
 except ImportError:  # standalone
     import person_profile as pf  # type: ignore
+    from scenario_record import ScenarioRecord, fmt_metric, interval, report_section  # type: ignore
 
 
 # ────────────────────────────────────────── helpers ──
@@ -98,6 +100,7 @@ Rules:
 - sample_size: integer between 60 and 600 (respect the user's requested number clamped to [60, 600]; default 300).
 - currency: ISO code like "CNY" or "USD".
 - base_price: number if a product/subscription price is mentioned or implied, else null.
+- comparison_price: the other specific price the user wants to compare with base_price, if stated; otherwise null.
 - price_points: 4 to 6 ascending test price points around base_price for demand/revenue elasticity (e.g. [0.6x, 0.8x, 1.0x, 1.3x, 1.6x] rounded cleanly), or [] if pricing is completely irrelevant to the question.
 - segments: 4 to 5 realistic population segments whose `share` sums to 1.0. Each segment has:
   {"id": "seg1", "label": "...", "share": 0.25, "age_band": "22-30", "income_band": "...", "trait": "short behavioral profile", "price_sensitivity": 0.2 to 0.9}
@@ -114,6 +117,7 @@ Return ONLY valid JSON:
   "currency": "CNY",
   "sample_size": 300,
   "base_price": 299,
+  "comparison_price": null,
   "price_points": [149, 199, 299, 399, 499],
   "segments": [...],
   "concerns_catalog": [...],
@@ -134,18 +138,19 @@ def _extract_first_int(text: str, patterns: List[str], default: int, lo: int, hi
     return default
 
 
-def _extract_base_price(text: str) -> Tuple[Optional[float], str]:
-    m = re.search(r"(\d+(?:\.\d+)?)\s*(?:元|块|rmb|cny)", text, re.IGNORECASE)
-    if m:
-        return float(m.group(1)), "CNY"
-    m = re.search(r"\$\s*(\d+(?:\.\d+)?)", text)
-    if m:
-        return float(m.group(1)), "USD"
-    m = re.search(r"(\d+(?:\.\d+)?)\s*(?:美元|usd)", text, re.IGNORECASE)
-    if m:
-        return float(m.group(1)), "USD"
+def _extract_prices(text: str) -> Tuple[List[float], str]:
+    number = r"(\d+(?:\.\d+)?)"
+    patterns = [
+        ("CNY", rf"[¥￥]\s*{number}|(?<!美){number}\s*(?:元|块|rmb|cny)"),
+        ("USD", rf"\$\s*{number}|{number}\s*(?:美元|usd)"),
+    ]
+    for currency, pattern in patterns:
+        values = [float(m[0] or m[1]) for m in re.findall(pattern, text, re.IGNORECASE)]
+        prices = list(dict.fromkeys(v for v in values if math.isfinite(v) and v > 0))
+        if prices:
+            return prices, currency
     cur = "CNY" if pf.detect_lang(text) == "zh" else "USD"
-    return None, cur
+    return [], cur
 
 
 def _default_price_points(base_price: Optional[float]) -> List[float]:
@@ -179,7 +184,8 @@ def _default_survey_spec(question: str, lang: str) -> Dict[str, Any]:
          r"(\d+)\s*(?:synthetic\s+)?(?:users?|consumers?|respondents?|customers?|people|participants?)"],
         default=300, lo=60, hi=600,
     )
-    base_price, cur = _extract_base_price(question)
+    prices, cur = _extract_prices(question)
+    base_price = prices[0] if prices else None
     pts = _default_price_points(base_price)
     if zh:
         segs = [
@@ -225,6 +231,7 @@ def _default_survey_spec(question: str, lang: str) -> Dict[str, Any]:
         "currency": cur,
         "sample_size": n,
         "base_price": base_price,
+        "comparison_price": prices[1] if len(prices) > 1 else None,
         "price_points": pts,
         "segments": segs,
         "concerns_catalog": concerns,
@@ -249,8 +256,15 @@ def _clean_survey_spec(raw: Optional[Dict[str, Any]], question: str, lang: str) 
     if raw.get("base_price") is not None:
         try:
             bp = float(raw["base_price"])
-            if bp > 0:
+            if math.isfinite(bp) and bp > 0:
                 spec["base_price"] = bp
+        except (TypeError, ValueError):
+            pass
+    if raw.get("comparison_price") is not None:
+        try:
+            other = float(raw["comparison_price"])
+            if math.isfinite(other) and other > 0:
+                spec["comparison_price"] = other
         except (TypeError, ValueError):
             pass
     if isinstance(raw.get("price_points"), list):
@@ -258,7 +272,7 @@ def _clean_survey_spec(raw: Optional[Dict[str, Any]], question: str, lang: str) 
         for x in raw["price_points"]:
             try:
                 v = float(x)
-                if v > 0:
+                if math.isfinite(v) and v > 0:
                     pts.append(round(v, 2))
             except (TypeError, ValueError):
                 pass
@@ -302,6 +316,17 @@ def _clean_survey_spec(raw: Optional[Dict[str, Any]], question: str, lang: str) 
     return spec
 
 
+def _comparison_price(spec):
+    price = spec.get("base_price")
+    if not price:
+        return None
+    explicit = spec.get("comparison_price")
+    if explicit and explicit != price:
+        return explicit
+    return min((p for p in spec.get("price_points", []) if p != price),
+               key=lambda p: (abs(p - price), p), default=None)
+
+
 def _survey_card_from_spec(spec: Dict[str, Any], lang: str, router_meta: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     zh = lang == "zh"
     inputs: List[Dict[str, Any]] = [
@@ -313,6 +338,12 @@ def _survey_card_from_spec(spec: Dict[str, Any], lang: str, router_meta: Optiona
             "id": "base_price", "label": "基准测试定价" if zh else "Baseline price",
             "value": spec["base_price"], "unit": "money", "stated": True,
         })
+        alternate = _comparison_price(spec)
+        if alternate is not None:
+            inputs.append({
+                "id": "comparison_price", "label": "对比情景定价" if zh else "Comparison price",
+                "value": alternate, "unit": "money", "stated": True,
+            })
     opts = [{"id": s["id"], "label": f"{s['label']} ({int(round(s['share'] * 100))}%)"} for s in spec["segments"][:4]]
     return {
         "kind": "decision",
@@ -333,7 +364,7 @@ def _survey_card_from_spec(spec: Dict[str, Any], lang: str, router_meta: Optiona
         "weights_confirmed": True,
         "survey": spec,
         "router_meta": router_meta or {"mode": "survey", "submode": None, "confidence": 0.9, "source": "router"},
-        "sim": {"agents": spec["sample_size"], "rounds": 1, "storylines": 1, "models": 1},
+        "sim": {"agents": spec["sample_size"], "rounds": 1, "storylines": 2 if _comparison_price(spec) is not None else 1, "models": 1},
     }
 
 
@@ -357,6 +388,7 @@ def normalize_survey_card(card: Dict[str, Any], question: str) -> Dict[str, Any]
     lang = card.get("lang") or pf.detect_lang(question)
     spec = _clean_survey_spec(card.get("survey"), question, lang)
     # Apply editable inputs from the card
+    comparison = None
     for inp in card.get("inputs") or []:
         iid = inp.get("id")
         val = inp.get("value")
@@ -366,12 +398,19 @@ def normalize_survey_card(card: Dict[str, Any], question: str) -> Dict[str, Any]
             fv = float(val)
         except (TypeError, ValueError):
             continue
+        if not math.isfinite(fv):
+            continue
         if iid == "sample_size" and fv >= 20:
             spec["sample_size"] = int(_clamp(round(fv), 60, 600))
         elif iid == "base_price" and fv > 0:
             if abs(fv - (spec.get("base_price") or 0)) > 1e-6:
                 spec["base_price"] = fv
                 spec["price_points"] = _default_price_points(fv)
+        elif iid == "comparison_price" and fv > 0:
+            comparison = round(fv, 2)
+    if comparison is not None and spec.get("base_price") and comparison != spec["base_price"]:
+        spec["comparison_price"] = comparison
+        spec["price_points"] = sorted({*spec.get("price_points", []), spec["base_price"], comparison})
     return _survey_card_from_spec(spec, lang, router_meta=card.get("router_meta"))
 
 
@@ -456,7 +495,8 @@ def _batch_sys_prompt(spec: Dict[str, Any], lang: str) -> str:
     appeals_str = " / ".join(spec["appeals_catalog"])
     if zh:
         price_hint = (
-            f"- 基准定价为 {_fmt_price(spec['base_price'], spec['currency'])}；每个受访者需给出合理的最高愿付价格 wtp（纯数字，币种 {spec['currency']}，若完全不想买可给 0 或远低于定价的数字）。\n"
+            f"- 本题展示的定价为 {_fmt_price(spec['base_price'], spec['currency'])}，intent 必须针对这个价格。"
+            f"另给出合理的最高愿付价 wtp（纯数字，币种 {spec['currency']}，若完全不想买可填 0）。\n"
             if has_price else "- 若不涉及具体定价，wtp 填 null。\n"
         )
         return (
@@ -471,7 +511,8 @@ def _batch_sys_prompt(spec: Dict[str, Any], lang: str) -> str:
             '"quote": "一句真实的口语化原声反馈(25字内)"}]'
         )
     price_hint = (
-        f"- Baseline price is {_fmt_price(spec['base_price'], spec['currency'])}. Provide each respondent's max willingness-to-pay `wtp` (number in {spec['currency']}, 0 if unwilling).\n"
+        f"- Shown price is {_fmt_price(spec['base_price'], spec['currency'])}. Rate intent at this exact price. "
+        f"Also give the maximum willingness-to-pay `wtp` (number in {spec['currency']}, 0 if unwilling).\n"
         if has_price else "- Set `wtp` to null if pricing is not applicable.\n"
     )
     return (
@@ -489,15 +530,17 @@ def _fallback_respondent_answer(r: Dict[str, Any], spec: Dict[str, Any], rng: ra
     """Calibrated persona-conditioned fallback when an LLM batch fails or is disabled."""
     ps = float(r.get("price_sensitivity", 0.5))
     # Lower price sensitivity -> higher baseline intent
-    base_intent = 4.3 - 2.3 * ps + rng.gauss(0.0, 0.75)
-    intent = int(_clamp(round(base_intent), 1, 5))
     bp = spec.get("base_price")
+    reference = spec.get("reference_price") or bp
+    base_intent = 4.3 - 2.3 * ps + rng.gauss(0.0, 0.75)
+    price_effect = (math.log2(bp) - math.log2(reference)) * (1 + ps) if bp and reference else 0
+    intent = int(_clamp(round(base_intent - price_effect), 1, 5))
     wtp = None
     if bp is not None and bp > 0:
         mult = _clamp(1.45 - 0.95 * ps + rng.gauss(0.0, 0.22), 0.15, 2.0)
-        if intent == 1:
+        if round(base_intent) <= 1:
             mult *= 0.4
-        wtp = round(bp * mult, 1)
+        wtp = round(reference * mult, 1)
     concerns = spec.get("concerns_catalog") or (["性价比与实用性"] if zh else ["Value for money"])
     appeals = spec.get("appeals_catalog") or (["效率提升"] if zh else ["Efficiency"])
     concern = concerns[int(_clamp(ps * len(concerns) + rng.uniform(-1, 1), 0, len(concerns) - 1))]
@@ -542,8 +585,13 @@ def run_survey_respondents(
         if cancel_check:
             cancel_check()
         rng = random.Random(plan["seed"] + b_idx * 997)
+        seeds = {r["id"]: rng.getrandbits(64) for r in batch}
+
+        def fallback(r):
+            return _fallback_respondent_answer(r, spec, random.Random(seeds[r["id"]]), zh)
+
         if complete_fn is None:
-            return b_idx, [_fallback_respondent_answer(r, spec, rng, zh) for r in batch], False
+            return b_idx, [fallback(r) for r in batch], False
 
         lines = [f"Survey Topic: {spec['product_or_topic']}"]
         if spec.get("base_price") is not None:
@@ -595,7 +643,7 @@ def run_survey_respondents(
                 out.append(by_id[r["id"]])
                 ok_count += 1
             else:
-                out.append(_fallback_respondent_answer(r, spec, rng, zh))
+                out.append(fallback(r))
         return b_idx, out, ok_count >= max(1, len(batch) // 2)
 
     all_responses: List[Dict[str, Any]] = []
@@ -633,6 +681,111 @@ def run_survey_respondents(
 
 # ────────────────────────────────────────── exact aggregation ──
 
+def run_survey_scenarios(question, intake, plan, complete_fn=None, *, emit=None, cancel_check=None):
+    spec, lang = plan["spec"], plan["lang"]
+    baseline = spec.get("base_price")
+    comparison = _comparison_price(spec)
+    branches = [("baseline", baseline)]
+    if comparison is not None:
+        branches.append(("comparison", comparison))
+    record = ScenarioRecord()
+    base_run = None
+    alternatives = {}
+    debrief = []
+    total_batches = len(branches) * len(plan["batches"])
+
+    for index, (key, price) in enumerate(branches):
+        offset = index * len(plan["batches"])
+
+        def progress(kind, data):
+            emit(kind, {**data, "round": offset + data["round"], "total": total_batches})
+
+        scenario_spec = {**spec, "base_price": price, "reference_price": baseline}
+        result = run_survey_respondents(question, intake, {**plan, "spec": scenario_spec}, complete_fn,
+                                        emit=progress if emit else None, cancel_check=cancel_check)
+        if key == "baseline":
+            base_run = result
+            by_id = {answer["id"]: answer for answer in result["responses"]}
+            for profile in plan["respondents"]:
+                rid = profile["id"]
+                answer = by_id[rid]
+                tags = [f"Intent {answer['intent']}/5"]
+                if answer.get("wtp") is not None:
+                    tags.append(f"Willing to pay {_fmt_price(answer['wtp'], spec['currency'])}")
+                detail = tags + [f"Main concern · {answer['concern']}", f"Main appeal · {answer['appeal']}"]
+                if not answer["llm_ok"]:
+                    detail.append("Rule-based answer")
+                record.participant(f"survey:{rid}", profile["name"], "Virtual respondent", profile["trait"],
+                                   group=profile["segment_label"], profile={
+                                       "tags": tags, "fields": [["Age band", profile["age_band"]],
+                                                                ["Income band", profile["income_band"]]],
+                                       "detailTitle": "Baseline survey response", "quote": answer["quote"],
+                                       "detail": " · ".join(detail),
+                                   })
+        else:
+            alternatives[key] = result["responses"]
+        label = _fmt_price(price, spec["currency"]) if price is not None else ("基准问卷" if lang == "zh" else "Baseline survey")
+        record.storyline(key, label, price=price, **({"parent": "baseline"} if index else {}))
+        posts = [
+            record.post(key, 1, f"survey:{answer['id']}", answer["quote"] or answer["concern"],
+                        "ai" if answer["llm_ok"] else "rule", reference={"respondent_id": answer["id"]},
+                        summary=f"{answer['intent']}/5")
+            for answer in result["responses"]
+        ]
+        # Stratified first responses provide a small debrief, after both panels have locked their answers.
+        by_id = {p["reference"]["respondent_id"]: p for p in posts if p["source"] == "ai"}
+        by_segment = {}
+        for respondent in plan["respondents"]:
+            if respondent["id"] in by_id:
+                by_segment.setdefault(respondent["segment_id"], by_id[respondent["id"]])
+        debrief.extend(by_segment.values())
+    record.debrief(debrief, complete_fn, lang, cancel_check=cancel_check)
+    return {**base_run, **record.payload(), "scenario_responses": alternatives}
+
+
+def _survey_scenario_results(plan, eval_rec, *, cancel_check=None):
+    if eval_rec.get("record_version") not in (1, 2):
+        return {}
+    lang = plan["lang"]
+    zh = lang == "zh"
+    profiles = plan["respondents"]
+    by_segment = {}
+    for respondent in profiles:
+        by_segment.setdefault(respondent["segment_id"], []).append(respondent["id"])
+    summaries = []
+    outcomes = []
+    for story in eval_rec["storylines"]:
+        key = story["key"]
+        responses = eval_rec["responses"] if key == "baseline" else eval_rec["scenario_responses"][key]
+        intents = {a["id"]: a["intent"] >= 4 for a in responses}
+        outcomes.append(intents)
+        summaries.append({"key": key, "label": story["label"], "metrics": [
+            {"label": "明确意愿率" if zh else "Positive intent", "value": sum(intents.values()) / len(intents), "unit": "ratio"},
+            {"label": "AI 作答数" if zh else "AI answers", "value": sum(a["llm_ok"] for a in responses), "unit": "count"},
+        ]})
+    count, seed = 200, plan["seed"] + 733
+    rng = random.Random(seed)
+    rates = [[] for _ in outcomes]
+    for _ in range(count):
+        if cancel_check:
+            cancel_check()
+        panel = [rid for ids in by_segment.values() for rid in rng.choices(ids, k=len(ids))]
+        for values, intents in zip(rates, outcomes):
+            values.append(sum(intents[rid] for rid in panel) / len(panel))
+    for index, (summary, values) in enumerate(zip(summaries, rates)):
+        summary["metrics"][0]["range"] = interval(values)
+        if index:
+            summary["metrics"].append({
+                "label": "较基准意愿率差" if zh else "Intent change vs baseline",
+                "value": summary["metrics"][0]["value"] - summaries[0]["metrics"][0]["value"],
+                "unit": "pp", "range": interval([changed - base for changed, base in zip(values, rates[0])]),
+            })
+    return {"scenarios": summaries, "repetitions": {
+        "count": count, "seed": seed, "unit": "paired_panels",
+        "method": "按原分层配额重抽同一批虚拟受访者，复用各自已记录的答卷，估计模拟样本内的波动。"
+        if zh else "Resamples respondents within strata using their recorded answers across scenarios. This measures variation within the synthetic panel.",
+    }}
+
 def _median(vals: List[float]) -> Optional[float]:
     if not vals:
         return None
@@ -641,7 +794,8 @@ def _median(vals: List[float]) -> Optional[float]:
     return s[m // 2] if m % 2 == 1 else (s[m // 2 - 1] + s[m // 2]) / 2.0
 
 
-def aggregate_survey(intake: Dict[str, Any], plan: Dict[str, Any], eval_rec: Dict[str, Any]) -> Dict[str, Any]:
+def aggregate_survey(intake: Dict[str, Any], plan: Dict[str, Any], eval_rec: Dict[str, Any], *,
+                     cancel_check=None) -> Dict[str, Any]:
     spec = plan["spec"]
     lang = plan["lang"]
     resp_map = {r["id"]: r for r in (eval_rec.get("responses") or [])}
@@ -740,6 +894,7 @@ def aggregate_survey(intake: Dict[str, Any], plan: Dict[str, Any], eval_rec: Dic
         "appeals": appeals_top,
         "quotes": quotes,
         "sample_logs": merged[:20],
+        **_survey_scenario_results(plan, eval_rec, cancel_check=cancel_check),
     }
 
 
@@ -766,43 +921,6 @@ def build_survey_report(
     title = (
         f"个人决策推演：{spec['title']}"
         if zh else f"Personal decision: {spec['title']}"
-    )
-
-    try:
-        from . import narrative_writer as _nw
-    except ImportError:
-        import narrative_writer as _nw  # type: ignore
-    narr = _nw.synthesize_narrative(
-        "survey",
-        question,
-        {
-            "product_or_topic": spec["product_or_topic"],
-            "target_population": spec["target_population"],
-            "currency": cur,
-            "base_price": spec.get("base_price"),
-            "overall": {
-                "n": ov["n"], "llm_ok": ov["llm_ok"],
-                "intent_rate_pct": round(ov["intent_rate"] * 100, 1),
-                "strong_intent_rate_pct": round(ov["strong_intent_rate"] * 100, 1),
-                "mean_score": round(ov["mean_score"], 2),
-                "median_wtp": ov.get("median_wtp"), "mean_wtp": round(ov["mean_wtp"], 1) if ov.get("mean_wtp") is not None else None,
-            },
-            "segments": [
-                {"label": s["label"], "n": s["n"], "intent_rate_pct": round(s["intent_rate"] * 100, 1),
-                 "mean_score": round(s["mean_score"], 2), "median_wtp": s.get("median_wtp"), "top_concern": s["top_concern"]}
-                for s in segs
-            ],
-            "price_curve": [
-                {"price": p["price"], "demand_rate_pct": round(p["demand_rate"] * 100, 1), "rev_per_100": p["rev_per_100"]}
-                for p in pcurve
-            ],
-            "optimal_price": opt_p,
-            "top_concerns": [{"label": c["label"], "share_pct": round(c["share"] * 100, 1)} for c in (results.get("concerns") or [])[:5]],
-            "top_appeals": [{"label": a["label"], "share_pct": round(a["share"] * 100, 1)} for a in (results.get("appeals") or [])[:4]],
-            "sample_quotes": [{"segment": q["segment"], "intent": q["intent"], "wtp": q.get("wtp"), "quote": q["quote"]} for q in (results.get("quotes") or [])[:6]],
-        },
-        complete_fn,
-        lang=lang,
     )
 
     lines: List[str] = [f"# {title}", ""]
@@ -832,11 +950,11 @@ def build_survey_report(
         if ov.get("median_wtp") is not None:
             wtp_line = f"- **愿付价格与最优定价**：样本中位最高愿付价（WTP）为 **{_fmt_price(ov['median_wtp'], cur)}**（均值 {_fmt_price(ov['mean_wtp'], cur)}）"
             if opt_p:
-                wtp_line += f"；在测试价位中 **{_fmt_price(opt_p['price'], cur)}** 对应每百人预期营收最高（{_fmt_price(opt_p['rev_per_100'], cur)}，转化率 {_pct(opt_p['demand_rate'])}）。"
+                wtp_line += f"。按基准答卷的愿付价和意愿评分估算，测试价位中 **{_fmt_price(opt_p['price'], cur)}** 的每百人预期营收最高（{_fmt_price(opt_p['rev_per_100'], cur)}，估算需求比例 {_pct(opt_p['demand_rate'])}）。"
             else:
                 wtp_line += "。"
             lines.append(wtp_line)
-        if best_seg and worst_seg:
+        if best_seg and worst_seg and best_seg['intent_rate'] > worst_seg['intent_rate']:
             lines.append(
                 f"- **人群分化**：**{best_seg['label']}**意愿最高（{_pct(best_seg['intent_rate'])}，均分 {best_seg['mean_score']:.2f}），"
                 f"**{worst_seg['label']}**最低（{_pct(worst_seg['intent_rate'])}，均分 {worst_seg['mean_score']:.2f}）。"
@@ -847,25 +965,21 @@ def build_survey_report(
         if ov.get("median_wtp") is not None:
             wtp_line = f"- **Pricing & WTP**: Median WTP is **{_fmt_price(ov['median_wtp'], cur)}** (mean {_fmt_price(ov['mean_wtp'], cur)})"
             if opt_p:
-                wtp_line += f"; revenue-optimal test price is **{_fmt_price(opt_p['price'], cur)}** ({_pct(opt_p['demand_rate'])} demand)."
+                wtp_line += f". Using baseline WTP and intent, **{_fmt_price(opt_p['price'], cur)}** has the highest estimated revenue among the modeled prices ({_pct(opt_p['demand_rate'])} estimated demand)."
             else:
                 wtp_line += "."
             lines.append(wtp_line)
-        if best_seg and worst_seg:
+        if best_seg and worst_seg and best_seg['intent_rate'] > worst_seg['intent_rate']:
             lines.append(f"- **Segment spread**: **{best_seg['label']}** leads ({_pct(best_seg['intent_rate'])}) vs **{worst_seg['label']}** ({_pct(worst_seg['intent_rate'])}).")
         if top_concern:
             lines.append(f"- **Top objection**: **{top_concern['label']}** ({_pct(top_concern['share'])} of respondents).")
     lines.append("")
-    if narr.get("sec1_prose"):
-        lines.append(narr["sec1_prose"])
-        lines.append("")
+    lines.extend(report_section(results, lambda v, unit: fmt_metric(v, unit, lambda x: _fmt_price(x, cur)),
+                                question=question, complete_fn=complete_fn))
 
     # ── 2. 各维度差在哪 (matches Personal Decision Section 2) ──
     lines.append("## 2. 各人群差在哪" if zh else "## 2. How audience segments compare")
     lines.append("")
-    if narr.get("sec2_prose"):
-        lines.append(narr["sec2_prose"])
-        lines.append("")
     if zh:
         lines.append("| 人群细分 | 样本数 | 购买/支持意愿率 | 意愿均分 | 中位愿付价 (WTP) | 首要顾虑 |")
         lines.append("|---|---:|---:|---:|---:|---|")
@@ -897,9 +1011,6 @@ def build_survey_report(
     if pcurve:
         lines.append("## 3. 什么定价最划算（价格弹性）" if zh else "## 3. Where pricing clears (Price Elasticity)")
         lines.append("")
-        if narr.get("sec3_prose"):
-            lines.append(narr["sec3_prose"])
-            lines.append("")
         if zh:
             lines.append("| 测试定价 | 愿意购买人数 | 需求转化率 | 每百人预期营收 |")
             lines.append("|---:|---:|---:|---:|")
@@ -937,9 +1048,6 @@ def build_survey_report(
     # ── 4. 现实里的摩擦与受访者原声 (matches Personal Decision Section 4) ──
     lines.append("## 4. 现实里的摩擦与受访者原声" if zh else "## 4. Real-world friction & respondent quotes")
     lines.append("")
-    if narr.get("sec4_prose"):
-        lines.append(narr["sec4_prose"])
-        lines.append("")
     concerns = results.get("concerns") or []
     appeals = results.get("appeals") or []
     if concerns:
@@ -970,9 +1078,6 @@ def build_survey_report(
     # ── 5. 做决定前，先核实什么 (matches Personal Decision Section 5) ──
     lines.append("## 5. 做决定前，先核实什么" if zh else "## 5. Before you decide")
     lines.append("")
-    if narr.get("sec5_prose"):
-        lines.append(narr["sec5_prose"])
-        lines.append("")
     if best_seg:
         lines.append(
             f"- **首发种子人群**：优先瞄准 **{best_seg['label']}**（意愿 {_pct(best_seg['intent_rate'])}），重点放大「{appeals[0]['label'] if appeals else '核心价值'}」。"
