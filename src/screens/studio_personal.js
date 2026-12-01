@@ -29,7 +29,7 @@ export const PERSONAL_STAGES = [
   { slug: 'distill', name: 'Write the Decision', out: 'Conditional conclusion, what reverses it, what-ifs' },
 ];
 
-export const SURVEY_STAGES = [
+const SURVEY_STAGES = [
   { slug: 'profile', name: 'Confirm the Survey', out: 'Target audience, sample size, and survey inputs' },
   { slug: 'world', name: 'Map the Context', out: 'Factors that may shape responses' },
   { slug: 'assume', name: 'Set Up the Sample', out: 'Audience segments and quotas' },
@@ -38,13 +38,22 @@ export const SURVEY_STAGES = [
   { slug: 'distill', name: 'Write the Report', out: 'Findings, response excerpts, and methods' },
 ];
 
-export const SANDBOX_STAGES = [
+const SANDBOX_STAGES = [
   { slug: 'profile', name: 'Confirm the Scenario', out: 'Participants and simulation settings' },
   { slug: 'world', name: 'Map the Context', out: 'Conditions that shape participant decisions' },
   { slug: 'assume', name: 'Set Initial Conditions', out: 'Starting state and settlement rules' },
   { slug: 'simulate', name: 'Run Interactive Rounds', out: 'Participants act and the engine settles each round' },
   { slug: 'lives', name: 'Summarize Results', out: 'Final outcomes and their round-by-round changes' },
   { slug: 'distill', name: 'Write the Report', out: 'Findings, decision logs, and methods' },
+];
+
+const EXPERIMENT_STAGES = [
+  { slug: 'profile', name: 'Confirm the Experiment', out: 'Factors, levels, and screening quotas' },
+  { slug: 'world', name: 'Map the Context', out: 'The setting for the controlled comparison' },
+  { slug: 'assume', name: 'Assign the Samples', out: 'Balanced factor combinations and shuffled pools' },
+  { slug: 'simulate', name: 'Run the Screenings', out: 'Evaluators review their assigned pools independently' },
+  { slug: 'lives', name: 'Summarize Results', out: 'Selection counts and rates by factor' },
+  { slug: 'distill', name: 'Write the Report', out: 'Comparisons, screening records, and methods' },
 ];
 
 export const PERSONAL_EXAMPLE = "I'm 38. I've built 4 products and none of them took off. "
@@ -516,41 +525,83 @@ function personalRunTemplate(P) {
   return P.decision?.template || P.card?.template || P.assumptions?.template;
 }
 
-export function isSurveyRun(P) {
-  return personalRunTemplate(P) === 'survey';
+const RECORD_PRESENTATION = {
+  survey: {
+    name: 'Survey', stages: SURVEY_STAGES, groupLabel: 'All segments', participantLabel: 'Respondents',
+    profileDescription: 'Virtual respondents grouped by audience segment. Each answers the survey from their own profile.',
+    activityLabel: 'Independent survey responses', activityUnit: 'answer',
+    modelDescription: 'The sample is allocated by audience segment. See the Agents tab for the virtual respondent profiles.',
+  },
+  sandbox: {
+    name: 'Sandbox', stages: SANDBOX_STAGES, groupLabel: 'All roles', participantLabel: 'Participants',
+    profileDescription: 'Participants and groups in the sandbox. Their recorded decisions are in Discussion.',
+    activityLabel: 'Recorded decisions by round', activityUnit: 'move',
+    modelDescription: 'See Agents for the participants and Report for the settlement rules.',
+  },
+  experiment: {
+    name: 'Controlled experiment', stages: EXPERIMENT_STAGES, groupLabel: 'All evaluators', participantLabel: 'Evaluators',
+    profileDescription: 'Simulated evaluators independently screen their assigned samples. Each card represents one evaluator.',
+    activityLabel: 'Independent screening decisions', activityUnit: 'screening',
+    modelDescription: 'Samples are assigned to controlled factor combinations. Each evaluator receives a shuffled pool.',
+  },
+};
+
+function counted(n, unit, plural = `${unit}s`) {
+  return `${n.toLocaleString()} ${n === 1 ? unit : plural}`;
 }
 
-export function isSandboxRun(P) {
-  return personalRunTemplate(P) === 'sandbox';
-}
+export function personalRunPresentation(P) {
+  const template = personalRunTemplate(P);
+  const config = Object.hasOwn(RECORD_PRESENTATION, template) ? RECORD_PRESENTATION[template] : null;
+  const D = P.decision || {};
+  const G = P.agents || {};
+  if (!config) {
+    const countLabel = D.fixed_cash_schedule ? 'Cash flow calculation'
+      : D.sims_total == null ? 'Personal decision' : counted(D.sims_total, 'simulated life', 'simulated lives');
+    return { template, name: 'Personal decision', stages: PERSONAL_STAGES, countLabel };
+  }
 
-export function surveyAudience(P) {
-  const segments = P.decision?.segments || P.card?.survey?.segments || [];
+  const record = P.record || (template === 'sandbox' ? sandboxRecord(P.card?.sandbox, [], [], P.card?.currency) : { participants: [], activity: [] });
+  const progress = !G.done && G.total != null ? `${G.round ?? 0} / ${G.total}` : null;
+  let total, unit, stats, resultDetail;
+  switch (template) {
+    case 'survey': {
+      total = D.overall?.n ?? G.respondents;
+      unit = 'synthetic respondent';
+      const segments = D.segments?.length ?? P.card?.survey?.segments?.length;
+      stats = [[total, 'virtual respondents'], [segments, 'segments'], [D.overall?.llm_ok, 'AI answers'],
+        [progress ?? G.calls, 'response batches']];
+      if (D.overall?.intent_rate != null) resultDetail = `${fmtPct(D.overall.intent_rate)} positive intent`;
+      break;
+    }
+    case 'sandbox': {
+      total = D.kpis?.rounds ?? G.rounds ?? record.rounds;
+      unit = 'interactive round';
+      stats = [[record.participants.length || undefined, 'participants'], [progress ?? total, 'rounds'],
+        [D.kpis?.llm_ok_rounds ?? G.aiRounds, 'rounds with AI decisions'],
+        [record.activity.length || undefined, 'recorded moves']];
+      break;
+    }
+    case 'experiment':
+      total = D.totals?.evaluators ?? G.calls;
+      unit = 'screening';
+      stats = [[progress ?? total, 'screenings'], [D.totals?.subjects, 'samples'],
+        [D.totals?.applications, 'applications'], [D.totals?.llm_ok_evaluators, 'AI screenings']];
+      if (D.totals?.applications != null) resultDetail = counted(D.totals.applications, 'application');
+      break;
+  }
+
   return {
-    segments,
-    respondents: P.decision?.overall?.n ?? P.agents?.respondents,
+    ...config, template, record, resultDetail,
+    participantTotal: template === 'sandbox' ? undefined : total,
+    activityTotal: template === 'sandbox' ? undefined : total,
+    activityLabel: template === 'sandbox' && total != null ? counted(total, 'interactive round') : config.activityLabel,
+    countLabel: total == null ? config.name : counted(total, unit),
+    stats: stats.filter(([n]) => n != null).map(([n, label]) => ({ n: n.toLocaleString(), label })),
   };
 }
 
-export function sandboxOverview(P) {
-  const { spec = P.card?.sandbox, history = [], roster = [] } = P.sandbox || {};
-  const currency = spec?.currency || P.decision?.currency || P.card?.currency;
-  const submode = spec?.submode || P.decision?.submode;
-  const actors = (spec?.actors?.length ? spec.actors : roster).map((actor) => ({
-    id: `sandbox:${actor.id}`,
-    name: actor.name,
-    type: 'Sandbox participant',
-    bio: actor.role,
-    sandboxActor: { ...actor, submode, currency },
-  }));
-  return {
-    actors, currency, submode, history,
-    rounds: P.decision?.kpis?.rounds ?? P.agents?.rounds ?? (history.length ? history.length : undefined),
-    aiRounds: P.decision?.kpis?.llm_ok_rounds ?? P.agents?.aiRounds,
-  };
-}
-
-function surveyRespondentAgents(profiles, answers, results, currency) {
+function surveyRecord(profiles, answers, results, currency) {
   const byId = new Map();
   // Older bundles may only contain the reported sample. Prefer the saved answer for each ID.
   for (const answer of [...(results.quotes || []), ...(results.sample_logs || []), ...answers]) {
@@ -563,22 +614,95 @@ function surveyRespondentAgents(profiles, answers, results, currency) {
   for (const id of byId.keys()) {
     if (!people.has(id)) people.set(id, {});
   }
-  return [...people].map(([id, profile]) => {
+  const entries = [...people].map(([id, profile]) => {
     const answer = byId.get(id);
+    const tags = [answer?.intent == null ? '' : `Intent ${answer.intent}/5`,
+      answer?.wtp == null ? '' : `Willing to pay ${fmtMoney(answer.wtp, currency)}`].filter(Boolean);
+    const source = answer?.llm_ok === false ? 'Rule-based answer' : '';
+    const detail = [...tags, answer?.concern && `Main concern · ${answer.concern}`,
+      answer?.appeal && `Main appeal · ${answer.appeal}`, source].filter(Boolean).join(' · ');
     return {
-      id: `survey:${id}`,
-      name: profile.name || answer?.name || `Respondent #${id}`,
-      faction: profile.segment_label || answer?.segment_label || answer?.segment || 'Segment not recorded',
-      type: 'Virtual respondent',
-      bio: profile.trait || answer?.trait,
-      respondent: {
-        ageBand: profile.age_band || answer?.age_band,
-        incomeBand: profile.income_band || answer?.income_band,
-        answer,
-        currency,
+      agent: {
+        id: `survey:${id}`,
+        name: profile.name || answer?.name || `Respondent #${id}`,
+        faction: profile.segment_label || answer?.segment_label || answer?.segment || 'Segment not recorded',
+        type: 'Virtual respondent',
+        bio: profile.trait || answer?.trait,
+        recordProfile: { tags, fields: [['Age band', profile.age_band || answer?.age_band],
+          ['Income band', profile.income_band || answer?.income_band]], detailTitle: 'Survey response', quote: answer?.quote, detail },
       },
+      answer,
+      summary: [...tags, source].filter(Boolean).join(' · '),
     };
   });
+  return {
+    participants: entries.map(({ agent }) => agent),
+    activity: entries.filter(({ answer }) => answer).map(({ agent, answer, summary }) => ({ agent, topic: answer.quote, summary })),
+  };
+}
+
+function sandboxRecord(spec, roster, history, fallbackCurrency) {
+  const currency = spec?.currency || fallbackCurrency;
+  const submode = spec?.submode;
+  const participants = (spec?.actors?.length ? spec.actors : roster).map((actor) => {
+    const fields = submode === 'game' ? [
+      ['Starting price', actor.initial_price == null ? '' : fmtMoney(actor.initial_price, currency)],
+      ['Initial share', actor.initial_share == null ? '' : fmtPct(actor.initial_share)],
+      ['Cash reserve', actor.cash_reserve == null ? '' : fmtMoney(actor.cash_reserve, currency)],
+    ].filter(([, value]) => value) : [];
+    return { id: `sandbox:${actor.id}`, name: actor.name, type: 'Sandbox participant', bio: actor.role,
+      recordProfile: { fields, tags: fields.map(([label, value]) => `${label} ${value}`), bioTitle: 'Scenario role' } };
+  });
+  const byId = new Map(participants.map((actor) => [actor.id, actor]));
+  const rounds = history.filter((entry) => entry.round > 0);
+  const activity = rounds.flatMap((entry) => (entry.moves || []).map((move) => {
+    const metrics = entry.metrics?.[move.id] || {};
+    const summary = [
+      move.action && `Action: ${String(move.action).replaceAll('_', ' ')}`,
+      move.price != null && `${submode === 'market' ? 'Clearing price' : 'Price'} ${fmtMoney(move.price, currency)}`,
+      move.subsidy != null && `Subsidy ${fmtMoney(move.subsidy, currency)}`,
+      metrics.share != null && `Market share ${fmtPct(metrics.share)}`,
+      metrics.cum_profit != null && `Cumulative profit ${fmtMoney(metrics.cum_profit, currency)}`,
+      move.sentiment != null && `Sentiment ${Number(move.sentiment).toFixed(2)}`,
+    ].filter(Boolean).join(' · ');
+    return { agent: byId.get(`sandbox:${move.id}`) || { name: move.name || String(move.id) },
+      topic: move.rationale, summary, group: `Round ${entry.round}` };
+  }));
+  return { participants, activity, rounds: rounds.length || undefined };
+}
+
+function experimentRecord(plan, record, spec) {
+  const evaluations = new Map((record?.decisions || []).map((d) => [String(d.evaluator_id), d]));
+  const evaluators = new Map((plan?.evaluators || []).map((e) => [String(e.id), e]));
+  const samples = new Map((plan?.subjects || []).map((s) => [String(s.id), s.name]));
+  for (const agent of record?.roster || []) {
+    const id = String(agent.id).replace(/^hr_/, '');
+    if (!evaluators.has(id)) evaluators.set(id, { company: agent.name, persona: agent.role });
+  }
+  for (const id of evaluations.keys()) {
+    if (!evaluators.has(id)) evaluators.set(id, {});
+  }
+  const entries = [...evaluators].map(([id, evaluator]) => {
+    const decision = evaluations.get(id);
+    const fields = [['Assigned applications', decision?.pool_size ?? evaluator.applicant_ids?.length]];
+    const picks = [[spec?.stage1_label || 'Stage 1 picks', decision?.stage1]];
+    if (spec?.stage2_quota > 0 || decision?.stage2?.length) picks.push([spec?.stage2_label || 'Stage 2 picks', decision?.stage2]);
+    const tags = picks.filter(([, ids]) => ids != null).map(([label, ids]) => `${label} ${ids.length}`);
+    const source = decision?.llm_ok === false ? 'Includes rule-based selections' : '';
+    const detail = [...picks.filter(([, ids]) => ids?.length).map(([label, ids]) =>
+      `${label} · ${ids.map((id) => samples.get(String(id)) || `#${id}`).join(', ')}`), source].filter(Boolean).join('\n');
+    return {
+      agent: { id: `experiment:${id}`, name: evaluator.company || decision?.company || `Evaluator #${id}`,
+        type: 'Evaluator', bio: evaluator.persona || decision?.persona,
+        recordProfile: { fields, tags, bioTitle: 'Evaluator profile', detailTitle: 'Screening decision', quote: decision?.reason, detail } },
+      decision, summary: [...tags, source].filter(Boolean).join(' · '),
+    };
+  });
+  return {
+    participants: entries.map(({ agent }) => agent),
+    activity: entries.filter(({ decision }) => decision).map(({ agent, decision, summary }) =>
+      ({ agent, topic: decision.reason, summary })),
+  };
 }
 
 // P = { card, world, assumptions, agents, decision, report } — each filled by
@@ -587,9 +711,9 @@ export function personalRunHtml(P, stageIdx, phase, NS, esc) {
   const st = (i) => (phase === 'report' || stageIdx > i ? 'done' : stageIdx === i ? 'active' : 'pending');
   const card = P.card ? normalizeCard(P.card) : null;
   const cur = (card && card.currency) || 'USD';
-  const startup = (card && card.template === 'repeat_attempt') || (P.assumptions && P.assumptions.template === 'repeat_attempt');
-  const survey = isSurveyRun(P);
-  const sandbox = isSandboxRun(P);
+  const view = personalRunPresentation(P);
+  const startup = view.template === 'repeat_attempt';
+  const survey = view.template === 'survey';
   const step = (i, title, body) => `
     <section class="${NS}-pr-step is-${st(i)}">
       <header><span class="${NS}-pr-dot"></span><h4>${esc(title)}</h4>
@@ -599,13 +723,13 @@ export function personalRunHtml(P, stageIdx, phase, NS, esc) {
 
   let dec0 = '';
   if (card) {
-    const opts = survey ? '' : card.options.filter((o) => o.label).map((o) => `<span class="${NS}-pr-chip k-organization">${esc(o.label)}</span>`).join(sandbox ? '' : `<span class="${NS}-pr-vs">vs</span>`);
+    const opts = survey ? '' : card.options.filter((o) => o.label).map((o) => `<span class="${NS}-pr-chip k-organization">${esc(o.label)}</span>`).join(view.record ? '' : `<span class="${NS}-pr-vs">vs</span>`);
     const rows = card.inputs.filter((i) => i.value != null && i.value !== '').map((i) => `<div><span>${esc(i.label)}</span><b>${esc(/^money/.test(i.unit) ? fmtMoney(i.value, i.currency || cur) : i.unit === 'ratio' ? fmtPct(i.value) : `${i.value}${unitLabel(i.unit, cur) && !/^money/.test(i.unit) ? ` ${unitLabel(i.unit, cur)}` : ''}`)}</b></div>`).join('');
     const est = card.inputs.filter((i) => i.value == null || i.value === '').map((i) => i.label);
     dec0 = `${survey ? '' : `<div class="${NS}-pr-chips">${opts}</div>`}
       ${rows ? `<div class="${NS}-pr-kv">${rows}</div>` : ''}
       ${est.length ? `<p class="${NS}-pr-note">Not given — the model estimates: ${esc(est.join(', '))}.</p>` : ''}
-      ${survey || sandbox ? '' : `<p class="${NS}-pr-note">Judged on: ${esc(card.dimensions.map((d) => `${d.label} (×${d.weight}${d.better === 'lower' ? ', lower is better' : ''})`).join(' · '))}</p>`}`;
+      ${view.record ? '' : `<p class="${NS}-pr-note">Judged on: ${esc(card.dimensions.map((d) => `${d.label} (×${d.weight}${d.better === 'lower' ? ', lower is better' : ''})`).join(' · '))}</p>`}`;
   }
 
   let world = '';
@@ -618,10 +742,8 @@ export function personalRunHtml(P, stageIdx, phase, NS, esc) {
 
   let assm = '';
   const A = P.assumptions;
-  if (survey && A) {
-    assm = `<p>The sample is allocated by audience segment. See the <b>Agents</b> tab for the virtual respondent profiles.</p>`;
-  } else if (sandbox && A) {
-    assm = `<p>See <b>Agents</b> for the participants and <b>Report</b> for the settlement rules.</p>`;
+  if (view.record && A) {
+    assm = `<p>${esc(view.modelDescription)}</p>`;
   } else if (A && A.params) {
     const rows = Object.entries(A.params).map(([k, v]) => {
       const label = startup ? (ASSUMPTION_LABELS[k] || k) : (v.label || k);
@@ -637,24 +759,11 @@ export function personalRunHtml(P, stageIdx, phase, NS, esc) {
 
   let ag = '';
   const G = P.agents || {};
-  if (survey) {
-    const { respondents, segments } = surveyAudience(P);
-    if (respondents != null || G.done || G.total) {
-      const batches = G.done ? G.calls : G.total ? `${G.round ?? 0} / ${G.total}` : null;
-      ag = `<div class="${NS}-pr-kpis">
-          ${respondents != null ? `<div><b>${esc(respondents.toLocaleString())}</b><span>responses collected</span></div>` : ''}
-          ${segments.length ? `<div><b>${esc(segments.length)}</b><span>audience segments</span></div>` : ''}
-          ${batches != null ? `<div><b>${esc(batches)}</b><span>response batches</span></div>` : ''}
-        </div>`;
+  if (view.record) {
+    if (view.stats.length) {
+      ag = `<div class="${NS}-pr-kpis">${view.stats.map(({ n, label }) =>
+        `<div><b>${esc(n)}</b><span>${esc(label)}</span></div>`).join('')}</div>`;
     }
-  } else if (sandbox) {
-    const { actors, rounds, aiRounds } = sandboxOverview(P);
-    const progress = G.done || P.decision ? rounds : G.total ? `${G.round ?? 0} / ${G.total}` : undefined;
-    ag = `<div class="${NS}-pr-kpis">
-        ${actors.length ? `<div><b>${esc(actors.length)}</b><span>participants</span></div>` : ''}
-        ${progress == null ? '' : `<div><b>${esc(progress)}</b><span>interactive rounds</span></div>`}
-        ${aiRounds == null ? '' : `<div><b>${esc(aiRounds)}</b><span>rounds with AI decisions</span></div>`}
-      </div>`;
   } else if (G.total || G.done) {
     const head = `<div class="${NS}-pr-kpis">
         <div><b>${esc(String(G.agents || G.spawned || '—'))}</b><span>agents</span></div>
@@ -791,14 +900,38 @@ export function personalRunHtml(P, stageIdx, phase, NS, esc) {
   const rep = P.report ? `<p><b>${esc(P.report.title || '')}</b></p><p>${esc(P.report.summary || '')}</p>
       <p class="${NS}-pr-note">The full report is in the <b>Report</b> tab.</p>` : '';
 
-  return `<div class="${NS}-pr">
-      ${step(0, survey ? 'Survey setup' : sandbox ? 'Sandbox setup' : 'The decision', dec0)}
-      ${step(1, survey ? 'Survey context' : sandbox ? 'Sandbox context' : 'Their world', world)}
-      ${step(2, survey ? 'Sample design' : sandbox ? 'Initial conditions' : startup ? 'Assumptions' : 'Decision model', assm)}
-      ${step(3, survey ? 'Response collection' : sandbox ? 'Interactive rounds' : 'Agents play it out', ag)}
-      ${step(4, survey ? 'Survey results' : sandbox ? 'Sandbox results' : 'Parallel lives', dec)}
-      ${step(5, survey ? 'Survey report' : sandbox ? 'Sandbox report' : 'Decision report', rep)}
-    </div>`;
+  const headings = view.record ? view.stages.map((s) => s.name)
+    : ['The decision', 'Their world', startup ? 'Assumptions' : 'Decision model', 'Agents play it out',
+      D?.fixed_cash_schedule ? 'Cash flow results' : 'Parallel lives', 'Decision report'];
+  return `<div class="${NS}-pr">${[dec0, world, assm, ag, dec, rep].map((body, i) => step(i, headings[i], body)).join('')}</div>`;
+}
+
+// Timeline events and saved results carry different amounts of detail.
+export function personalDecisionFromResult(r, card) {
+  if (!r) return null;
+  const { template } = r;
+  const currency = r.currency || r.spec?.currency || card?.currency;
+  if (template === 'experiment') {
+    return { template, totals: r.totals || {}, factors: r.factors || (r.factor_tables || []).map((f) => ({ id: f.factor_id, label: f.label })) };
+  }
+  if (template === 'survey') return { template, overall: r.overall || {}, optimal_price: r.optimal_price, currency, segments: r.segments };
+  if (template === 'sandbox') return { template, submode: r.submode, kpis: r.kpis || {}, currency };
+  if (template === 'generic') {
+    return { template, best: r.best, runner_up: r.runner_up, options: r.options,
+      p_best: r.p_best || Object.fromEntries(Object.entries(r.per_option || {}).map(([o, v]) => [o, v.p_best])),
+      flips: (r.flips || []).slice(0, 3), variants: r.variants || [],
+      sims_total: r.sims_total ?? r.sims, fixed_cash_schedule: Boolean(r.fixed_cash_schedule),
+      comparison: r.comparison, cash_overview: r.cash_overview, ensemble: r.ensemble };
+  }
+  if (template === 'repeat_attempt' || r.headline) {
+    const h = r.headline || {};
+    return { template: 'repeat_attempt', p_success: r.p_success ?? h.p_success_mc,
+      p_success_analytic: r.p_success_analytic ?? h.p_success_analytic,
+      runway_months: r.runway_months, ev_try: r.ev_try ?? h.ev_try, ev_job: r.ev_job ?? h.ev_job,
+      sims_total: r.sims_total ?? r.sims ?? h.sims, stop_after: r.stop_after,
+      outcome_mix: r.outcome_mix, variants: r.variants || [] };
+  }
+  return null;
 }
 
 // The restored bundle's `decision` block → the same P shape the live events
@@ -832,40 +965,19 @@ export function personalFromBundle(decision) {
     rounds: (ag.config || {}).rounds, calls: (ag.stats || {}).calls, failed: (ag.stats || {}).failed,
     calibration: ag.calibration || {}, exploration: Boolean(ag.exploration), verification: ag.verification || [],
   } : {};
-  let dec = null;
-  if (r.template === 'experiment') {
-    dec = { template: 'experiment', totals: r.totals || {}, factors: (r.factor_tables || []).map((f) => ({ id: f.factor_id, label: f.label })) };
-  } else if (r.template === 'survey') {
-    dec = { template: 'survey', overall: r.overall || {}, optimal_price: r.optimal_price,
-      currency: r.spec?.currency || card?.currency, segments: r.segments };
-    if (ag) agents.respondents = ag.stats?.total_respondents ?? ag.responses?.length;
-  } else if (r.template === 'sandbox') {
-    dec = { template: 'sandbox', submode: r.submode, kpis: r.kpis || {}, currency: r.spec?.currency || card?.currency };
-  } else if (r.template === 'generic') {
-    dec = { template: 'generic', best: r.best, runner_up: r.runner_up, options: r.options,
-      p_best: Object.fromEntries(Object.entries(r.per_option || {}).map(([o, v]) => [o, v.p_best])),
-      flips: (r.flips || []).slice(0, 3), variants: (r.variants || []).map((v) => ({ key: v.key, label: v.label, best: v.best })),
-      sims_total: r.sims_total || r.sims, fixed_cash_schedule: Boolean(r.fixed_cash_schedule),
-      comparison: r.comparison, cash_overview: r.cash_overview,
-      ensemble: r.ensemble ? { n: r.ensemble.n, agree: r.ensemble.agree, stable: r.ensemble.stable } : undefined };
-  } else if (r.headline) {
-    const h = r.headline;
-    dec = { template: 'repeat_attempt', p_success: h.p_success_mc, runway_months: r.runway_months, ev_try: h.ev_try, ev_job: h.ev_job,
-      stop_after: r.stop_after, outcome_mix: r.outcome_mix,
-      variants: (r.variants || []).map((v) => ({ key: v.key, label: v.label, p_success: v.p_success })) };
-  }
+  const dec = personalDecisionFromResult(r, card);
   const personal = { card, world: decision.world || null, assumptions, agents, decision: dec, report: null };
-  if (isSurveyRun(personal)) {
-    personal.respondentAgents = surveyRespondentAgents(a?.plan?.respondents || [], ag?.responses || [],
-      r, dec?.currency || card?.currency);
-  } else if (isSandboxRun(personal)) {
-    personal.sandbox = {
-      spec: r.spec || a?.plan?.spec || card?.sandbox,
-      roster: ag?.roster || [],
-      history: (ag?.history?.length ? ag.history : r.history || []).filter((entry) => entry.round > 0),
-    };
+  const template = personalRunTemplate(personal);
+  if (template === 'survey') {
+    personal.record = surveyRecord(a?.plan?.respondents || [], ag?.responses || [], r, dec?.currency || card?.currency);
+    agents.respondents = ag?.stats?.total_respondents ?? ag?.responses?.length;
+  } else if (template === 'sandbox') {
+    personal.record = sandboxRecord(r.spec || a?.plan?.spec || card?.sandbox, ag?.roster || [],
+      ag?.history?.length ? ag.history : r.history || [], dec?.currency || card?.currency);
     agents.rounds ??= ag?.stats?.rounds;
     agents.aiRounds = ag?.stats?.llm_ok;
+  } else if (template === 'experiment') {
+    personal.record = experimentRecord(a?.plan, ag, r.spec || a?.plan?.spec || card?.experiment);
   }
   return personal;
 }
