@@ -1064,27 +1064,93 @@ def build_sandbox_report(
         lines.append(f"- {lim}")
     lines.append("")
 
-    # ── Appendix ──
+    # ── Appendix (full 5-block audit trail matching Personal Decision & Experiment depth) ──
     lines.append("## 附录" if zh else "## Appendix")
     lines.append("")
-    lines.append("### 沙盘初始设定与结算规则" if zh else "### Sandbox Setup & Transition Rules")
+
+    # A1. Protocol & parameters
+    lines.append("### 沙盘设计与参数口径" if zh else "### Sandbox Design & Parameters")
     lines.append("")
-    lines.append(f"- **沙盘类型**：`{sub}` · 总回合 `{spec['rounds']}` {ru} · AI 实时决策完成度 `{kpis['llm_ok_rounds']}/{spec['rounds']}`")
-    lines.append(f"- **随机种子**：`{plan.get('seed')}`")
+    sub_name_zh = {"game": "多方动态博弈 / 价格战", "market": "稀缺资源撮合 / 竞价出清", "network": "社交网络传播 / 舆情扩散"}[sub]
+    if zh:
+        lines.append(f"- **沙盘类型与周期**：`{sub_name_zh}`（`{sub}`），共推演 **{spec['rounds']} {ru}**，参与核心主体 **{len(spec['actors'])}** 方。")
+        lines.append(f"- **AI 实时决策完成度**：**{kpis['llm_ok_rounds']}/{spec['rounds']}** {ru}由独立 AI 角色依据上一{ru}真实结算状态实时出招，数值由 Python 结算引擎严格计算，未做编造。")
+        if sub == "game":
+            lines.append(f"- **基准市场规模**：每{ru}总需求池 `{int(plan['world_init'].get('market_volume', 10000)):,}` 单，币种 `{cur}`。")
+        elif sub == "market":
+            mp = spec["market_params"]
+            lines.append(f"- **供需规模**：每{ru}固定供给 `{mp['supply_units']:,}` 单位（{mp['item_label']}），需求池 `{mp['demand_agents']:,}` 名异质买家，基准价 `{_fmt_num(mp['base_price'], cur, True)}`。")
+        else:
+            np_ = spec["network_params"]
+            lines.append(f"- **网络拓扑规模**：总节点 `{np_['population']:,}` 人，其中高杠杆 KOL 节点 `{np_['kol_count']}` 个，初始触达 `{np_['initial_exposed']}` 人，初始情绪 `{np_['initial_sentiment']:+.2f}`。")
+        lines.append(f"- **随机种子**：`{plan.get('seed')}`（用于初始化分布与扰动，保证可复现）")
+        lines.append("- **合规说明**：本沙盘结果反映设定激励与结算规则下的动态演化趋势，不构成真实商业承诺或投资建议。")
+    else:
+        lines.append(f"- **Sandbox mode**: `{sub}` over **{spec['rounds']} {ru}s** with **{len(spec['actors'])}** active actors.")
+        lines.append(f"- **Live AI completion**: **{kpis['llm_ok_rounds']}/{spec['rounds']}** rounds driven by live AI decisions; all numbers computed strictly in Python.")
+        lines.append(f"- **Seed**: `{plan.get('seed')}`")
     lines.append("")
 
-    # Full round-by-round table
+    # A2. Actors initial profile table
+    lines.append("### 参与方初始档案与激励设定" if zh else "### Actor Initial Profiles & Incentives")
+    lines.append("")
+    if sub == "game":
+        lines.append("| 参与方 | 角色与策略定位 | 策略倾向 | 初始定价 | 单位成本 | 初始份额 | 初始现金储备 |" if zh else "| Actor | Role | Bias | Init Price | Unit Cost | Init Share | Cash Reserve |")
+        lines.append("|---|---|---|---:|---:|---:|---:|")
+        for a in spec["actors"]:
+            lines.append(
+                f"| {a['name']} | {a['role']} | `{a['strategy_bias']}` | "
+                f"{_fmt_num(a['initial_price'], cur, True)} | {_fmt_num(a['unit_cost'], cur, True)} | "
+                f"{_pct(a['initial_share'])} | {_fmt_num(a['cash_reserve'], cur, True)} |"
+            )
+    else:
+        lines.append("| 参与方 | 角色与核心激励 | 策略倾向 |" if zh else "| Actor | Role & Incentives | Bias |")
+        lines.append("|---|---|---|")
+        for a in spec["actors"]:
+            lines.append(f"| {a['name']} | {a['role']} | `{a['strategy_bias']}` |")
+    lines.append("")
+
+    # A3. Python deterministic transition rules
+    lines.append("### Python 严格结算机制说明" if zh else "### Deterministic Python Transition Mechanics")
+    lines.append("")
+    if sub == "game":
+        if zh:
+            lines.append("- **有效消费者价格**：每轮 `有效价 = 挂牌定价 - 单单补贴`，用户需求按 Logit 价格弹性（`β = 0.18`）与存量份额惯性（45% 粘性 + 55% 当期迁移）重新分配市场份额。")
+            lines.append("- **利润与现金流核算**：每轮 `当轮利润 = (总需求池 × 本轮份额) × (定价 - 补贴 - 单位成本)`，严格累加至累计利润并实时扣减/增厚现金储备。")
+        else:
+            lines.append("- **Market share**: Logit choice on effective price (`price - subsidy`, `beta=0.18`) blended 55/45 with prior-round share inertia.")
+            lines.append("- **Profit & cash**: `round_profit = volume * share * (price - subsidy - unit_cost)`, accumulated into cumulative profit and cash reserve.")
+    elif sub == "market":
+        if zh:
+            lines.append("- **异质保留价分布**：需求方按高紧迫度（30%，保留价 1.15–1.75× 基准价）与价格敏感型（70%，0.60–1.20× 基准价）分层生成。")
+            lines.append("- **边际出清价**：每轮筛选保留价高于挂牌价的有效需求；若超额认购，按最高支付意愿优先撮合至供给上限，成交出清价取最后一位中标者的边际保留价，其余计入未满足排队需求。")
+        else:
+            lines.append("- **Demand heterogeneity**: 30% high-urgency (1.15–1.75× base) and 70% price-sensitive (0.60–1.20× base) reservation prices.")
+            lines.append("- **Clearing rule**: Highest-WTP eligible bidders fill scarce supply; clearing price equals marginal winning WTP when oversubscribed.")
+    else:
+        if zh:
+            lines.append("- **KOL 放大扩散**：基于 SIR 接触衰减模型，结合 KOL 节点杠杆倍数、情绪唤醒系数（极端情绪传播更快）与注意力自然衰减计算每轮新增触达。")
+            lines.append("- **情绪演化**：当事方每轮公关/运营举措直接作用于情绪偏移量（`sentiment_shift`）与传播烈度乘子（`virality_mult`），实时更新整体情绪指数与负面情绪占比。")
+        else:
+            lines.append("- **Diffusion**: SIR-style susceptible-exposed transition scaled by KOL hub factor, emotional arousal, and attention decay.")
+            lines.append("- **Sentiment**: Actor PR/response moves shift sentiment and virality multiplier each round.")
+    lines.append("")
+
+    # A4. Full round-by-round table
     lines.append("### 逐轮完整数值记录" if zh else "### Complete Round-by-Round Table")
     lines.append("")
     if sub == "game":
-        hdr = [f"{ru}"] + [f"{a['name']}份额 / 累计利润" for a in spec["actors"]]
+        hdr = [f"{ru}"] + [f"{a['name']}（定价/补贴/份额/当轮利润/累计利润）" if zh else f"{a['name']} (Price/Sub/Share/Profit/Cum)" for a in spec["actors"]]
         lines.append("| " + " | ".join(hdr) + " |")
         lines.append("|---:|" + "---:|" * len(spec["actors"]))
         for h in history:
             cells = [str(h["round"])]
             for a in spec["actors"]:
                 m = (h["metrics"].get(a["id"]) or {})
-                cells.append(f"{_pct(m.get('share', 0))} / {_fmt_num(m.get('cum_profit', 0), cur, True)}")
+                cells.append(
+                    f"{_fmt_num(m.get('price', 0), cur, True)} / {_fmt_num(m.get('subsidy', 0), cur, True)} / "
+                    f"{_pct(m.get('share', 0))} / {_fmt_num(m.get('round_profit', 0), cur, True)} / {_fmt_num(m.get('cum_profit', 0), cur, True)}"
+                )
             lines.append("| " + " | ".join(cells) + " |")
     elif sub == "market":
         lines.append(f"| {ru} | 挂牌价 | 出清价 | 成交量 | 成交率 | 未满足需求 | 本轮成交额 |" if zh else f"| {ru} | Ask | Clearing | Matched | Fill Rate | Unmet | Revenue |")
@@ -1105,8 +1171,8 @@ def build_sandbox_report(
             )
     lines.append("")
 
-    # Full actor decision log
-    lines.append("### 逐轮参与方出招日志" if zh else "### Round-by-Round Actor Decision Log")
+    # A5. Full actor decision log
+    lines.append("### 逐轮参与方出招完整日志" if zh else "### Round-by-Round Actor Decision Log")
     lines.append("")
     lines.append(f"| {ru} | 参与方 | 行动 | 决策理由 |" if zh else f"| {ru} | Actor | Action | Rationale |")
     lines.append("|---:|---|---|---|")
