@@ -3,9 +3,14 @@
 import importlib.util
 import json
 import re
+import sys
 from pathlib import Path
 
-_EE_PATH = Path(__file__).resolve().parents[1] / "app" / "services" / "personal" / "experiment_engine.py"
+_PERSONAL_DIR = Path(__file__).resolve().parents[1] / "app" / "services" / "personal"
+if str(_PERSONAL_DIR) not in sys.path:
+    sys.path.insert(0, str(_PERSONAL_DIR))
+
+_EE_PATH = _PERSONAL_DIR / "experiment_engine.py"
 _SPEC = importlib.util.spec_from_file_location("experiment_engine", _EE_PATH)
 ee = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(ee)

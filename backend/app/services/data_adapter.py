@@ -704,15 +704,17 @@ def _get_md_renderer():
     return md
 
 
-def md_body_to_html(md: str) -> str:
+_PERSONAL_REPORT_PREFIXES = ("# 个人决策推演：", "# Personal decision:")
+
+
+def md_body_to_html(md: str, *, strip_bilingual_quotes: bool = True) -> str:
     """Render section / abstract markdown to HTML using markdown-it-py.
 
     Pipeline:
       1. _strip_machine_ids   — remove legacy LLM-leaked OASIS usernames
       2. _strip_orphan_emphasis — drop stray/unclosed `**` markers that would
          otherwise render as literal asterisks
-      3. _strip_bilingual_quotes — drop the "中文" (English) pattern that
-         occasionally slips past the English-only directive
+      3. _strip_bilingual_quotes — clean up quotes in English-only consulting reports
       4. Swap [[chart:xxx]] placeholders for an opaque sentinel so the
          markdown parser carries them through as plain text
       4. Render via markdown-it-py (gfm-like, no linkify)
@@ -732,7 +734,8 @@ def md_body_to_html(md: str) -> str:
     md_text = _EXHIBIT_BLOCK_RE.sub(lambda m: _exhibit_to_sentinel(m.group(1)), md or "")
     md_text = _strip_machine_ids(md_text)
     md_text = _strip_orphan_emphasis(md_text)
-    md_text = _strip_bilingual_quotes(md_text)
+    if strip_bilingual_quotes:
+        md_text = _strip_bilingual_quotes(md_text)
     if not md_text:
         return ""
 
@@ -807,7 +810,7 @@ def md_to_sections(md: str, *, collapse_personal_appendix: bool = True) -> List[
         return []
     sections = []
     splits = re.split(r"^## ", md, flags=re.MULTILINE)[1:]
-    personal = md.startswith(("# 个人决策推演：", "# Personal decision:"))
+    personal = md.startswith(_PERSONAL_REPORT_PREFIXES)
     for i, block in enumerate(splits):
         heading = block.split("\n", 1)[0].strip()
         body_md = "\n".join(block.split("\n")[1:]).strip()
@@ -828,13 +831,13 @@ def md_to_sections(md: str, *, collapse_personal_appendix: bool = True) -> List[
                    if appendix and collapse_personal_appendix else None)
         if details:
             body = (
-                md_body_to_html(body_md[:details.start()].strip())
+                md_body_to_html(body_md[:details.start()].strip(), strip_bilingual_quotes=False)
                 + f'<details class="report-calculation"><summary>{escape(details[1])}</summary>\n'
-                + md_body_to_html(body_md[details.end():].strip())
+                + md_body_to_html(body_md[details.end():].strip(), strip_bilingual_quotes=False)
                 + '</details>\n'
             )
         else:
-            body = md_body_to_html(body_md)
+            body = md_body_to_html(body_md, strip_bilingual_quotes=not personal)
         if collapse_personal_appendix and appendix:
             sections[-1]["body"] += (
                 f'<details class="report-appendix"><summary>{escape(heading)}</summary>\n'
@@ -967,7 +970,9 @@ def build_report_payload(*, report_md: str, requirement: str = "",
         "model": "Multi-Agent Consulting Analysis × Loka World Model",
         "title": title,
         "subtitle": summary or (requirement or "")[:140],
-        "abstract": md_body_to_html(abstract),
+        "abstract": md_body_to_html(
+            abstract, strip_bilingual_quotes=not report_md.startswith(_PERSONAL_REPORT_PREFIXES),
+        ),
         "sections": sections,
         "references": references,
         "risks": extract_risks(report_md),
