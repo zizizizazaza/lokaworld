@@ -864,6 +864,32 @@ def build_sandbox_report(
         f"个人决策推演：{spec['title']}"
         if zh else f"Personal decision: {spec['title']}"
     )
+
+    try:
+        from . import narrative_writer as _nw
+    except ImportError:
+        import narrative_writer as _nw  # type: ignore
+    narr = _nw.synthesize_narrative(
+        "sandbox",
+        question,
+        {
+            "submode": sub,
+            "rounds": spec["rounds"],
+            "round_unit": ru,
+            "currency": cur,
+            "kpis": kpis,
+            "scorecard": scorecard,
+            "round_snapshots": [
+                {"round": h["round"], "metrics": h["metrics"],
+                 "moves": [{"name": m["name"], "action": m["action"], "rationale": m["rationale"]} for m in (h.get("moves") or [])]}
+                for h in history
+            ],
+            "limitations": spec.get("limitations") or [],
+        },
+        complete_fn,
+        lang=lang,
+    )
+
     lines: List[str] = [f"# {title}", ""]
 
     # ── 1. 结论 (matches Personal Decision Section 1 — never place content before ## 1.) ──
@@ -925,11 +951,17 @@ def build_sandbox_report(
                 f"peaking on {ru} **{kpis['peak_round']}** with final sentiment **{kpis['final_sentiment']:+.2f}**."
             )
     lines.append("")
+    if narr.get("sec1_prose"):
+        lines.append(narr["sec1_prose"])
+        lines.append("")
 
     # ── 2. 逐轮怎么演变 (matches Personal Decision Section 2) ──
     cats = [f"{ru}{h['round']}" if zh else f"{ru[0]}{h['round']}" for h in history]
     lines.append("## 2. 逐轮怎么演变" if zh else "## 2. How it evolves round by round")
     lines.append("")
+    if narr.get("sec2_prose"):
+        lines.append(narr["sec2_prose"])
+        lines.append("")
 
     if sub == "game":
         share_series = [
@@ -959,6 +991,9 @@ def build_sandbox_report(
 
         lines.append("## 3. 最终格局差在哪" if zh else "## 3. Final Actor Scorecard")
         lines.append("")
+        if narr.get("sec3_prose"):
+            lines.append(narr["sec3_prose"])
+            lines.append("")
         if zh:
             lines.append("| 参与方 | 初始份额 | 最终份额 | 份额变化 | 末轮定价 | 累计利润 | 剩余现金流 |")
             lines.append("|---|---:|---:|---:|---:|---:|---:|")
@@ -1003,6 +1038,9 @@ def build_sandbox_report(
 
         lines.append("## 3. 最终格局差在哪（供需出清汇总）" if zh else "## 3. Market Clearing Summary")
         lines.append("")
+        if narr.get("sec3_prose"):
+            lines.append(narr["sec3_prose"])
+            lines.append("")
         lines.append("| 指标 | 数值 |" if zh else "| Metric | Value |")
         lines.append("|---|---:|")
         lines.append(f"| {'最终出清价' if zh else 'Final clearing price'} | {_fmt_num(kpis['final_clearing_price'], cur, True)} |")
@@ -1035,6 +1073,9 @@ def build_sandbox_report(
 
         lines.append("## 3. 最终格局差在哪（传播扩散汇总）" if zh else "## 3. Diffusion Summary")
         lines.append("")
+        if narr.get("sec3_prose"):
+            lines.append(narr["sec3_prose"])
+            lines.append("")
         lines.append("| 指标 | 数值 |" if zh else "| Metric | Value |")
         lines.append("|---|---:|")
         lines.append(f"| {'网络总节点数' if zh else 'Population'} | {spec['network_params']['population']:,} |")
@@ -1046,6 +1087,9 @@ def build_sandbox_report(
     # ── 4. 现实里的摩擦与关键回合复盘 (matches Personal Decision Section 4) ──
     lines.append("## 4. 现实里的摩擦与关键回合复盘" if zh else "## 4. Real-world friction & turning points")
     lines.append("")
+    if narr.get("sec4_prose"):
+        lines.append(narr["sec4_prose"])
+        lines.append("")
     shown = 0
     for h in history[1:]:
         mvs = h.get("moves") or []
@@ -1060,6 +1104,9 @@ def build_sandbox_report(
     # ── 5. 做决定前，先核实什么 (matches Personal Decision Section 5) ──
     lines.append("## 5. 做决定前，先核实什么" if zh else "## 5. Before you decide")
     lines.append("")
+    if narr.get("sec5_prose"):
+        lines.append(narr["sec5_prose"])
+        lines.append("")
     for lim in spec.get("limitations") or []:
         lines.append(f"- {lim}")
     lines.append("")

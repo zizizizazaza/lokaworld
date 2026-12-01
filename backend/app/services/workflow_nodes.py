@@ -3104,7 +3104,7 @@ def handle_decision_report(ctx: NodeContext, node: WorkflowNode) -> None:
         rec = None
     ctx.emit(node.id, 10, "Writing the decision report")
     rep = rv.build_any_report(ctx.requirement, intake, world, info, rec, res,
-                              complete_fn=_personal_llm(3000, 0.5))
+                              complete_fn=_personal_llm(3800, 0.45))
     if rec:
         ctx.save(p2.F_AGENTS, rec)            # storyline narratives added by the report
     md = rep["markdown"]

@@ -115,3 +115,28 @@ def test_sandbox_engine_all_three_submodes_end_to_end():
         assert "[[exhibit]]" in md
         assert '"type": "timeseries"' in md
         assert "## 附录" in md
+
+
+def test_grounded_narrative_writer_enriches_all_5_sections():
+    def fake_writer(sys_p: str, user_p: str) -> str:
+        return json.dumps({
+            "sec1_prose": "第一段深度结论解读：份额与利润的背离揭示了补贴战的边际收益递减规律。",
+            "sec2_prose": "第二章演化分析：前期激进补贴迅速拉升了订单转移速度。",
+            "sec3_prose": "第三章终局深读：守住毛利带的一方在现金流安全垫上占据明显优势。",
+            "sec4_prose": "第四章摩擦复盘：当现金流承压后，双方均难以维持无限期补贴。",
+            "sec5_prose": "- **设定止损线**：在补贴战前明确单单毛利底线。",
+        }, ensure_ascii=False)
+
+    q = "模拟两家外卖平台打补贴价格战，每轮各自决定降价或观望，6轮后份额和利润怎么变？"
+    intake = p2.resolve_intake(q, card=None, complete_fn=None)
+    info = p2.build_inputs(q, intake, world={})
+    rec = p2.run_agent_layer(q, intake, {}, info, complete_fn=None)
+    res = p2.run_any_engine(intake, info, eval_rec=rec)
+    rep = rv.build_any_report(q, intake, {}, info, rec, res, complete_fn=fake_writer)
+    md = rep["markdown"]
+    assert "第一段深度结论解读" in md
+    assert "第二章演化分析" in md
+    assert "第三章终局深读" in md
+    assert "第四章摩擦复盘" in md
+    assert "设定止损线" in md
+

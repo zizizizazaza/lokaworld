@@ -767,6 +767,44 @@ def build_survey_report(
         f"个人决策推演：{spec['title']}"
         if zh else f"Personal decision: {spec['title']}"
     )
+
+    try:
+        from . import narrative_writer as _nw
+    except ImportError:
+        import narrative_writer as _nw  # type: ignore
+    narr = _nw.synthesize_narrative(
+        "survey",
+        question,
+        {
+            "product_or_topic": spec["product_or_topic"],
+            "target_population": spec["target_population"],
+            "currency": cur,
+            "base_price": spec.get("base_price"),
+            "overall": {
+                "n": ov["n"], "llm_ok": ov["llm_ok"],
+                "intent_rate_pct": round(ov["intent_rate"] * 100, 1),
+                "strong_intent_rate_pct": round(ov["strong_intent_rate"] * 100, 1),
+                "mean_score": round(ov["mean_score"], 2),
+                "median_wtp": ov.get("median_wtp"), "mean_wtp": round(ov["mean_wtp"], 1) if ov.get("mean_wtp") is not None else None,
+            },
+            "segments": [
+                {"label": s["label"], "n": s["n"], "intent_rate_pct": round(s["intent_rate"] * 100, 1),
+                 "mean_score": round(s["mean_score"], 2), "median_wtp": s.get("median_wtp"), "top_concern": s["top_concern"]}
+                for s in segs
+            ],
+            "price_curve": [
+                {"price": p["price"], "demand_rate_pct": round(p["demand_rate"] * 100, 1), "rev_per_100": p["rev_per_100"]}
+                for p in pcurve
+            ],
+            "optimal_price": opt_p,
+            "top_concerns": [{"label": c["label"], "share_pct": round(c["share"] * 100, 1)} for c in (results.get("concerns") or [])[:5]],
+            "top_appeals": [{"label": a["label"], "share_pct": round(a["share"] * 100, 1)} for a in (results.get("appeals") or [])[:4]],
+            "sample_quotes": [{"segment": q["segment"], "intent": q["intent"], "wtp": q.get("wtp"), "quote": q["quote"]} for q in (results.get("quotes") or [])[:6]],
+        },
+        complete_fn,
+        lang=lang,
+    )
+
     lines: List[str] = [f"# {title}", ""]
 
     # ── 1. 结论 (matches Personal Decision Section 1 — never place content before ## 1.) ──
@@ -818,10 +856,16 @@ def build_survey_report(
         if top_concern:
             lines.append(f"- **Top objection**: **{top_concern['label']}** ({_pct(top_concern['share'])} of respondents).")
     lines.append("")
+    if narr.get("sec1_prose"):
+        lines.append(narr["sec1_prose"])
+        lines.append("")
 
     # ── 2. 各维度差在哪 (matches Personal Decision Section 2) ──
     lines.append("## 2. 各人群差在哪" if zh else "## 2. How audience segments compare")
     lines.append("")
+    if narr.get("sec2_prose"):
+        lines.append(narr["sec2_prose"])
+        lines.append("")
     if zh:
         lines.append("| 人群细分 | 样本数 | 购买/支持意愿率 | 意愿均分 | 中位愿付价 (WTP) | 首要顾虑 |")
         lines.append("|---|---:|---:|---:|---:|---|")
@@ -853,6 +897,9 @@ def build_survey_report(
     if pcurve:
         lines.append("## 3. 什么定价最划算（价格弹性）" if zh else "## 3. Where pricing clears (Price Elasticity)")
         lines.append("")
+        if narr.get("sec3_prose"):
+            lines.append(narr["sec3_prose"])
+            lines.append("")
         if zh:
             lines.append("| 测试定价 | 愿意购买人数 | 需求转化率 | 每百人预期营收 |")
             lines.append("|---:|---:|---:|---:|")
@@ -890,6 +937,9 @@ def build_survey_report(
     # ── 4. 现实里的摩擦与受访者原声 (matches Personal Decision Section 4) ──
     lines.append("## 4. 现实里的摩擦与受访者原声" if zh else "## 4. Real-world friction & respondent quotes")
     lines.append("")
+    if narr.get("sec4_prose"):
+        lines.append(narr["sec4_prose"])
+        lines.append("")
     concerns = results.get("concerns") or []
     appeals = results.get("appeals") or []
     if concerns:
@@ -920,6 +970,9 @@ def build_survey_report(
     # ── 5. 做决定前，先核实什么 (matches Personal Decision Section 5) ──
     lines.append("## 5. 做决定前，先核实什么" if zh else "## 5. Before you decide")
     lines.append("")
+    if narr.get("sec5_prose"):
+        lines.append(narr["sec5_prose"])
+        lines.append("")
     if best_seg:
         lines.append(
             f"- **首发种子人群**：优先瞄准 **{best_seg['label']}**（意愿 {_pct(best_seg['intent_rate'])}），重点放大「{appeals[0]['label'] if appeals else '核心价值'}」。"
