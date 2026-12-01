@@ -934,21 +934,33 @@ def build_survey_report(
         lines.append(f"- **边界说明**：{lim}" if zh else f"- **Limitation**: {lim}")
     lines.append("")
 
-    # ── Appendix ──
+    # ── Appendix (full 5-block audit trail matching Personal Decision & Experiment depth) ──
     lines.append("## 附录" if zh else "## Appendix")
     lines.append("")
+
+    # A1. Protocol & sampling parameters
     lines.append("### 调研设计与抽样口径" if zh else "### Survey Design & Sampling Protocol")
     lines.append("")
     if zh:
         lines.append(f"- **目标抽样框**：{spec['target_population']}")
-        lines.append(f"- **样本规模与完成度**：共生成 {ov['n']:,} 名分层虚拟受访者，其中 **{ov['llm_ok']}/{ov['n']}** 由独立 AI 人设实时作答。")
-        lines.append(f"- **随机种子**：`{plan.get('seed')}`（用于样本画像分配与打乱）")
+        lines.append(
+            f"- **样本规模与完成度**：按细分人群配额分层生成 **{ov['n']:,} 名**虚拟受访者，"
+            f"分 `{plan.get('n_batches', 1)}` 个独立批次并行作答，其中 **{ov['llm_ok']}/{ov['n']}** 人由独立 AI 画像实时回复。"
+        )
+        lines.append(
+            f"- **指标口径**：明确意愿率定义为 Likert 4–5 分占比；"
+            + (f"基准测试定价 `{_fmt_price(spec['base_price'], cur)}`，需求转化率统计 `WTP ≥ 测试价位且意愿 ≥ 3 分` 的受访者占比。" if spec.get("base_price") is not None else "本次调研不涉及具体定价弹性。")
+        )
+        lines.append(f"- **随机种子**：`{plan.get('seed')}`（用于样本画像分配与顺序打乱，保证可复现）")
+        lines.append("- **隐私与合规**：全部虚拟受访者姓名与背景均为程序合成，不涉及任何真实个人隐私数据。")
     else:
         lines.append(f"- **Sampling frame**: {spec['target_population']}")
-        lines.append(f"- **Completion**: {ov['llm_ok']}/{ov['n']} live AI persona responses.")
+        lines.append(f"- **Completion**: **{ov['llm_ok']}/{ov['n']}** live AI persona responses across `{plan.get('n_batches', 1)}` batches.")
         lines.append(f"- **Seed**: `{plan.get('seed')}`")
+        lines.append("- **Synthetic only**: All respondent names and profiles are synthetic.")
     lines.append("")
 
+    # A2. Segment quotas
     lines.append("### 人群配额与画像设定" if zh else "### Segment Quotas & Persona Definitions")
     lines.append("")
     lines.append("| 细分人群 | 配额占比 | 年龄段 | 收入特征 | 价格敏感度 | 行为画像 |" if zh else "| Segment | Quota | Age | Income | Price Sens. | Profile |")
@@ -957,9 +969,40 @@ def build_survey_report(
         lines.append(f"| {s['label']} | {_pct(s['share'])} | {s['age_band']} | {s['income_band']} | {s['price_sensitivity']:.2f} | {s['trait']} |")
     lines.append("")
 
+    # A3. Full Likert 1-5 & objections/appeals frequency table
+    lines.append("### 完整意愿评分分布与顾虑/卖点频次" if zh else "### Complete Likert Distribution & Objection Frequencies")
+    lines.append("")
+    dist = ov.get("intent_dist") or {}
+    lines.append("| 意愿评分 | 受访人数 | 占比 |" if zh else "| Intent Score | Count | Share |")
+    lines.append("|---|---:|---:|")
+    score_labels_zh = {"1": "1分（绝不考虑）", "2": "2分（不太可能）", "3": "3分（中立观望）", "4": "4分（比较愿意）", "5": "5分（非常愿意）"}
+    for k in ("5", "4", "3", "2", "1"):
+        cnt = int(dist.get(k, 0))
+        lbl = score_labels_zh[k] if zh else f"Score {k}"
+        lines.append(f"| {lbl} | {cnt} | {_pct(cnt / max(1, ov['n']))} |")
+    lines.append("")
+    if concerns:
+        lines.append("| 核心顾虑 | 提及人数 | 占比 |" if zh else "| Primary Objection | Count | Share |")
+        lines.append("|---|---:|---:|")
+        for c in concerns:
+            lines.append(f"| {c['label']} | {c['count']} | {_pct(c['share'])} |")
+        lines.append("")
+
+    # A4. Sample synthetic respondent persona cards
+    resps = plan.get("respondents") or []
+    if resps:
+        step = max(1, len(resps) // 6)
+        samples = resps[::step][:6]
+        lines.append("### 虚拟受访者画像卡片抽样" if zh else "### Sample Synthetic Respondent Cards")
+        lines.append("")
+        for r in samples:
+            lines.append(f"- `#{r['id']}` {r['card_line']}（价格敏感度 `{r['price_sensitivity']}`）" if zh else f"- `#{r['id']}` {r['card_line']} (price_sensitivity=`{r['price_sensitivity']}`)")
+        lines.append("")
+
+    # A5. Sample respondent logs
     logs = results.get("sample_logs") or []
     if logs:
-        lines.append(f"### 虚拟受访者作答抽样（前 {min(15, len(logs))} / {ov['n']} 人）" if zh else f"### Sample Respondent Logs (First {min(15, len(logs))} / {ov['n']})")
+        lines.append(f"### 虚拟受访者作答日志抽样（前 {min(15, len(logs))} / {ov['n']} 人）" if zh else f"### Sample Respondent Logs (First {min(15, len(logs))} / {ov['n']})")
         lines.append("")
         lines.append("| 编号 | 姓名 | 人群细分 | 意愿分 | WTP | 首要顾虑 | 原声反馈 |" if zh else "| ID | Name | Segment | Intent | WTP | Concern | Quote |")
         lines.append("|---:|---|---|---:|---:|---|---|")
