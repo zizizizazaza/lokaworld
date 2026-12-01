@@ -1078,7 +1078,7 @@ def build_sandbox_report(
         trail = scorecard[-1] if len(scorecard) > 1 else None
         if zh:
             lines.append(
-                f"这是一次多轮动态博弈沙盘模拟，不是对现实的精确预测。经过 **{spec['rounds']} {ru}**多方动态出招与 Python 严格结算"
+                f"经过 **{spec['rounds']} {ru}**多方动态出招与 Python 严格结算"
                 f"（其中 AI 实时决策 **{kpis['llm_ok_rounds']}/{spec['rounds']}** {ru}），**{lead['name']}** 最终以 **{_pct(lead['final_share'])}** "
                 f"的市场份额领先（较初始 {'+' if lead['share_delta'] >= 0 else ''}{lead['share_delta'] * 100:.1f}pp），"
                 f"累计利润 **{_fmt_num(lead['cum_profit'], cur, True)}**；全行业累计利润为 **{_fmt_num(kpis['total_industry_profit'], cur, True)}**。"
@@ -1092,14 +1092,13 @@ def build_sandbox_report(
                 lines.append(f"- **份额与利润** · 末轮份额最高的是 **{lead['name']}**，累计利润最高的是 **{most_prof['name']}**（**{_fmt_num(most_prof['cum_profit'], cur, True)}**）。")
         else:
             lines.append(
-                f"This is a multi-round interactive game simulation, not a real-world forecast. "
                 f"After **{spec['rounds']} {ru}s** (**{kpis['llm_ok_rounds']}/{spec['rounds']}** live AI rounds), "
                 f"**{lead['name']}** finishes ahead with **{_pct(lead['final_share'])}** share and **{_fmt_num(lead['cum_profit'], cur, True)}** cumulative profit."
             )
     elif sub == "market":
         if zh:
             lines.append(
-                f"这是一次稀缺资源撮合与出清沙盘模拟，不是对现实的精确预测。经过 **{spec['rounds']} {ru}**供需撮合"
+                f"经过 **{spec['rounds']} {ru}**供需撮合与出清结算"
                 f"（供给 {spec['market_params']['supply_units']} 单位 × 需求 {spec['market_params']['demand_agents']} 人），"
                 f"最终成交均价收敛至 **{_fmt_num(kpis['final_clearing_price'], cur, True)}**（峰值 {_fmt_num(kpis['peak_clearing_price'], cur, True)}），"
                 f"平均供给成交率 **{_pct(kpis['avg_fill_rate'])}**，末轮未满足排队需求 **{kpis['final_unmet']}** 人。"
@@ -1115,8 +1114,8 @@ def build_sandbox_report(
     else:
         if zh:
             lines.append(
-                f"这是一次社交网络传播沙盘模拟，不是对现实的精确预测。在 **{spec['network_params']['population']:,} 节点**"
-                f"（含 {spec['network_params']['kol_count']} 个核心 KOL）网络中推演 **{spec['rounds']} {ru}**，"
+                f"在 **{spec['network_params']['population']:,} 节点**"
+                f"（含 {spec['network_params']['kol_count']} 个核心 KOL）社交网络中推演 **{spec['rounds']} {ru}**，"
                 f"累计触达 **{kpis['final_reach']:,} 人（{_pct(kpis['final_reach_rate'])}）**，扩散峰值出现在第 **{kpis['peak_round']} {ru}**（单{ru}新增 {kpis['peak_new_exposed']} 人），"
                 f"末期整体情绪指数 **{kpis['final_sentiment']:+.2f}**（负面情绪占比 {_pct(kpis['final_negative_share'])}）。"
             )

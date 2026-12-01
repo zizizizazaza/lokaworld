@@ -2108,15 +2108,17 @@ export function createStudio(onExit, onProfile) {
         + Array.from({ length: 5 }, (_, i) => `<div class="${NS}-nav-skel" style="width:${88 - (i % 3) * 14}%"></div>`).join('');
       return;
     }
+    const _navTitle = (t) => String(t || '').replace(/^(?:个人决策推演[：:]\s*|Personal decision:\s*)/i, '').trim() || String(t || '');
     const rowHtml = (s) => {
       const on = state.activeSession === s.id ? ' is-on' : '';
+      const label = _navTitle(s.title);
       // The in-flight entry pulses and has no row menu (nothing to pin,
       // rename or delete until it becomes a real project on completion).
       const inner = s.running
-        ? `<b>${_esc(s.title)}</b><span class="${NS}-nav-live" title="Running"></span>`
+        ? `<b>${_esc(label)}</b><span class="${NS}-nav-live" title="Running"></span>`
         : s.id === renamingId
-          ? `<input class="${NS}-nav-rename" value="${_esc(s.title)}" data-rename="${s.id}">`
-          : `<b>${_esc(s.title)}</b><button type="button" class="${NS}-nav-more" data-more="${s.id}" aria-label="More">${_dots}</button>`;
+          ? `<input class="${NS}-nav-rename" value="${_esc(label)}" data-rename="${s.id}">`
+          : `<b>${_esc(label)}</b><button type="button" class="${NS}-nav-more" data-more="${s.id}" aria-label="More">${_dots}</button>`;
       return `<div class="${NS}-nav-item${on}" data-session="${s.id}" role="button" tabindex="0">${inner}</div>`;
     };
     const group = (label, arr) => (arr.length ? `<div class="${NS}-nav-lbl">${label}</div>${arr.map(rowHtml).join('')}` : '');

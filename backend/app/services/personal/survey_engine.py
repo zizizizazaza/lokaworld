@@ -933,13 +933,12 @@ def build_survey_report(
     lines.append("")
     if zh:
         verdict = (
-            f"这是一次合成受众调研模拟，不是对真实大盘的精确预测。本次按目标人群配额分层抽样 **{ov['n']:,} 名**虚拟受访者"
+            f"本次按目标人群配额分层抽样 **{ov['n']:,} 名**虚拟受访者"
             f"（其中 **{ov['llm_ok']}/{ov['n']}** 人由独立 AI 画像实时作答），总体明确购买/支持意愿（4–5分）为 **{_pct(ov['intent_rate'])}**"
             f"（综合均分 **{ov['mean_score']:.2f}/5.0**）。以下所有统计均由虚拟样本回复直接计算，未做编造。"
         )
     else:
         verdict = (
-            f"This is a synthetic audience survey simulation, not a real-world forecast. "
             f"Across **{ov['n']:,} stratified synthetic respondents** (**{ov['llm_ok']}/{ov['n']}** live AI persona responses), "
             f"overall positive purchase/support intent (4–5/5) is **{_pct(ov['intent_rate'])}** (mean **{ov['mean_score']:.2f}/5.0**)."
         )
