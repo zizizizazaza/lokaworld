@@ -375,13 +375,19 @@ def workflow_analyze_personal():
         return gated
     body = request.get_json(silent=True) or {}
     question = (body.get("question") or "").strip()
+    force_mode = (body.get("force_mode") or "").strip() or None
+    force_submode = (body.get("force_submode") or "").strip() or None
     if not question:
         return jsonify({"success": False, "error": "question is required"}), 400
     try:
         from ..services.personal import decision_model as _dm
         from ..services.llm_adapter import complete as _complete
         info = _dm.analyze(
-            question, lambda s, u: _complete(s, u, temperature=0.1, max_tokens=2800))
+            question,
+            lambda s, u: _complete(s, u, temperature=0.1, max_tokens=2800),
+            force_mode=force_mode,
+            force_submode=force_submode,
+        )
         return jsonify({"success": True, "data": info})
     except Exception as e:  # noqa: BLE001
         logger.error(f"analyze-personal failed: {e}", exc_info=True)

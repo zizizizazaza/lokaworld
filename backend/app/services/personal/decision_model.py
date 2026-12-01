@@ -883,15 +883,37 @@ def safety_message(lang: str, category: Optional[str]) -> str:
             "you can call or text 988 (Suicide & Crisis Lifeline).")
 
 
-def analyze(question: str, complete_fn: Optional[CompleteFn] = None) -> Dict[str, Any]:
-    """Intake for the card. Never raises; on model failure it returns a
-    generic, empty card the user can fill by hand."""
+def analyze(
+    question: str,
+    complete_fn: Optional[CompleteFn] = None,
+    *,
+    force_mode: Optional[str] = None,
+    force_submode: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Intake for the card. Uses the unified semantic router to dispatch across
+    personal ledger, controlled experiment, synthetic survey, and multi-round sandbox.
+    Never raises; on model failure it returns a generic, empty card the user can fill by hand."""
     try:
+        from . import router as _rt
         from . import experiment_engine as _ee
+        from . import survey_engine as _se
+        from . import sandbox_engine as _sb
     except ImportError:
+        import router as _rt  # type: ignore
         import experiment_engine as _ee  # type: ignore
-    if _ee.is_experiment_question(question):
-        return _ee.analyze_experiment(question, complete_fn)
+        import survey_engine as _se  # type: ignore
+        import sandbox_engine as _sb  # type: ignore
+
+    route = _rt.route_question(question, complete_fn, force_mode=force_mode, force_submode=force_submode)
+    mode = route["mode"]
+    if mode == "experiment":
+        card = _ee.analyze_experiment(question, complete_fn)
+        card["router_meta"] = route
+        return card
+    if mode == "survey":
+        return _se.analyze_survey(question, complete_fn, router_meta=route)
+    if mode == "sandbox":
+        return _sb.analyze_sandbox(question, complete_fn, submode_hint=route.get("submode"), router_meta=route)
 
     lang = pf.detect_lang(question)
     if complete_fn is None:
@@ -940,6 +962,7 @@ def analyze(question: str, complete_fn: Optional[CompleteFn] = None) -> Dict[str
     })
     base["answer_requests"] = answer_requests(question, obj.get("answer_requests"), inputs, variants, base["options"])
     _keep_cash_plan(base, obj.get("cash_plan"), question)
+    base["router_meta"] = route
     return base
 
 
@@ -959,7 +982,22 @@ def normalize_card(card: Dict[str, Any], question: str) -> Dict[str, Any]:
             from . import experiment_engine as _ee
         except ImportError:
             import experiment_engine as _ee  # type: ignore
-        return _ee.normalize_experiment_card(card, question)
+        out_e = _ee.normalize_experiment_card(card, question)
+        if card.get("router_meta"):
+            out_e["router_meta"] = card["router_meta"]
+        return out_e
+    if card.get("template") == "survey" or isinstance(card.get("survey"), dict):
+        try:
+            from . import survey_engine as _se
+        except ImportError:
+            import survey_engine as _se  # type: ignore
+        return _se.normalize_survey_card(card, question)
+    if card.get("template") == "sandbox" or isinstance(card.get("sandbox"), dict):
+        try:
+            from . import sandbox_engine as _sb
+        except ImportError:
+            import sandbox_engine as _sb  # type: ignore
+        return _sb.normalize_sandbox_card(card, question)
 
     lang = card.get("lang") or pf.detect_lang(question)
     if card.get("template") == "repeat_attempt" and not card.get("inputs"):

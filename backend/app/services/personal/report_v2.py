@@ -1793,6 +1793,18 @@ def build_any_report(question: str, intake: Dict[str, Any], world: Dict[str, Any
         except ImportError:
             import experiment_engine as _ee  # type: ignore
         return _ee.build_experiment_report(question, intake, world, assm_info.get("plan") or {}, agents_rec, res, complete_fn)
+    if intake["template"] == "survey":
+        try:
+            from . import survey_engine as _se
+        except ImportError:
+            import survey_engine as _se  # type: ignore
+        return _se.build_survey_report(question, intake, world, assm_info.get("plan") or {}, agents_rec, res, complete_fn)
+    if intake["template"] == "sandbox":
+        try:
+            from . import sandbox_engine as _sb
+        except ImportError:
+            import sandbox_engine as _sb  # type: ignore
+        return _sb.build_sandbox_report(question, intake, world, assm_info.get("plan") or {}, agents_rec, res, complete_fn)
     if intake["template"] == "repeat_attempt":
         return build_startup_report(question, intake, world, assm_info, agents_rec, res, complete_fn, use_llm)
     return build_generic_report(question, intake, world, assm_info, agents_rec, res, complete_fn, use_llm)
