@@ -577,9 +577,24 @@ export function personalRunPresentation(P) {
     case 'sandbox': {
       total = D.kpis?.rounds ?? G.rounds ?? record.rounds;
       unit = 'interactive round';
-      stats = [[record.participants.length || undefined, 'participants'], [progress ?? total, 'rounds'],
-        [D.kpis?.llm_ok_rounds ?? G.aiRounds, 'rounds with AI decisions'],
-        [record.activity.length || undefined, 'recorded moves']];
+      const sub = D.submode || P.card?.sandbox?.submode;
+      if (sub === 'market') {
+        const demandN = D.kpis?.demand_agents ?? P.card?.sandbox?.market_params?.demand_agents;
+        const supplyN = D.kpis?.supply_units ?? P.card?.sandbox?.market_params?.supply_units;
+        stats = [[demandN ?? (record.participants.length || undefined), 'virtual buyers'],
+          [supplyN, 'supply units'], [progress ?? total, 'rounds'],
+          [D.kpis?.llm_ok_rounds ?? G.aiRounds, 'AI rounds']];
+      } else if (sub === 'network') {
+        const popN = D.kpis?.population ?? P.card?.sandbox?.network_params?.population;
+        const kolN = D.kpis?.kol_count ?? P.card?.sandbox?.network_params?.kol_count;
+        stats = [[popN ?? (record.participants.length || undefined), 'network nodes'],
+          [kolN, 'KOL hubs'], [progress ?? total, 'rounds'],
+          [D.kpis?.llm_ok_rounds ?? G.aiRounds, 'AI rounds']];
+      } else {
+        stats = [[record.participants.length || undefined, 'participants'], [progress ?? total, 'rounds'],
+          [D.kpis?.llm_ok_rounds ?? G.aiRounds, 'rounds with AI decisions'],
+          [record.activity.length || undefined, 'recorded moves']];
+      }
       break;
     }
     case 'experiment':
