@@ -25,7 +25,7 @@ import {
 import {
   PERSONAL_STAGES, SURVEY_STAGES, PERSONAL_EXAMPLE, PERSONAL_EXAMPLES, PERSONAL_EXAMPLE_CARDS, PERSONAL_CSS, emptyPersonal, personalBlocking,
   personalPayload, variantPresets, personalCardHtml, personalRunHtml, personalFromBundle,
-  normalizeCard, inputParsed, simEstimate, fmtPct, fmtMoney, fmtParam, isSurveyRun, surveyAudience, surveyPanelHtml,
+  normalizeCard, inputParsed, simEstimate, fmtPct, fmtMoney, fmtParam, isSurveyRun, surveyAudience,
 } from './studio_personal.js';
 import { renderInlineChart, CHART_TITLES, hasChartData, renderExhibit } from '../components/inline-charts.js';
 import { buildReportChatPayload, streamReportChat } from '../lib/report_chat.js';
@@ -3215,7 +3215,7 @@ export function createStudio(onExit, onProfile) {
       : `${respondents.toLocaleString()} synthetic respondent${respondents === 1 ? '' : 's'}`;
   }
   function surveyDoneMessage() {
-    return `Survey complete · <strong>${_esc(surveySampleLabel())}</strong>. See the <strong>Audience</strong> and <strong>Responses</strong> tabs for the breakdown and excerpts.`;
+    return `Survey complete · <strong>${_esc(surveySampleLabel())}</strong>. See <strong>Agents</strong> for respondent profiles and <strong>Discussion</strong> for individual answers.`;
   }
   function setSimKind(kind) {
     state.simKind = kind === 'personal' ? 'personal' : 'economic';
@@ -3902,6 +3902,7 @@ export function createStudio(onExit, onProfile) {
     return _realProfilesPromise;
   }
   function populationAgents() {
+    if (isPersonal() && isSurveyRun(LIVE.personal)) return LIVE.personal.respondentAgents || [];
     // Real run: the Population tab shows the actual spawned agents.
     if (LIVE.active && LIVE.agents.length) return LIVE.agents;
     if (_population) return _population;
@@ -3954,11 +3955,23 @@ export function createStudio(onExit, onProfile) {
     const parts = n.split(/\s*·\s*/);
     return parts.length > 1 ? parts[parts.length - 1].trim() : n;
   }
+  function agentCardKey(a) {
+    return a.respondent ? a.id : a.name;
+  }
+  function surveyAnswerTags(a) {
+    const { answer, currency } = a.respondent;
+    if (!answer) return [];
+    return [
+      answer.intent == null ? '' : `Intent ${answer.intent}/5`,
+      answer.wtp == null ? '' : `Willing to pay ${fmtMoney(answer.wtp, currency)}`,
+    ].filter(Boolean);
+  }
   function agentProfileHtml(a) {
     // MirrorFace-style card: name + @org handle, a short description, and a few
     // tags (type + focus topics). Demographics (age/gender/MBTI/country) are
     // intentionally dropped — they cluttered the card without adding meaning.
-    const topics = (Array.isArray(a.topics) && a.topics.length) ? a.topics : agentFocus(a);
+    const topics = a.respondent ? surveyAnswerTags(a)
+      : (Array.isArray(a.topics) && a.topics.length) ? a.topics : agentFocus(a);
     const shown = (topics || []).slice(0, 3);
     const extra = Math.max(0, (topics || []).length - shown.length);
     const typeLabel = (a.type || '').trim();
@@ -3969,7 +3982,7 @@ export function createStudio(onExit, onProfile) {
           ${extra ? `<span class="${NS}-agent-more">+${extra}</span>` : ''}
         </div>` : '';
     return `
-      <div class="${NS}-agent ${NS}-agent--link ${a.is_core ? 'is-core' : ''}" data-agent="${_esc(a.name)}" role="button" tabindex="0">
+      <div class="${NS}-agent ${NS}-agent--link ${a.is_core ? 'is-core' : ''}" data-agent="${_esc(agentCardKey(a))}" role="button" tabindex="0">
         <div class="${NS}-agent-top">
           <span class="${NS}-agent-av" style="--c:${agentColor(a)}"><img src="${AVATAR_URL(a.name)}" alt="" loading="lazy"></span>
           <div class="${NS}-agent-hd">
@@ -4064,6 +4077,7 @@ export function createStudio(onExit, onProfile) {
   function agentModalHtml(a) {
     const facColor = agentColor(a);
     const live = liveOn();
+    const respondent = a.respondent;
     // World-derived agents (type institution/group/public) carry a REAL
     // age/country but their gender ('other') and mbti ('ISTJ') are backend
     // defaults required by the OASIS engine — not data. Show the real
@@ -4076,12 +4090,15 @@ export function createStudio(onExit, onProfile) {
     // Only render cells that carry REAL data — a world-derived agent shows
     // Age + Country and simply omits Gender/MBTI (never generated for them)
     // instead of a grid full of dashes.
-    const grid = [
+    const grid = (respondent ? [
+      ['Age band', respondent.ageBand],
+      ['Income band', respondent.incomeBand],
+    ] : [
       ['Age', a.age ? `${a.age}` : ''],
       ['Gender', (live && worldDerived) ? '' : (genderLabel === '—' ? '' : genderLabel)],
       ['Country / Region', a.country || ''],
       ['MBTI', (live && worldDerived) ? '' : (a.mbti || '')],
-    ].filter(([, v]) => v);
+    ]).filter(([, v]) => v);
     // Focus topics: real interested_topics when we have them. Live runs
     // never fall back to the demo chips (they're Fed-scenario filler).
     const topics = (a.topics && a.topics.length) ? a.topics.slice(0, 8) : (live ? [] : agentFocus(a));
@@ -4098,7 +4115,19 @@ export function createStudio(onExit, onProfile) {
     // profile fetch is in flight a quiet loading note upgrades in place.
     let detailHtml;
     const rp = a.persona ? parseRolePersona(a.persona) : null;
-    if (rp) {
+    if (respondent) {
+      const answer = respondent.answer;
+      const details = answer ? [
+        ...surveyAnswerTags(a),
+        answer.concern && `Main concern · ${answer.concern}`,
+        answer.appeal && `Main appeal · ${answer.appeal}`,
+        answer.llm_ok === false && 'Rule-based answer',
+      ].filter(Boolean) : [];
+      detailHtml = answer ? `
+        <div class="${NS}-pm-sec-t">Survey response</div>
+        ${answer.quote ? `<div class="${NS}-pm-persona">${_esc(answer.quote)}</div>` : ''}
+        ${details.length ? `<p class="${NS}-pm-role">${_esc(details.join(' · '))}</p>` : ''}` : '';
+    } else if (rp) {
       const cards = [
         rp.objective && { t: 'Objective', d: 'What this role pursues on this topic', body: rp.objective },
         rp.constraint && { t: 'Constraint', d: 'What limits its actions', body: rp.constraint },
@@ -4150,16 +4179,16 @@ export function createStudio(onExit, onProfile) {
       ${grid.length ? `<div class="${NS}-pm-grid">
         ${grid.map(([k, v]) => `<div class="${NS}-pm-cell"><div class="${NS}-pm-cell-k">${_esc(k)}</div><div class="${NS}-pm-cell-v">${_esc(v)}</div></div>`).join('')}
       </div>` : ''}
-      <div class="${NS}-pm-sec-t">Bio</div>
-      <div class="${NS}-pm-bio">${_esc(a.bio || '—')}</div>
+      ${a.bio || !respondent ? `<div class="${NS}-pm-sec-t">${respondent ? 'Profile notes' : 'Bio'}</div>
+      <div class="${NS}-pm-bio">${_esc(a.bio || '—')}</div>` : ''}
       ${topicsHtml}
       ${detailHtml}
       </div>`;
   }
   let pmEl = null;
   let pmReturnFocus = null;   // element to restore focus to when the modal closes
-  function openAgentModal(name) {
-    const a = populationAgents().find((x) => x.name === name);
+  function openAgentModal(key) {
+    const a = populationAgents().find((x) => agentCardKey(x) === key);
     if (!a) return;
     if (!pmEl) {
       pmEl = document.createElement('div');
@@ -4171,16 +4200,16 @@ export function createStudio(onExit, onProfile) {
     // keyboard/screen-reader user lands inside it (aria-modal was declared but
     // focus never entered — Tab used to walk the page behind the modal).
     pmReturnFocus = document.activeElement;
-    pmEl.dataset.agent = name;
+    pmEl.dataset.agent = key;
     pmEl.innerHTML = `<div class="${NS}-pm" role="dialog" aria-modal="true" tabindex="-1">${agentModalHtml(a)}</div>`;
     pmEl.classList.add('is-open');
     try { pmEl.querySelector(`.${NS}-pm`).focus(); } catch (_) { /* noop */ }
     // Real persona not merged yet → fetch and upgrade this modal in place
     // (only if it's still open on the same agent when the data lands).
-    if (liveOn() && !a.persona && !_realProfilesLoaded) {
+    if (liveOn() && !a.respondent && !a.persona && !_realProfilesLoaded) {
       ensureRealProfiles().then((ok) => {
-        if (!ok || !pmEl || !pmEl.classList.contains('is-open') || pmEl.dataset.agent !== name) return;
-        const fresh = populationAgents().find((x) => x.name === name);
+        if (!ok || !pmEl || !pmEl.classList.contains('is-open') || pmEl.dataset.agent !== key) return;
+        const fresh = populationAgents().find((x) => agentCardKey(x) === key);
         if (fresh) pmEl.innerHTML = `<div class="${NS}-pm" role="dialog" aria-modal="true" tabindex="-1">${agentModalHtml(fresh)}</div>`;
       });
     }
@@ -4993,9 +5022,8 @@ export function createStudio(onExit, onProfile) {
     // Personal runs: the step-by-step Run panel plus the agents (Population)
     // and their exchanges (Discussion). No graph / observatory / config —
     // those would fall back to the demo's mock data.
-    const survey = isPersonal() && isSurveyRun(LIVE.personal);
     const t = isPersonal()
-      ? [{ k: 'run', label: 'Run' }, { k: 'population', label: survey ? 'Audience' : 'Agents' }, { k: 'record', label: survey ? 'Responses' : 'Discussion' }]
+      ? [{ k: 'run', label: 'Run' }, { k: 'population', label: 'Agents' }, { k: 'record', label: 'Discussion' }]
       : TABS.slice();
     if (state.reportOpened) t.push({ k: 'report', label: 'Report' });
     return t;
@@ -5117,14 +5145,6 @@ export function createStudio(onExit, onProfile) {
     if (!state.simStarted) return renderScenarioWork();
     if (isPersonal()) {
       if (state.tab === 'report') return renderReportWork();
-      if (isSurveyRun(LIVE.personal) && (state.tab === 'population' || state.tab === 'record')) {
-        teardownKG();
-        work.innerHTML = workHeaderHtml()
-          + surveyPanelHtml(LIVE.personal, state.tab, state.phase === 'report', NS, _esc);
-        wireProgress();
-        wireTabs();
-        return;
-      }
       if (state.tab === 'population') return renderPopulationWork();
       if (state.tab === 'record') return renderRecordWork();
       return renderPersonalRunWork();
@@ -6502,7 +6522,7 @@ export function createStudio(onExit, onProfile) {
       const bundle = await fetchProjectData(pid);
       if (!sessionAlive(tok)) return;   // navigated to another session while loading
       const { graph, hasReport } = applyBundle(bundle, pid);
-      // The live event carries totals only. The saved result adds segment counts and quotes.
+      // The live event carries totals only. Load the saved profiles and their individual answers.
       if (isPersonal() && LIVE.projectId === pid && LIVE.stopped && bundle?.decision?.results?.template === 'survey') {
         const saved = personalFromBundle(bundle.decision);
         LIVE.personal = { ...saved, report: LIVE.personal.report || (hasReport ? {
@@ -6827,6 +6847,7 @@ export function createStudio(onExit, onProfile) {
     const agents = populationAgents();
     if (isPersonal()) {
       const G = LIVE.personal.agents || {};
+      const survey = isSurveyRun(LIVE.personal);
       // Roles (the agent's department) with their headcount — a big run has
       // ~200 agents, so the grid is filterable by role.
       const counts = new Map();
@@ -6834,22 +6855,36 @@ export function createStudio(onExit, onProfile) {
       const roles = [...counts.keys()];
       if (state.agentFilter !== 'all' && !counts.has(state.agentFilter)) state.agentFilter = 'all';
       const list = state.agentFilter === 'all' ? agents : agents.filter((a) => a.faction === state.agentFilter);
+      const allRoles = survey ? 'All segments' : 'All roles';
       const dropdown = roles.length > 1 ? `
         <div class="${NS}-fdrop">
-          <button type="button" class="${NS}-fdrop-btn"><span>${_esc(state.agentFilter === 'all' ? 'All roles' : state.agentFilter)}</span><i class="${NS}-fdrop-chev">⌄</i></button>
+          <button type="button" class="${NS}-fdrop-btn"><span>${_esc(state.agentFilter === 'all' ? allRoles : state.agentFilter)}</span><i class="${NS}-fdrop-chev">⌄</i></button>
           <div class="${NS}-fdrop-menu">
-            <button type="button" class="${NS}-fdrop-opt ${state.agentFilter === 'all' ? 'is-sel' : ''}" data-val="all">All roles · ${agents.length}</button>
+            <button type="button" class="${NS}-fdrop-opt ${state.agentFilter === 'all' ? 'is-sel' : ''}" data-val="all">${allRoles} · ${agents.length}</button>
             ${roles.map((r) => `<button type="button" class="${NS}-fdrop-opt ${state.agentFilter === r ? 'is-sel' : ''}" data-val="${_esc(r)}">${_esc(r)} · ${counts.get(r)}</button>`).join('')}
           </div>
         </div>` : '';
+      const { respondents, segments } = surveyAudience(LIVE.personal);
+      const modelAnswers = LIVE.personal.decision?.overall?.llm_ok;
+      const stats = survey ? [
+        { n: respondents ?? agents.length, label: 'virtual respondents' },
+        { n: segments.length || roles.length, label: 'segments' },
+        ...(modelAnswers == null ? [] : [{ n: modelAnswers, label: 'AI answers' }]),
+        ...(G.calls == null ? [] : [{ n: G.calls, label: 'response batches' }]),
+      ] : [{ n: agents.length, label: 'agents' }, { n: roles.length, label: 'roles' },
+        { n: G.storylines || '—', label: 'storylines' }, { n: G.rounds || G.total || LIVE.totalRounds || '—', label: 'rounds' }];
+      const description = survey ? 'Virtual respondents grouped by audience segment. Each answers the survey from their own profile.'
+        : 'The person and the people and organisations around the decision, grouped by role. Each acts round by round; its choices — not its words — move the model\'s assumptions, and each role counts once however many agents it has.';
+      const empty = survey ? (state.phase === 'report' ? 'No individual profiles are available for this survey.' : 'Profiles appear when the survey responses are saved.')
+        : liveOn() ? '◷ The agents are cast once the decision model is built…' : 'No agents to show.';
       work.innerHTML = workHeaderHtml() + `
         <div class="${NS}-pane">
-          <div class="${NS}-pane-hd"><h2>Agents</h2><p>The person and the people and organisations around the decision, grouped by role. Each acts round by round; its choices — not its words — move the model's assumptions, and each role counts once however many agents it has.</p></div>
-          ${miniStatsHtml([{ n: agents.length, label: 'agents' }, { n: roles.length, label: 'roles' }, { n: G.storylines || '—', label: 'storylines' }, { n: G.rounds || G.total || LIVE.totalRounds || '—', label: 'rounds' }])}
-          ${agents.length ? `<div class="${NS}-pane-sec ${NS}-pane-sec--row"><span>Agents · ${list.length}</span>${dropdown}</div>` : ''}
+          <div class="${NS}-pane-hd"><h2>Agents</h2><p>${_esc(description)}</p></div>
+          ${miniStatsHtml(stats)}
+          ${agents.length ? `<div class="${NS}-pane-sec ${NS}-pane-sec--row"><span>${survey ? 'Respondents' : 'Agents'} · ${list.length}</span>${dropdown}</div>` : ''}
           ${agents.length
             ? `<div class="${NS}-agents ${NS}-agents--pop">${list.map(agentProfileHtml).join('')}</div>`
-            : `<div class="${NS}-empty">${liveOn() ? '◷ The agents are cast once the decision model is built…' : 'No agents to show.'}</div>`}
+            : `<div class="${NS}-empty">${_esc(empty)}</div>`}
         </div>`;
       wireProgress();
       wireTabs();
@@ -6971,10 +7006,9 @@ export function createStudio(onExit, onProfile) {
       + (c.dislike ? item('down', c.dislike, `${NS}-tw-dis`, 'Dislikes') : '')
       + '</div>';
   }
-  // One topic = one self-contained chat card (TOPIC banner → group chat →
-  // SUMMARY). `label` distinguishes topics when a round holds more than one.
-  function discThreadHtml(t, label) {
-    const msgs = topicChat(t);
+  // One feed item can hold a discussion thread or an individual survey response.
+  function discThreadHtml(t) {
+    const msgs = t.surveyResponse ? [] : topicChat(t);
     const chat = msgs.map((m) => `
       <div class="${NS}-cmsg">
         <span class="${NS}-cmsg-av" style="--c:${agentColor(m.agent)}"><img src="${AVATAR_URL(m.agent.name)}" alt="" loading="lazy"></span>
@@ -6987,7 +7021,7 @@ export function createStudio(onExit, onProfile) {
     // engagement into comments / reposts / likes / dislikes, rendered as a
     // Twitter-style action row under the post (replaces the old lumped
     // "N reactions (likes & reposts)" line).
-    const isReal = LIVE.active && LIVE.roundsMap.size;
+    const isReal = !t.surveyResponse && LIVE.active && LIVE.roundsMap.size;
     const twBar = isReal ? twBarHtml(t, msgs.length) : '';
     return `
       <div class="${NS}-dth">
@@ -6996,7 +7030,7 @@ export function createStudio(onExit, onProfile) {
             <span class="${NS}-dm-av" style="--c:${agentColor(t.agent)}"><img src="${AVATAR_URL(t.agent.name)}" alt="" loading="lazy"></span>
             <div class="${NS}-dm-body">
               <div class="${NS}-dm-hd"><b>${_esc(t.agent.name)}</b> <span>@${_esc(facShort(t.agent.faction))}</span>${tsHtml(t.ts)}</div>
-              <div class="${NS}-dm-txt">${_esc(t.topic)}</div>
+              ${t.topic ? `<div class="${NS}-dm-txt">${_esc(t.topic)}</div>` : ''}
             </div>
           </div>
           ${twBar}
@@ -7005,8 +7039,31 @@ export function createStudio(onExit, onProfile) {
         ${t.summary ? `<div class="${NS}-dth-sum"><p>${_esc(t.summary)}</p></div>` : ''}
       </div>`;
   }
+  function renderDiscussionFeed(description, body) {
+    work.innerHTML = workHeaderHtml() + `
+      <div class="${NS}-pane">
+        <div class="${NS}-pane-hd"><h2>Discussion</h2><p>${_esc(description)}</p></div>
+        ${body}
+      </div>`;
+    wireProgress();
+    wireTabs();
+  }
   function renderRecordWork() {
     teardownKG();
+    if (isPersonal() && isSurveyRun(LIVE.personal)) {
+      const { respondents } = surveyAudience(LIVE.personal);
+      const answers = populationAgents().filter((a) => a.respondent.answer);
+      const count = respondents > answers.length && answers.length ? `${answers.length} of ${respondents}` : answers.length;
+      const items = answers.map((a) => discThreadHtml({
+        agent: a,
+        topic: a.respondent.answer.quote,
+        summary: [...surveyAnswerTags(a), a.respondent.answer.llm_ok === false && 'Rule-based answer'].filter(Boolean).join(' · '),
+        surveyResponse: true,
+      })).join('');
+      const empty = state.phase === 'report' ? 'No individual answers are available for this survey.' : 'Individual answers appear when the survey responses are saved.';
+      return renderDiscussionFeed(`Independent survey responses · ${count} ${(respondents ?? answers.length) === 1 ? 'answer' : 'answers'}`,
+        items ? `<div class="${NS}-dths">${items}</div>` : `<div class="${NS}-empty"><p>${_esc(empty)}</p></div>`);
+    }
     const groups = roundGroupsNow();
     // Empty / loading state — a REAL run has no debates until the simulation
     // rounds run (Stage 4). Before that, show a composed empty state instead of
@@ -7025,14 +7082,7 @@ export function createStudio(onExit, onProfile) {
         : `${chatIcon}
            <h3>No debate yet</h3>
            <p>The agents are still being assembled. Their round-by-round debate appears here once the run reaches the <strong>Run the Simulation</strong> stage.</p>`;
-      work.innerHTML = workHeaderHtml() + `
-        <div class="${NS}-pane">
-          <div class="${NS}-pane-hd"><h2>Discussion</h2><p>What the agents debate, round by round.</p></div>
-          <div class="${NS}-empty">${inner}</div>
-        </div>`;
-      wireProgress();
-      wireTabs();
-      return;
+      return renderDiscussionFeed('What the agents debate, round by round.', `<div class="${NS}-empty">${inner}</div>`);
     }
     // Discussion is a single chronological feed (Twitter-style). Rounds are an
     // internal simulation mechanic — not something users think in — so every
@@ -7075,16 +7125,9 @@ export function createStudio(onExit, onProfile) {
       const hour = ts.length >= 2 ? ts.slice(0, 2) : '';
       let sep = '';
       if (hour && hour !== lastHour) { lastHour = hour; sep = `<div class="${NS}-tsep">${hour}:00</div>`; }
-      return sep + discThreadHtml(t, '');
+      return sep + discThreadHtml(t);
     }).join('');
-    const body = `<div class="${NS}-dths">${items}</div>`;
-    work.innerHTML = workHeaderHtml() + `
-      <div class="${NS}-pane">
-        <div class="${NS}-pane-hd"><h2>Discussion</h2><p>What the agents debated · ${parts.join(' · ')}</p></div>
-        ${body}
-      </div>`;
-    wireProgress();
-    wireTabs();
+    renderDiscussionFeed(`What the agents debated · ${parts.join(' · ')}`, `<div class="${NS}-dths">${items}</div>`);
   }
 
   function renderReportWork() {

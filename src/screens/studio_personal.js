@@ -515,42 +515,35 @@ export function surveyAudience(P) {
   };
 }
 
-export function surveyPanelHtml(P, panel, complete, NS, esc) {
-  const audience = panel === 'population';
-  const { respondents, segments } = surveyAudience(P);
-  const quotes = P.decision?.quotes || [];
-  const currency = P.decision?.currency || P.card?.currency || 'USD';
-  let body;
-  if (audience) {
-    const rows = segments.map((segment) => `
-      <tr><td>${esc(segment.label)}</td><td>${esc(segment.n?.toLocaleString() ?? '—')}</td>
-        <td>${esc(segment.share == null ? '—' : fmtPct(segment.share))}</td></tr>`).join('');
-    body = `<div class="${NS}-mstats">
-        <div class="${NS}-mstat"><b>${esc(respondents?.toLocaleString() ?? '—')}</b><span>responses collected</span></div>
-        <div class="${NS}-mstat"><b>${esc(segments.length || '—')}</b><span>audience segments</span></div>
-      </div>
-      ${rows ? `<table class="${NS}-pr-tbl ${NS}-survey-segments"><thead><tr>
-        <th scope="col">Segment</th><th scope="col">Responses</th><th scope="col">${P.decision?.segments ? 'Sample share' : 'Planned share'}</th>
-      </tr></thead><tbody>${rows}</tbody></table>` : ''}`;
-  } else if (quotes.length) {
-    body = `<ul class="${NS}-survey-quotes">${quotes.map((answer) => {
-      const details = [
-        answer.segment,
-        answer.intent == null ? '' : `Intent ${answer.intent}/5`,
-        answer.wtp == null ? '' : `Willing to pay ${fmtMoney(answer.wtp, currency)}`,
-      ].filter(Boolean);
-      return `<li><blockquote>${esc(answer.quote)}</blockquote>${details.length ? `<p>${esc(details.join(' · '))}</p>` : ''}</li>`;
-    }).join('')}</ul>`;
-  } else {
-    body = `<div class="${NS}-empty"><p>${complete
-      ? 'No response excerpts are available for this run.'
-      : 'Response excerpts appear when the survey is complete.'}</p></div>`;
+function surveyRespondentAgents(profiles, answers, results, currency) {
+  const byId = new Map();
+  // Older bundles may only contain the reported sample. Prefer the saved answer for each ID.
+  for (const answer of [...(results.quotes || []), ...(results.sample_logs || []), ...answers]) {
+    if (answer.id == null) continue;
+    const id = String(answer.id);
+    byId.set(id, { ...byId.get(id), ...answer });
   }
-  return `<div class="${NS}-pane">
-      <div class="${NS}-pane-hd"><h2>${audience ? 'Audience' : 'Survey responses'}</h2>
-        <p>${audience ? 'Virtual survey respondents grouped by audience segment.' : 'Selected answers from individual virtual respondents.'}</p></div>
-      ${body}
-    </div>`;
+  const people = new Map(profiles.filter((profile) => profile.id != null)
+    .map((profile) => [String(profile.id), profile]));
+  for (const id of byId.keys()) {
+    if (!people.has(id)) people.set(id, {});
+  }
+  return [...people].map(([id, profile]) => {
+    const answer = byId.get(id);
+    return {
+      id: `survey:${id}`,
+      name: profile.name || answer?.name || `Respondent #${id}`,
+      faction: profile.segment_label || answer?.segment_label || answer?.segment || 'Segment not recorded',
+      type: 'Virtual respondent',
+      bio: profile.trait || answer?.trait,
+      respondent: {
+        ageBand: profile.age_band || answer?.age_band,
+        incomeBand: profile.income_band || answer?.income_band,
+        answer,
+        currency,
+      },
+    };
+  });
 }
 
 // P = { card, world, assumptions, agents, decision, report } — each filled by
@@ -590,7 +583,7 @@ export function personalRunHtml(P, stageIdx, phase, NS, esc) {
   let assm = '';
   const A = P.assumptions;
   if (survey && A) {
-    assm = `<p>The sample is allocated by audience segment. See the <b>Audience</b> tab for the breakdown.</p>`;
+    assm = `<p>The sample is allocated by audience segment. See the <b>Agents</b> tab for the virtual respondent profiles.</p>`;
   } else if (A && A.params) {
     const rows = Object.entries(A.params).map(([k, v]) => {
       const label = startup ? (ASSUMPTION_LABELS[k] || k) : (v.label || k);
@@ -798,8 +791,7 @@ export function personalFromBundle(decision) {
     dec = { template: 'experiment', totals: r.totals || {}, factors: (r.factor_tables || []).map((f) => ({ id: f.factor_id, label: f.label })) };
   } else if (r.template === 'survey') {
     dec = { template: 'survey', overall: r.overall || {}, optimal_price: r.optimal_price,
-      currency: r.spec?.currency || card?.currency, segments: r.segments,
-      quotes: (r.quotes || []).filter((answer) => answer.quote) };
+      currency: r.spec?.currency || card?.currency, segments: r.segments };
     if (ag) agents.respondents = ag.stats?.total_respondents ?? ag.responses?.length;
   } else if (r.template === 'sandbox') {
     dec = { template: 'sandbox', submode: r.submode, kpis: r.kpis || {}, currency: (r.spec || {}).currency || 'CNY' };
@@ -816,17 +808,15 @@ export function personalFromBundle(decision) {
       stop_after: r.stop_after, outcome_mix: r.outcome_mix,
       variants: (r.variants || []).map((v) => ({ key: v.key, label: v.label, p_success: v.p_success })) };
   }
-  return { card, world: decision.world || null, assumptions, agents, decision: dec, report: null };
+  const personal = { card, world: decision.world || null, assumptions, agents, decision: dec, report: null };
+  if (isSurveyRun(personal)) {
+    personal.respondentAgents = surveyRespondentAgents(a?.plan?.respondents || [], ag?.responses || [],
+      r, dec?.currency || card?.currency);
+  }
+  return personal;
 }
 
 export const PERSONAL_CSS = `
-  .st-survey-segments th{text-align:left; font-weight:600; padding:.5rem .3rem; border-bottom:1px solid var(--st-line);}
-  .st-survey-segments th:not(:first-child), .st-survey-segments td:not(:first-child){text-align:right;}
-  .st-survey-segments td{padding:.55rem .3rem; overflow-wrap:anywhere;}
-  .st-survey-quotes{list-style:none; margin:0; padding:0; max-width:70ch;}
-  .st-survey-quotes li{border-top:1px solid var(--st-line); padding:.85rem 0; overflow-wrap:anywhere;}
-  .st-survey-quotes blockquote{margin:0; color:var(--st-ink); font-size:.88rem; line-height:1.55;}
-  .st-survey-quotes p{margin:.35rem 0 0; color:var(--st-mut); font-size:.77rem;}
   .st-pf-router{background:rgba(42,91,215,0.045); border:1px solid rgba(42,91,215,0.18); border-radius:10px; padding:.55rem .7rem; margin-bottom:.7rem; display:flex; flex-direction:column; gap:.4rem;}
   .st-pf-router-top{display:flex; align-items:center; justify-content:space-between; gap:.5rem; font-size:.73rem; color:var(--st-mut);}
   .st-pf-router-top em{font-style:normal; font-size:.71rem; color:var(--st-accent); font-weight:600; background:rgba(42,91,215,0.09); padding:.12rem .45rem; border-radius:999px;}
