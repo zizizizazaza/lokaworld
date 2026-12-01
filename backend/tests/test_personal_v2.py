@@ -669,6 +669,21 @@ def test_generic_run_through_handlers(tmp_path, monkeypatch):
     assert n_ex == md.count("[[exhibit]]") >= 4
 
 
+def test_personal_report_payload_preserves_saved_respondent_quotes():
+    from app.services.data_adapter import build_report_payload
+
+    quote = "199一个月，我得先算算能省多少人工。"
+    body = f'## 4. 受访者原声\n\n- **`#20` 张婷**："{quote}"\n'
+    appendix = f'## 附录\n\n#### 查看计算细节\n\n"{quote}"\n'
+    for title in ("个人决策推演：定价调研", "Personal decision: Pricing survey"):
+        payload = build_report_payload(report_md=f'# {title}\n\n"{quote}"\n\n{body}\n{appendix}')
+        assert quote in payload["abstract"]
+        assert payload["sections"][0]["body"].count(quote) == 2
+
+    consulting = build_report_payload(report_md=f"# Market report\n\n{body}")
+    assert quote not in consulting["sections"][0]["body"]
+
+
 def test_computed_answers_are_rendered_in_the_first_section():
     from app.services.personal import report_v2 as rv
 

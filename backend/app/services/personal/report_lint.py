@@ -232,7 +232,7 @@ def lint_report(md: str, model: Optional[Dict[str, Any]] = None, lang: str = "zh
 
         # ── what the renderer actually shows ──
         if md_body_to_html:
-            out = md_body_to_html(body)
+            out = md_body_to_html(body, strip_bilingual_quotes=False)
             vis = _visible_text(out)
             if "**" in vis or re.search(r"(?<!\*)\*(?!\*)\S[^*\n]{0,40}\*", vis):
                 issues.append(_issue("literal_markup", name, "asterisks shown as text"))
