@@ -35,8 +35,10 @@ CompleteFn = Callable[[str, str], str]
 
 try:
     from . import person_profile as pf
+    from .scenario_record import ScenarioRecord, fmt_metric, interval, report_section
 except ImportError:  # standalone
     import person_profile as pf  # type: ignore
+    from scenario_record import ScenarioRecord, fmt_metric, interval, report_section  # type: ignore
 
 
 # ────────────────────────────────────────── helpers ──
@@ -129,6 +131,7 @@ Return ONLY valid JSON:
     {"id": "a1", "name": "...", "role": "...", "strategy_bias": "aggressive|balanced|defensive",
      "initial_price": 30, "unit_cost": 18, "initial_share": 0.55, "cash_reserve": 500000}
   ],
+  "subsidy_scenario": {"actor_id": "a2", "round": 3, "subsidy_per_order": 0},
   "market_params": {
     "supply_units": 100,
     "demand_agents": 300,
@@ -143,7 +146,10 @@ Return ONLY valid JSON:
     "topic_virality": 0.32
   },
   "limitations": ["...", "..."]
-}"""
+}
+For a game, use subsidy_scenario for the user's requested subsidy what-if. If unspecified,
+compare the original strategy with the challenger setting subsidy to zero from round 3.
+Omit subsidy_scenario for market and network modes."""
 
 
 def _default_sandbox_spec(question: str, lang: str, submode: str) -> Dict[str, Any]:
@@ -258,6 +264,7 @@ def _clean_sandbox_spec(raw: Optional[Dict[str, Any]], question: str, lang: str,
         pass
     if isinstance(raw.get("actors"), list) and len(raw["actors"]) >= 2:
         cleaned_actors = []
+        actor_ids = set()
         for i, a in enumerate(raw["actors"][:4]):
             if not isinstance(a, dict) or not str(a.get("name") or "").strip():
                 continue
@@ -270,8 +277,14 @@ def _clean_sandbox_spec(raw: Optional[Dict[str, Any]], question: str, lang: str,
             bias = str(a.get("strategy_bias") or "balanced").lower()
             if bias not in ("aggressive", "balanced", "defensive"):
                 bias = "balanced"
+            actor_id = str(a.get("id") or f"a{i + 1}").strip()[:16] or f"a{i + 1}"
+            if actor_id in actor_ids:
+                actor_id = f"{actor_id[:12]}_{i + 1}"
+                while actor_id in actor_ids:
+                    actor_id = f"_{actor_id}"
+            actor_ids.add(actor_id)
             cleaned_actors.append({
-                "id": str(a.get("id") or f"a{i + 1}").strip()[:16],
+                "id": actor_id,
                 "name": str(a["name"]).strip()[:30],
                 "role": str(a.get("role") or "").strip()[:120],
                 "strategy_bias": bias,
@@ -327,6 +340,21 @@ def _clean_sandbox_spec(raw: Optional[Dict[str, Any]], question: str, lang: str,
     return spec
 
 
+def _subsidy_scenario(spec, raw, question):
+    raw = raw if isinstance(raw, dict) else {}
+    actors = spec["actors"]
+    default_actor = min(actors, key=lambda a: (a["strategy_bias"] != "aggressive", a["initial_share"]))
+    requested_actor = next((a for a in actors if a["id"] == raw.get("actor_id")), default_actor)
+    default_round = _extract_int(question, [r"第\s*(\d+)\s*轮", r"\bround\s+(\d+)"], 3, 1, spec["rounds"])
+    try:
+        fork_round = int(_clamp(round(float(raw.get("round", default_round))), 1, spec["rounds"]))
+        subsidy = float(raw.get("subsidy_per_order", 0))
+        subsidy = round(_clamp(subsidy, 0, 10000), 2) if math.isfinite(subsidy) else 0.0
+    except (ValueError, TypeError, OverflowError):
+        fork_round, subsidy = default_round, 0.0
+    return {"actor_id": requested_actor["id"], "round": fork_round, "subsidy_per_order": subsidy}
+
+
 def _sandbox_card_from_spec(spec: Dict[str, Any], lang: str, router_meta: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     zh = lang == "zh"
     sub = spec["submode"]
@@ -334,7 +362,17 @@ def _sandbox_card_from_spec(spec: Dict[str, Any], lang: str, router_meta: Option
         {"id": "rounds", "label": f"推演总{spec['round_unit']}数" if zh else f"Total {spec['round_unit']}s",
          "value": spec["rounds"], "unit": "count", "stated": True},
     ]
-    if sub == "market":
+    if sub == "game":
+        scenario = spec.get("subsidy_scenario")
+        if scenario:
+            actor = next(a["name"] for a in spec["actors"] if a["id"] == scenario["actor_id"])
+            inputs += [
+                {"id": "scenario_round", "label": "补贴分支起始轮" if zh else "Subsidy scenario starts at round",
+                 "value": scenario["round"], "unit": "count", "stated": True},
+                {"id": "scenario_subsidy", "label": f"{actor} 分支单笔补贴" if zh else f"{actor} scenario subsidy per order",
+                 "value": scenario["subsidy_per_order"], "unit": "money", "stated": True},
+            ]
+    elif sub == "market":
         mp = spec["market_params"]
         inputs.append({"id": "supply_units", "label": "供给总量" if zh else "Supply units", "value": mp["supply_units"], "unit": "count", "stated": True})
         inputs.append({"id": "demand_agents", "label": "需求方人数" if zh else "Demand agents", "value": mp["demand_agents"], "unit": "count", "stated": True})
@@ -362,7 +400,8 @@ def _sandbox_card_from_spec(spec: Dict[str, Any], lang: str, router_meta: Option
         "weights_confirmed": True,
         "sandbox": spec,
         "router_meta": router_meta or {"mode": "sandbox", "submode": sub, "confidence": 0.9, "source": "router"},
-        "sim": {"agents": len(spec["actors"]), "rounds": spec["rounds"], "storylines": 1, "models": 1},
+        "sim": {"agents": len(spec["actors"]), "rounds": spec["rounds"],
+                "storylines": 2 if spec.get("subsidy_scenario") else 1, "models": 1},
     }
 
 
@@ -382,6 +421,9 @@ def analyze_sandbox(
         except Exception as e:  # noqa: BLE001
             logger.warning(f"sandbox_engine.analyze_sandbox LLM failed: {e}")
     spec = _clean_sandbox_spec(raw, question, lang, submode_hint)
+    if spec["submode"] == "game":
+        scenario = raw.get("subsidy_scenario") if isinstance(raw, dict) else None
+        spec["subsidy_scenario"] = _subsidy_scenario(spec, scenario, question)
     rm = dict(router_meta or {"mode": "sandbox", "confidence": 0.9, "source": "router"})
     rm["submode"] = spec["submode"]
     return _sandbox_card_from_spec(spec, lang, router_meta=rm)
@@ -390,7 +432,9 @@ def analyze_sandbox(
 def normalize_sandbox_card(card: Dict[str, Any], question: str) -> Dict[str, Any]:
     lang = card.get("lang") or pf.detect_lang(question)
     rm = card.get("router_meta") or {}
-    spec = _clean_sandbox_spec(card.get("sandbox"), question, lang, rm.get("submode"))
+    raw = card.get("sandbox") or {}
+    spec = _clean_sandbox_spec(raw, question, lang, rm.get("submode"))
+    scenario = dict(raw.get("subsidy_scenario") or {}) if isinstance(raw, dict) and isinstance(raw.get("subsidy_scenario"), dict) else {}
     for inp in card.get("inputs") or []:
         iid = inp.get("id")
         val = inp.get("value")
@@ -400,8 +444,14 @@ def normalize_sandbox_card(card: Dict[str, Any], question: str) -> Dict[str, Any
             fv = float(val)
         except (TypeError, ValueError):
             continue
+        if not math.isfinite(fv):
+            continue
         if iid == "rounds":
             spec["rounds"] = int(_clamp(round(fv), 5, 16))
+        elif iid == "scenario_round":
+            scenario["round"] = fv
+        elif iid == "scenario_subsidy":
+            scenario["subsidy_per_order"] = fv
         elif iid == "supply_units":
             spec["market_params"]["supply_units"] = int(_clamp(round(fv), 10, 5000))
         elif iid == "demand_agents":
@@ -410,6 +460,8 @@ def normalize_sandbox_card(card: Dict[str, Any], question: str) -> Dict[str, Any
             spec["network_params"]["population"] = int(_clamp(round(fv), 100, 5000))
         elif iid == "kol_count":
             spec["network_params"]["kol_count"] = int(_clamp(round(fv), 3, 50))
+    if spec["submode"] == "game":
+        spec["subsidy_scenario"] = _subsidy_scenario(spec, scenario, question)
     return _sandbox_card_from_spec(spec, lang, router_meta=rm)
 
 
@@ -419,6 +471,8 @@ def build_sandbox_plan(question: str, intake: Dict[str, Any], world: Optional[Di
     lang = intake.get("lang") or pf.detect_lang(question)
     spec = intake["sandbox"]
     sub = spec["submode"]
+    if sub == "game" and not spec.get("subsidy_scenario"):
+        spec = {**spec, "subsidy_scenario": _subsidy_scenario(spec, None, question)}
     seed = _seed_from(question + "|" + sub + "|" + str(spec["rounds"]))
     rng = random.Random(seed)
 
@@ -496,7 +550,8 @@ def _llm_round_decisions(
     if sub == "game":
         schema = (
             '{"moves": [{"id": "a1", "action": "cut_price|subsidize|hold|raise_price", '
-            '"price_delta_pct": -0.15到+0.10, "subsidy_per_order": 0到8, "rationale": "一句简短理由"}]}'
+            '"price_delta_pct": 0, "subsidy_per_order": 0, "rationale": "reason", '
+            '"reply_to_actor_id": "optional prior-round opponent id", "reply": "optional response to their move"}]}'
         )
     elif sub == "market":
         schema = (
@@ -519,6 +574,8 @@ def _llm_round_decisions(
     )
     actors_txt = "\n".join(f"- {a['id']} ({a['name']}): {a['role']} [bias={a.get('strategy_bias', 'balanced')}]" for a in actors)
     user_p = f"Current State:\n{state_summary}\n\nActors:\n{actors_txt}\n\nOutput round {r_idx} moves JSON."
+    if sub == "game":
+        user_p += " If responding to a specific opponent move from the previous round, include that actor's id and your reply."
     try:
         parsed = _parse_json(complete_fn(sys_p, user_p))
         if isinstance(parsed, dict) and isinstance(parsed.get("moves"), list):
@@ -531,6 +588,175 @@ def _llm_round_decisions(
     except Exception as e:  # noqa: BLE001
         logger.warning(f"sandbox round {r_idx} LLM failed: {e}")
     return {}, False
+
+
+def _game_snapshot(actors, round_profit):
+    return {
+        a["id"]: {"name": a["name"], "price": a["price"], "subsidy": a["subsidy"],
+                  "share": a["share"], "round_profit": round_profit.get(a["id"], 0.0),
+                  "cum_profit": a["cumulative_profit"], "cash": a["cash_reserve"]}
+        for a in actors
+    }
+
+
+def _settle_game_round(actors, moves, volume):
+    for actor, move in zip(actors, moves):
+        actor["price"], actor["subsidy"] = move["price"], move["subsidy"]
+    prices = [a["price"] - a["subsidy"] for a in actors]
+    # Center at the lowest effective price to keep exp bounded for large prices.
+    min_price = min(prices)
+    utilities = [math.exp(-0.18 * (price - min_price)) * (0.7 + 0.6 * a["share"])
+                 for price, a in zip(prices, actors)]
+    total = sum(utilities)
+    profit = {}
+    for actor, price, utility in zip(actors, prices, utilities):
+        actor["share"] = round(0.45 * actor["share"] + 0.55 * utility / total, 4)
+        earned = round(volume * actor["share"] * (price - actor["unit_cost"]), 1)
+        actor["cumulative_profit"] = round(actor["cumulative_profit"] + earned, 1)
+        actor["cash_reserve"] = round(actor["cash_reserve"] + earned, 1)
+        profit[actor["id"]] = earned
+    return _game_snapshot(actors, profit)
+
+
+def _fallback_game_move(actor, r, total_r, zh):
+    if actor["cash_reserve"] < 150000:
+        return "raise_price", 0.05, 0.0, "现金流承压，停止补贴并回调定价" if zh else "Cash pressure: stop subsidies and raise price"
+    if actor["strategy_bias"] == "aggressive" and r <= total_r // 2:
+        return "subsidize", -0.04, 2.5, "前期加大补贴抢占市场份额" if zh else "Early-round subsidy push to gain share"
+    if actor["share"] < 0.45:
+        return "cut_price", -0.03, 1.0, "份额偏低，小幅降价防守" if zh else "Defend share with mild price cut"
+    return "hold", 0.01, 0.5, "维持价格带，注重单均利润" if zh else "Hold price band to protect margin"
+
+
+def _game_move(actor, model_move, previous, intervention, r, total_r, zh):
+    dp = subsidy = None
+    if model_move:
+        try:
+            dp = float(model_move.get("price_delta_pct") or 0)
+            subsidy = float(model_move.get("subsidy_per_order") or 0)
+        except (TypeError, ValueError):
+            pass
+    if dp is not None and subsidy is not None and math.isfinite(dp) and math.isfinite(subsidy):
+        action = str(model_move.get("action") or "hold").strip()[:32]
+        rationale = str(model_move.get("rationale") or action).strip()[:200]
+        source = "ai"
+    else:
+        action, dp, subsidy, rationale = _fallback_game_move(actor, r, total_r, zh)
+        source = "rule"
+
+    reply_to = model_move.get("reply_to_actor_id") if source == "ai" else None
+    reply = model_move.get("reply") if source == "ai" else None
+    price = max(actor["unit_cost"] * 0.6, round(actor["price"] * (1 + _clamp(dp, -0.15, 0.12)), 2))
+    subsidy = round(_clamp(subsidy, 0, actor["price"] * 0.35), 2)
+    move = {"id": actor["id"], "name": actor["name"], "action": action, "price": price,
+            "subsidy": subsidy, "rationale": rationale, "source": source}
+    if intervention and actor["id"] == intervention["actor_id"]:
+        move.update(action="set_subsidy", subsidy=intervention["subsidy_per_order"], source="scenario",
+                    rationale="此分支按设定执行单笔补贴。" if zh else "This scenario sets the subsidy per order.")
+    elif isinstance(reply_to, str) and reply_to != actor["id"] and reply_to in previous and isinstance(reply, str) and reply.strip():
+        move.update(reply_to_actor_id=reply_to, reply=reply.strip()[:300])
+    return move
+
+
+def _run_game_path(plan, complete_fn, *, prefix=(), intervention=None, progress=None, cancel_check=None):
+    spec, lang = plan["spec"], plan["lang"]
+    wi = plan["world_init"]
+    actors = [dict(a) for a in wi["actors_state"]]
+    history = list(prefix) or [{"round": 0, "metrics": _game_snapshot(actors, {}), "moves": []}]
+    if prefix:
+        for actor in actors:
+            saved = history[-1]["metrics"][actor["id"]]
+            actor.update(price=saved["price"], subsidy=saved["subsidy"], share=saved["share"],
+                         cash_reserve=saved["cash"], cumulative_profit=saved["cum_profit"])
+    for r in range(history[-1]["round"] + 1, spec["rounds"] + 1):
+        if cancel_check:
+            cancel_check()
+        previous = {move["id"]: move for move in history[-1]["moves"]}
+        lines = []
+        for actor in actors:
+            last = previous.get(actor["id"])
+            lines.append(f"{actor['id']} ({actor['name']}): price={actor['price']:.2f}, subsidy={actor['subsidy']:.2f}, "
+                         f"share={_pct(actor['share'])}, cash={actor['cash_reserve']:.1f}, "
+                         f"previous action={last['action'] if last else 'none'}")
+        if intervention:
+            lines.append(f"Scenario condition: from round {intervention['round']}, "
+                         f"{intervention['actor_id']} must use subsidy {intervention['subsidy_per_order']} per order.")
+        proposals, _ = _llm_round_decisions("game", r, spec["rounds"], "\n".join(lines), actors, complete_fn, lang)
+        moves = [_game_move(a, proposals.get(a["id"]), previous, intervention, r, spec["rounds"], lang == "zh")
+                 for a in actors]
+        history.append({"round": r, "metrics": _settle_game_round(actors, moves, wi["market_volume"]), "moves": moves})
+        if progress:
+            progress(history[-1])
+    return history
+
+
+def _sandbox_record(spec):
+    record = ScenarioRecord()
+    for actor in spec["actors"]:
+        fields = []
+        if spec["submode"] == "game":
+            money = lambda v: _fmt_num(v, spec["currency"], True)
+            fields = [["Starting price", money(actor["initial_price"])],
+                      ["Initial share", _pct(actor["initial_share"])],
+                      ["Cash reserve", money(actor["cash_reserve"])]]
+        record.participant(f"sandbox:{actor['id']}", actor["name"], "Sandbox participant", actor["role"], profile={
+            "fields": fields, "tags": [f"{label} {value}" for label, value in fields],
+            "bioTitle": "Scenario role",
+        })
+    return record
+
+
+def _record_sandbox_path(record, scenario_id, history):
+    previous_posts = {}
+    for step in history[1:]:
+        posted = {}
+        for move in step["moves"]:
+            actor_id = move["id"]
+            ref = {"round": step["round"], "actor_id": actor_id}
+            posted[actor_id] = record.post(
+                scenario_id, step["round"], f"sandbox:{actor_id}", move["rationale"], move["source"],
+                reference=ref,
+            )
+            target = previous_posts.get(move.get("reply_to_actor_id"))
+            if target and move.get("reply"):
+                record.reply(target, step["round"], f"sandbox:{actor_id}", move["reply"], move["source"],
+                             reference=ref)
+        previous_posts = posted
+
+
+def _run_game_scenarios(plan, complete_fn, *, emit, cancel_check):
+    spec = plan["spec"]
+    zh = plan["lang"] == "zh"
+    intervention = spec["subsidy_scenario"]
+    first = intervention["round"]
+    count = spec["rounds"] * 2 - first + 1
+    completed = 0
+
+    def progress(step):
+        nonlocal completed
+        completed += 1
+        if emit:
+            emit("round_progress", {"round": completed, "total": count, "scenario_round": step["round"]})
+
+    history = _run_game_path(plan, complete_fn, progress=progress, cancel_check=cancel_check)
+    alternate = _run_game_path(plan, complete_fn, prefix=history[:first], intervention=intervention,
+                               progress=progress, cancel_check=cancel_check)
+    name = next(a["name"] for a in spec["actors"] if a["id"] == intervention["actor_id"])
+    subsidy = _fmt_num(intervention["subsidy_per_order"], spec["currency"], True)
+    label = (f"第 {first} 轮起 {name} 单笔补贴 {subsidy}" if zh
+             else f"{name} subsidy {subsidy} from round {first}")
+    record = _sandbox_record(spec)
+    record.storyline("baseline", "原策略" if zh else "Original strategy")
+    record.storyline("subsidy", label, parent="baseline", fork_round=first, change=intervention)
+    _record_sandbox_path(record, "baseline", history)
+    _record_sandbox_path(record, "subsidy", alternate)
+    ai_rounds = sum(any(m["source"] == "ai" for m in step["moves"]) for step in history[1:])
+    return {"history": history, "scenario_histories": {"subsidy": alternate},
+            "stats": {"calls": count if complete_fn else 0, "rounds": spec["rounds"],
+                      "failed": sum(not any(m["source"] == "ai" for m in step["moves"])
+                                    for step in history[1:] + alternate[first:]) if complete_fn else 0,
+                      "llm_ok": ai_rounds},
+            **record.payload()}
 
 
 def run_sandbox_rounds(
@@ -554,81 +780,10 @@ def run_sandbox_rounds(
     llm_ok_rounds = 0
 
     if sub == "game":
-        actors = [dict(a) for a in wi["actors_state"]]
-        vol = float(wi["market_volume"])
-        # Record Round 0 initial snapshot
-        history.append({
-            "round": 0,
-            "metrics": {a["id"]: {"name": a["name"], "price": round(a["price"], 2), "subsidy": 0.0,
-                                  "share": round(a["share"], 4), "round_profit": 0.0,
-                                  "cum_profit": 0.0, "cash": round(a["cash_reserve"], 1)} for a in actors},
-            "moves": [],
-        })
-        for r in range(1, total_r + 1):
-            if cancel_check:
-                cancel_check()
-            state_lines = [
-                f"{a['name']}: price={a['price']:.1f}, subsidy={a['subsidy']:.1f}, share={_pct(a['share'])}, "
-                f"cum_profit={a['cumulative_profit']:.0f}, cash={a['cash_reserve']:.0f}"
-                for a in actors
-            ]
-            llm_moves, ok = _llm_round_decisions(sub, r, total_r, "\n".join(state_lines), actors, complete_fn, lang)
-            if ok:
-                llm_ok_rounds += 1
+        run = _run_game_scenarios(plan, complete_fn, emit=emit, cancel_check=cancel_check)
+        return {"template": "sandbox", "submode": sub, **run}
 
-            round_moves = []
-            # 1. Apply each actor's chosen price / subsidy move
-            for a in actors:
-                mv = llm_moves.get(a["id"])
-                if mv:
-                    action = str(mv.get("action") or "hold")
-                    dp = _clamp(float(mv.get("price_delta_pct", 0.0) or 0.0), -0.15, 0.12)
-                    sub_amt = _clamp(float(mv.get("subsidy_per_order", 0.0) or 0.0), 0.0, a["price"] * 0.35)
-                    rat = str(mv.get("rationale") or action).strip()[:100]
-                else:
-                    # Deterministic strategic fallback
-                    if a["cash_reserve"] < 150000:
-                        action, dp, sub_amt = "raise_price", 0.05, 0.0
-                        rat = "现金流承压，停止补贴并回调定价" if zh else "Cash pressure: stop subsidies and raise price"
-                    elif a["strategy_bias"] == "aggressive" and r <= total_r // 2:
-                        action, dp, sub_amt = "subsidize", -0.04, 2.5
-                        rat = "前期加大补贴抢占市场份额" if zh else "Early-round subsidy push to gain share"
-                    elif a["share"] < 0.45:
-                        action, dp, sub_amt = "cut_price", -0.03, 1.0
-                        rat = "份额偏低，小幅降价防守" if zh else "Defend share with mild price cut"
-                    else:
-                        action, dp, sub_amt = "hold", 0.01, 0.5
-                        rat = "维持价格带，注重单均利润" if zh else "Hold price band to protect margin"
-                a["price"] = max(a["unit_cost"] * 0.6, round(a["price"] * (1.0 + dp), 2))
-                a["subsidy"] = round(sub_amt, 2)
-                round_moves.append({"id": a["id"], "name": a["name"], "action": action,
-                                    "price": a["price"], "subsidy": a["subsidy"], "rationale": rat})
-
-            # 2. Exact Logit market share clearing based on effective consumer price (price - subsidy)
-            eff_prices = [a["price"] - a["subsidy"] for a in actors]
-            mean_ep = sum(eff_prices) / len(eff_prices)
-            beta = 0.18  # price sensitivity
-            utils = [math.exp(-beta * (ep - mean_ep)) * (0.7 + 0.6 * a["share"]) for ep, a in zip(eff_prices, actors)]
-            tot_u = sum(utils) or 1.0
-            snap = {}
-            for a, u in zip(actors, utils):
-                new_share = round(0.45 * a["share"] + 0.55 * (u / tot_u), 4)
-                orders = vol * new_share
-                margin = a["price"] - a["subsidy"] - a["unit_cost"]
-                r_profit = round(orders * margin, 1)
-                a["share"] = new_share
-                a["cumulative_profit"] = round(a["cumulative_profit"] + r_profit, 1)
-                a["cash_reserve"] = round(a["cash_reserve"] + r_profit, 1)
-                snap[a["id"]] = {
-                    "name": a["name"], "price": a["price"], "subsidy": a["subsidy"],
-                    "share": new_share, "round_profit": r_profit,
-                    "cum_profit": a["cumulative_profit"], "cash": a["cash_reserve"],
-                }
-            history.append({"round": r, "metrics": snap, "moves": round_moves})
-            if emit:
-                emit("round_progress", {"round": r, "total": total_r})
-
-    elif sub == "market":
+    if sub == "market":
         supply = int(wi["supply_units"])
         buyers = wi["demand_agents"]
         base_p = float(wi["base_price"])
@@ -691,7 +846,7 @@ def run_sandbox_rounds(
                     "fill_rate": fill_rate, "revenue": revenue,
                 },
                 "moves": [{"id": op_id, "name": spec["actors"][0]["name"], "action": action,
-                           "price": clearing_p, "rationale": rat}],
+                           "price": clearing_p, "rationale": rat, "source": "ai" if mv else "rule"}],
             })
             if emit:
                 emit("round_progress", {"round": r, "total": total_r})
@@ -759,23 +914,70 @@ def run_sandbox_rounds(
                     "new_exposed": new_exp, "sentiment": sentiment, "negative_share": neg_share,
                 },
                 "moves": [{"id": pr_id, "name": spec["actors"][0]["name"], "action": action,
-                           "sentiment": sentiment, "rationale": rat}],
+                           "sentiment": sentiment, "rationale": rat, "source": "ai" if mv else "rule"}],
             })
             if emit:
                 emit("round_progress", {"round": r, "total": total_r})
 
+    record = _sandbox_record(spec)
+    record.storyline("baseline", "基准轨迹" if zh else "Baseline trajectory")
+    _record_sandbox_path(record, "baseline", history)
     return {
         "template": "sandbox",
         "submode": sub,
-        "roster": [{"id": a["id"], "name": a["name"], "role": a["role"]} for a in spec["actors"]],
         "history": history,
         "stats": {"calls": total_r, "failed": total_r - llm_ok_rounds, "llm_ok": llm_ok_rounds, "rounds": total_r},
+        **record.payload(),
     }
 
 
 # ────────────────────────────────────────── aggregation ──
 
-def aggregate_sandbox(intake: Dict[str, Any], plan: Dict[str, Any], eval_rec: Dict[str, Any]) -> Dict[str, Any]:
+def _game_scenario_results(plan, eval_rec, *, cancel_check=None):
+    alternate = eval_rec.get("scenario_histories") or {}
+    if not alternate:
+        return {}
+    wi = plan["world_init"]
+    zh = plan["lang"] == "zh"
+    seed, count = plan["seed"] + 521, 200
+    rng = random.Random(seed)
+    volumes = [[wi["market_volume"] * rng.uniform(0.85, 1.15) for _ in range(plan["spec"]["rounds"])]
+               for _ in range(count)]
+    results = []
+    for story in eval_rec["storylines"]:
+        key = story["key"]
+        history = eval_rec["history"] if key == "baseline" else alternate[key]
+        profits = {a["id"]: [] for a in wi["actors_state"]}
+        for demand in volumes:
+            if cancel_check:
+                cancel_check()
+            actors = [dict(a) for a in wi["actors_state"]]
+            for step, volume in zip(history[1:], demand):
+                _settle_game_round(actors, step["moves"], volume)
+            for actor in actors:
+                profits[actor["id"]].append(actor["cumulative_profit"])
+        final = history[-1]["metrics"]
+        metrics = []
+        for actor_id, a in final.items():
+            metrics += [
+                {"label": f"{a['name']} · {'末轮份额' if zh else 'Final share'}", "value": a["share"], "unit": "ratio"},
+                {"label": f"{a['name']} · {'累计利润' if zh else 'Cumulative profit'}", "value": a["cum_profit"],
+                 "unit": "money", "range": interval(profits[actor_id])},
+                {"label": f"{a['name']} · {'期末现金' if zh else 'Final cash'}", "value": a["cash"], "unit": "money"},
+            ]
+        results.append({"key": key, "label": story["label"], "metrics": metrics})
+    return {
+        "scenarios": results,
+        "repetitions": {
+            "count": count, "seed": seed, "unit": "per_scenario",
+            "method": "固定各分支已记录动作，同一组需求扰动用于各分支（每轮基础需求的 85%–115%）。" if zh
+            else "Each scenario replays its recorded moves against the same demand draws (85–115% of base demand per round).",
+        },
+    }
+
+
+def aggregate_sandbox(intake: Dict[str, Any], plan: Dict[str, Any], eval_rec: Dict[str, Any], *,
+                      cancel_check=None) -> Dict[str, Any]:
     spec = plan["spec"]
     sub = spec["submode"]
     lang = plan["lang"]
@@ -836,6 +1038,7 @@ def aggregate_sandbox(intake: Dict[str, Any], plan: Dict[str, Any], eval_rec: Di
         "kpis": summary_kpis,
         "scorecard": scorecard,
         "history": history,
+        **(_game_scenario_results(plan, eval_rec, cancel_check=cancel_check) if sub == "game" else {}),
     }
 
 
@@ -865,31 +1068,6 @@ def build_sandbox_report(
         if zh else f"Personal decision: {spec['title']}"
     )
 
-    try:
-        from . import narrative_writer as _nw
-    except ImportError:
-        import narrative_writer as _nw  # type: ignore
-    narr = _nw.synthesize_narrative(
-        "sandbox",
-        question,
-        {
-            "submode": sub,
-            "rounds": spec["rounds"],
-            "round_unit": ru,
-            "currency": cur,
-            "kpis": kpis,
-            "scorecard": scorecard,
-            "round_snapshots": [
-                {"round": h["round"], "metrics": h["metrics"],
-                 "moves": [{"name": m["name"], "action": m["action"], "rationale": m["rationale"]} for m in (h.get("moves") or [])]}
-                for h in history
-            ],
-            "limitations": spec.get("limitations") or [],
-        },
-        complete_fn,
-        lang=lang,
-    )
-
     lines: List[str] = [f"# {title}", ""]
 
     # ── 1. 结论 (matches Personal Decision Section 1 — never place content before ## 1.) ──
@@ -911,7 +1089,7 @@ def build_sandbox_report(
                 lines.append(f"- **主要对手表现**：**{trail['name']}** 末轮份额 **{_pct(trail['final_share'])}**，累计利润 **{_fmt_num(trail['cum_profit'], cur, True)}**，剩余现金流 {_fmt_num(trail['final_cash'], cur, True)}。")
             most_prof = max(scorecard, key=lambda x: x["cum_profit"])
             if most_prof["id"] != lead["id"]:
-                lines.append(f"- **份额与利润背离**：虽然 **{lead['name']}** 抢下最高份额，但 **{most_prof['name']}** 凭借稳价策略拿到了最高累计利润（**{_fmt_num(most_prof['cum_profit'], cur, True)}**）。")
+                lines.append(f"- **份额与利润** · 末轮份额最高的是 **{lead['name']}**，累计利润最高的是 **{most_prof['name']}**（**{_fmt_num(most_prof['cum_profit'], cur, True)}**）。")
         else:
             lines.append(
                 f"This is a multi-round interactive game simulation, not a real-world forecast. "
@@ -951,17 +1129,13 @@ def build_sandbox_report(
                 f"peaking on {ru} **{kpis['peak_round']}** with final sentiment **{kpis['final_sentiment']:+.2f}**."
             )
     lines.append("")
-    if narr.get("sec1_prose"):
-        lines.append(narr["sec1_prose"])
-        lines.append("")
+    lines.extend(report_section(results, lambda v, unit: fmt_metric(v, unit, lambda x: _fmt_num(x, cur, True)),
+                                question=question, complete_fn=complete_fn))
 
     # ── 2. 逐轮怎么演变 (matches Personal Decision Section 2) ──
     cats = [f"{ru}{h['round']}" if zh else f"{ru[0]}{h['round']}" for h in history]
     lines.append("## 2. 逐轮怎么演变" if zh else "## 2. How it evolves round by round")
     lines.append("")
-    if narr.get("sec2_prose"):
-        lines.append(narr["sec2_prose"])
-        lines.append("")
 
     if sub == "game":
         share_series = [
@@ -991,9 +1165,6 @@ def build_sandbox_report(
 
         lines.append("## 3. 最终格局差在哪" if zh else "## 3. Final Actor Scorecard")
         lines.append("")
-        if narr.get("sec3_prose"):
-            lines.append(narr["sec3_prose"])
-            lines.append("")
         if zh:
             lines.append("| 参与方 | 初始份额 | 最终份额 | 份额变化 | 末轮定价 | 累计利润 | 剩余现金流 |")
             lines.append("|---|---:|---:|---:|---:|---:|---:|")
@@ -1038,9 +1209,6 @@ def build_sandbox_report(
 
         lines.append("## 3. 最终格局差在哪（供需出清汇总）" if zh else "## 3. Market Clearing Summary")
         lines.append("")
-        if narr.get("sec3_prose"):
-            lines.append(narr["sec3_prose"])
-            lines.append("")
         lines.append("| 指标 | 数值 |" if zh else "| Metric | Value |")
         lines.append("|---|---:|")
         lines.append(f"| {'最终出清价' if zh else 'Final clearing price'} | {_fmt_num(kpis['final_clearing_price'], cur, True)} |")
@@ -1073,9 +1241,6 @@ def build_sandbox_report(
 
         lines.append("## 3. 最终格局差在哪（传播扩散汇总）" if zh else "## 3. Diffusion Summary")
         lines.append("")
-        if narr.get("sec3_prose"):
-            lines.append(narr["sec3_prose"])
-            lines.append("")
         lines.append("| 指标 | 数值 |" if zh else "| Metric | Value |")
         lines.append("|---|---:|")
         lines.append(f"| {'网络总节点数' if zh else 'Population'} | {spec['network_params']['population']:,} |")
@@ -1087,9 +1252,12 @@ def build_sandbox_report(
     # ── 4. 现实里的摩擦与关键回合复盘 (matches Personal Decision Section 4) ──
     lines.append("## 4. 现实里的摩擦与关键回合复盘" if zh else "## 4. Real-world friction & turning points")
     lines.append("")
-    if narr.get("sec4_prose"):
-        lines.append(narr["sec4_prose"])
-        lines.append("")
+    if eval_rec and eval_rec.get("scenario_histories"):
+        lines.extend([
+            "以下摘录为原策略情景中记录的角色出招理由。对照分支的结算结果见第一章。"
+            if zh else "These are the actors’ recorded reasons in the baseline. See section 1 for the alternate settlement.",
+            "",
+        ])
     shown = 0
     for h in history[1:]:
         mvs = h.get("moves") or []
@@ -1104,9 +1272,6 @@ def build_sandbox_report(
     # ── 5. 做决定前，先核实什么 (matches Personal Decision Section 5) ──
     lines.append("## 5. 做决定前，先核实什么" if zh else "## 5. Before you decide")
     lines.append("")
-    if narr.get("sec5_prose"):
-        lines.append(narr["sec5_prose"])
-        lines.append("")
     for lim in spec.get("limitations") or []:
         lines.append(f"- {lim}")
     lines.append("")

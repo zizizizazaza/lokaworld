@@ -639,6 +639,12 @@ def test_generic_run_through_handlers(tmp_path, monkeypatch):
     p_job = assm["model"]["params"]["p_job"]
     assert not p_job.get("agent_adjusted")
     roles = json.loads((tmp_path / "07_life_agents.json").read_text(encoding="utf-8"))
+    assert roles["record_version"] == 2
+    roster_ids = {a["id"] for a in roles["roster"]}
+    posts = {a["id"]: a for a in roles["actions"] if a["action_type"] == "CREATE_POST"}
+    assert all(a["agent_id"] in roster_ids for a in roles["actions"])
+    assert all(posts[a["reply_to"]]["scenario_id"] == a["scenario_id"]
+               for a in roles["actions"] if a["action_type"] == "CREATE_COMMENT")
     assert roles["exploration"] and roles["calibration"] == {}
     assert len({s["path"] for s in roles["storylines"]}) == 2
     assert roles["verification"][0]["check"] == "向商学院就业办确认可参加哪些校招和实习。"

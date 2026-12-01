@@ -2,6 +2,7 @@
 and multi-round interactive sandbox engine (game / market / network)."""
 
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -13,6 +14,23 @@ import decision_model as dm
 import pipeline_v2 as p2
 import report_v2 as rv
 import router as rt
+import experiment_engine as ee
+
+
+def _assert_canonical_record(record):
+    assert record["record_version"] == 2
+    actors = {a["id"]: a for a in record["roster"]}
+    assert len(actors) == len(record["roster"])
+    assert all({"id", "name", "type", "role", "group", "record_profile"} <= a.keys() for a in actors.values())
+    storylines = {s["key"] for s in record["storylines"]}
+    actions = {a["id"]: a for a in record["actions"]}
+    assert len(actions) == len(record["actions"])
+    for action in actions.values():
+        assert action["agent_id"] in actors and action["scenario_id"] in storylines
+        if action["action_type"] == "CREATE_COMMENT":
+            parent = actions[action["reply_to"]]
+            assert parent["action_type"] == "CREATE_POST"
+            assert parent["scenario_id"] == action["scenario_id"]
 
 
 def test_router_heuristic_covers_all_modes():
@@ -72,6 +90,8 @@ def test_survey_engine_end_to_end():
 
     progress = []
     rec = p2.run_agent_layer(q, intake2, {}, info, complete_fn=None, emit=lambda k, d: progress.append((k, d)))
+    _assert_canonical_record(rec)
+    assert len(rec["roster"]) == 100
     assert len(rec["responses"]) == 100
     assert any(k == "round_progress" for k, _ in progress)
 
@@ -81,12 +101,28 @@ def test_survey_engine_end_to_end():
     assert 0.0 <= res["overall"]["intent_rate"] <= 1.0
     assert len(res["price_curve"]) >= 4
     assert res["optimal_price"] is not None
+    alternate = rec["scenario_responses"]["comparison"]
+    assert [a["id"] for a in rec["responses"]] == [a["id"] for a in alternate]
+    baseline, comparison = rec["storylines"]
+    assert comparison["parent"] == baseline["key"]
+    assert comparison["price"] != baseline["price"]
+    base_scores = [a["intent"] for a in rec["responses"]]
+    alternate_scores = [a["intent"] for a in alternate]
+    assert base_scores != alternate_scores
+    if comparison["price"] < baseline["price"]:
+        assert all(a >= b for a, b in zip(alternate_scores, base_scores))
+    else:
+        assert all(a <= b for a, b in zip(alternate_scores, base_scores))
+    assert res["repetitions"]["count"] == 200
+    assert res["scenarios"][0]["metrics"][0]["value"] == res["overall"]["intent_rate"]
+    assert all(a["source"] == "rule" for a in rec["actions"])
 
     rep = rv.build_any_report(q, intake2, {}, info, rec, res, complete_fn=None)
     md = rep["markdown"]
     assert "[[exhibit]]" in md
     assert "## 附录" in md
     assert "价格弹性" in md
+    assert "200 次分层重抽样" in md
 
 
 def test_sandbox_engine_all_three_submodes_end_to_end():
@@ -104,11 +140,33 @@ def test_sandbox_engine_all_three_submodes_end_to_end():
         assert info["template"] == "sandbox"
 
         rec = p2.run_agent_layer(q, intake, {}, info, complete_fn=None)
+        _assert_canonical_record(rec)
         assert len(rec["history"]) == intake["sandbox"]["rounds"] + 1
 
         res = p2.run_any_engine(intake, info, eval_rec=rec)
         assert res["template"] == "sandbox"
         assert res["submode"] == expected_sub
+        if expected_sub == "game":
+            fork = rec["storylines"][1]
+            start = fork["fork_round"]
+            alternate = rec["scenario_histories"][fork["key"]]
+            assert alternate[:start] == rec["history"][:start]
+            actor_id = fork["change"]["actor_id"]
+            for entry in alternate[start:]:
+                move = next(m for m in entry["moves"] if m["id"] == actor_id)
+                assert move["subsidy"] == 0 and move["source"] == "scenario"
+            assert alternate[-1]["metrics"] != rec["history"][-1]["metrics"]
+            volume = info["plan"]["world_init"]["market_volume"]
+            costs = {a["id"]: a["unit_cost"] for a in res["spec"]["actors"]}
+            for previous, current in zip(alternate, alternate[1:]):
+                for aid, metric in current["metrics"].items():
+                    earned = round(volume * metric["share"] * (metric["price"] - metric["subsidy"] - costs[aid]), 1)
+                    assert metric["round_profit"] == earned
+                    assert metric["cash"] == round(previous["metrics"][aid]["cash"] + earned, 1)
+            for story in res["scenarios"]:
+                assert all(m["range"]["p10"] <= m["range"]["p90"] for m in story["metrics"] if "range" in m)
+            assert res["repetitions"]["count"] == 200
+            assert res["scenarios"] == p2.run_any_engine(intake, info, eval_rec=rec)["scenarios"]
 
         rep = rv.build_any_report(q, intake, {}, info, rec, res, complete_fn=None)
         md = rep["markdown"]
@@ -117,14 +175,101 @@ def test_sandbox_engine_all_three_submodes_end_to_end():
         assert "## 附录" in md
 
 
-def test_grounded_narrative_writer_enriches_all_5_sections():
+def test_game_replies_keep_their_scenario_and_parent_round():
+    q = "Run a price war over 6 rounds between two delivery platforms. Set the challenger subsidy to zero in round 3."
+    intake = p2.resolve_intake(q, card=None, complete_fn=None)
+    info = p2.build_inputs(q, intake, world={})
+    actor_ids = [a["id"] for a in info["plan"]["spec"]["actors"]]
+
+    def strategic_model(system, user):
+        return json.dumps({"moves": [
+            {"id": actor_id, "action": "subsidize", "subsidy_per_order": 2.5,
+             "rationale": "Keep prices competitive.", "reply_to_actor_id": actor_ids[1 - i],
+             "reply": "Your last offer makes it harder to hold our share."}
+            for i, actor_id in enumerate(actor_ids)
+        ]})
+
+    rec = p2.run_agent_layer(q, intake, {}, info, complete_fn=strategic_model)
+    _assert_canonical_record(rec)
+    actions = {event["id"]: event for event in rec["actions"]}
+    replies = [e for e in actions.values() if e["action_type"] == "CREATE_COMMENT"]
+    assert {e["scenario_id"] for e in replies} == {"baseline", "subsidy"}
+    for event in replies:
+        parent = actions[event["reply_to"]]
+        assert parent["action_type"] == "CREATE_POST"
+        assert event["round_num"] == parent["round_num"] + 1
+        assert event["scenario_id"] == parent["scenario_id"]
+        assert event["agent_id"] != parent["agent_id"]
+
+
+def test_experiment_reassigns_the_same_samples_before_debrief():
+    q = "Run a controlled 2×2 blind screening experiment on candidate resumes, with 36 subjects and 6 independent evaluators."
+    intake = p2.resolve_intake(q, card=None, complete_fn=None)
+    assert intake["template"] == "experiment"
+    intake["experiment"].update(n_subjects=36, n_evaluators=6, apps_per_subject=3,
+                                stage1_quota=3, stage2_quota=1)
+    info = p2.build_inputs(q, intake, world={})
+    plan = info["plan"]
+
+    def model(system, user):
+        if system.startswith("Participants already submitted"):
+            return json.dumps([{"reply_to": item["reply_to"], "text": "I weighed that signal differently."}
+                               for item in json.loads(user)])
+        options = [int(x) for x in re.findall(r"^#(\d+) ", user, flags=re.M)]
+        return json.dumps({"stage1": options[:3], "stage2": options[:1], "reason": "I preferred the evidence."})
+
+    rec = p2.run_agent_layer(q, intake, {}, info, complete_fn=model)
+    _assert_canonical_record(rec)
+    assert len(rec["replicated_screenings"]) == 2
+    for replicate in rec["replicated_screenings"]:
+        reassigned = ee._reassign_experiment(plan, replicate["seed"])
+        assert reassigned["subjects"] == plan["subjects"]
+        assert reassigned["evaluators"] != plan["evaluators"]
+        for pool, decision in zip(reassigned["evaluators"], replicate["decisions"]):
+            assert set(decision["stage2"]) <= set(decision["stage1"]) <= set(pool["applicant_ids"])
+    assert any(e["source"] == "ai_debrief" for e in rec["actions"])
+    res = p2.run_any_engine(intake, info, eval_rec=rec)
+    assert res["repetitions"]["count"] == 3 and len(res["scenarios"]) == len(res["cells"])
+    for scenario in res["scenarios"]:
+        assert all(len(m["reruns"]) == 2 for m in scenario["metrics"])
+    assert res["totals"]["applications"] == 36 * 3
+    md = rv.build_any_report(q, intake, {}, info, rec, res)["markdown"]
+    assert "3 independent assignment runs" in md
+
+
+def test_price_survey_uses_requested_prices_and_product_experiment_uses_requested_roles():
+    question = "调查120个虚拟用户对会议助手定价 ¥199 和 ¥149 的购买意愿"
+    survey = p2.resolve_intake(question, complete_fn=None)
+    assert survey["survey"]["base_price"] == 199
+    assert survey["survey"]["comparison_price"] == 149
+
+    question = "Compare thumbnails in a controlled shopping experiment."
+    intake = ee.analyze_experiment(question, complete_fn=lambda *_: json.dumps({
+        "domain": "product_choice",
+        "subject_role": "Product listing",
+        "evaluator_role": "Online shopper",
+        "baseline_profile": "The same coffee maker listing",
+        "n_subjects": 20,
+        "n_evaluators": 5,
+        "factors": [{"id": "thumbnail", "label": "Thumbnail", "levels": [
+            {"id": "studio", "label": "Studio photo", "cue": "Product photographed on a white background"},
+            {"id": "lifestyle", "label": "Lifestyle photo", "cue": "Product shown on a kitchen counter"},
+        ]}],
+    }))
+    plan = ee.build_experiment_plan(question, intake)
+    assert {e["persona"] for e in plan["evaluators"]} == {"Online shopper"}
+    assert all("The same coffee maker listing" in s["card_line"] for s in plan["subjects"])
+
+
+def test_report_model_can_select_facts_but_cannot_rewrite_them():
+    prompts = []
+
     def fake_writer(sys_p: str, user_p: str) -> str:
+        prompts.append(json.loads(user_p.split("\n\n")[-1]))
         return json.dumps({
-            "sec1_prose": "第一段深度结论解读：份额与利润的背离揭示了补贴战的边际收益递减规律。",
-            "sec2_prose": "第二章演化分析：前期激进补贴迅速拉升了订单转移速度。",
-            "sec3_prose": "第三章终局深读：守住毛利带的一方在现金流安全垫上占据明显优势。",
-            "sec4_prose": "第四章摩擦复盘：当现金流承压后，双方均难以维持无限期补贴。",
-            "sec5_prose": "- **设定止损线**：在补贴战前明确单单毛利底线。",
+            "highlight_ids": ["1", "不存在的证据"],
+            "sec1_prose": "停补贴意味着维持原价并继续补贴2元。",
+            "sec4_prose": "有人说过「这条原话是编造的」。",
         }, ensure_ascii=False)
 
     q = "模拟两家外卖平台打补贴价格战，每轮各自决定降价或观望，6轮后份额和利润怎么变？"
@@ -134,9 +279,18 @@ def test_grounded_narrative_writer_enriches_all_5_sections():
     res = p2.run_any_engine(intake, info, eval_rec=rec)
     rep = rv.build_any_report(q, intake, {}, info, rec, res, complete_fn=fake_writer)
     md = rep["markdown"]
-    assert "第一段深度结论解读" in md
-    assert "第二章演化分析" in md
-    assert "第三章终局深读" in md
-    assert "第四章摩擦复盘" in md
-    assert "设定止损线" in md
+    assert len(prompts) == 1
+    assert prompts[0]["comparisons"]["1"]["scenario"] == res["scenarios"][1]["label"]
+    assert prompts[0]["repetitions"] == res["repetitions"]
+    assert res["scenarios"][1]["label"] in md
+    assert "每个分支 200 次重复结算" in md
+    assert "原策略情景中记录的角色出招理由" in md
+    assert "继续补贴2元" not in md and "这条原话是编造的" not in md
+
+
+def test_experiment_ranks_each_stage_separately_and_keeps_ties():
+    rows = [{"label": "白底图", "applications": 54, "stage1_rate": 1 / 6, "stage2_rate": 4 / 54},
+            {"label": "场景图", "applications": 54, "stage1_rate": 1 / 6, "stage2_rate": 2 / 54}]
+    assert ee._stage_ranking(rows, 1, True) == "白底图、场景图的比率均为 16.67%，并列。"
+    assert ee._stage_ranking(rows, 2, True) == "最高组为 白底图（7.41%），最低组为 场景图（3.70%）。"
 

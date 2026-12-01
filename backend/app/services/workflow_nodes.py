@@ -2964,7 +2964,8 @@ def handle_life_agents(ctx: NodeContext, node: WorkflowNode) -> None:
             elif is_survey:
                 lbl = f"Survey batches {data['round']}/{data['total']}"
             else:
-                lbl = f"Round {data['round']}/{data['total']}"
+                label = "Rounds settled" if is_sandbox and "scenario_round" in data else "Round"
+                lbl = f"{label} {data['round']}/{data['total']}"
             ctx.emit(node.id, 10 + int(85 * data["round"] / max(1, data["total"])), lbl)
 
     llm_fn = _personal_llm(2400, 0.55) if (is_exp or is_survey or is_sandbox) else _agent_llm()
@@ -2993,7 +2994,7 @@ def handle_life_agents(ctx: NodeContext, node: WorkflowNode) -> None:
                  f"Survey done · {rec['stats'].get('llm_ok', 0)}/{rec['stats'].get('total_respondents', 0)} AI persona responses")
     elif is_sandbox:
         ctx.emit(node.id, 100,
-                 f"Sandbox done · {rec['stats'].get('llm_ok', 0)}/{rec['stats']['calls']} AI interactive rounds")
+                 f"Sandbox done · {rec['stats'].get('llm_ok', 0)}/{rec['stats']['rounds']} baseline rounds with AI decisions")
     else:
         action_count = (f"{len(rec.get('verification') or [])} checks to verify" if rec.get("exploration") else
                         f"{len(rec.get('calibration') or {})} assumptions moved")
@@ -3017,6 +3018,7 @@ def handle_decision_engine(ctx: NodeContext, node: WorkflowNode) -> None:
             "template": "experiment",
             "totals": tot,
             "factors": [{"id": f["factor_id"], "label": f["label"]} for f in res["factor_tables"]],
+            **{k: res[k] for k in ("scenarios", "repetitions") if k in res},
         })
         ctx.emit(node.id, 100,
                  f"Aggregated {tot['applications']:,} applications · {tot['stage1']:,} stage-1, {tot['stage2']:,} stage-2")
@@ -3034,6 +3036,7 @@ def handle_decision_engine(ctx: NodeContext, node: WorkflowNode) -> None:
             "optimal_price": res.get("optimal_price"),
             "currency": (res.get("spec") or {}).get("currency", "CNY"),
             "segments": [{"label": s["label"], "intent_rate": s["intent_rate"]} for s in res.get("segments") or []],
+            **{k: res[k] for k in ("scenarios", "repetitions") if k in res},
         })
         ctx.emit(node.id, 100,
                  f"Aggregated {ov['n']:,} respondents · positive intent {ov['intent_rate'] * 100:.1f}%")
@@ -3049,6 +3052,7 @@ def handle_decision_engine(ctx: NodeContext, node: WorkflowNode) -> None:
             "submode": res.get("submode"),
             "kpis": res.get("kpis") or {},
             "currency": (res.get("spec") or {}).get("currency", "CNY"),
+            **{k: res[k] for k in ("scenarios", "repetitions") if k in res},
         })
         ctx.emit(node.id, 100,
                  f"Sandbox settled · {res.get('submode')} ({(res.get('kpis') or {}).get('rounds', 0)} rounds)")

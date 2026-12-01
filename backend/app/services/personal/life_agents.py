@@ -42,6 +42,11 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Callable, Dict, List, Optional
 
+try:
+    from .scenario_record import ScenarioRecord, saved_record
+except ImportError:  # standalone
+    from scenario_record import ScenarioRecord, saved_record  # type: ignore
+
 CompleteFn = Callable[[str, str], str]
 EmitFn = Callable[[str, Dict[str, Any]], None]
 
@@ -404,7 +409,7 @@ def run_rounds(question: str, summary: str, lang: str, cast: Dict[str, Any],
     prot = cast["protagonist"]
     roles = cast["roles"]
     n_rounds = max((len(s["rounds"]) for s in storylines), default=0)
-    actions: List[Dict[str, Any]] = []
+    record = ScenarioRecord()
     lock = threading.Lock()
     stats = {"calls": 0, "failed": 0, "members_missing": 0}
 
@@ -421,11 +426,14 @@ def run_rounds(question: str, summary: str, lang: str, cast: Dict[str, Any],
                 stats["failed"] += 1
         return obj
 
-    def act(rec: Dict[str, Any]):
-        with lock:
-            actions.append(rec)
+    def publish(rec, name, department, timestamp, parent=None):
+        rec.update(agent_name=name, department=department, timestamp=timestamp)
+        if parent:
+            rec["action_args"].update(post_author_name=prot["name"], post_content=parent["action_args"]["content"][:60])
         if emit:
             emit("round_action", {"round": rec["round_num"], "agent_name": rec["agent_name"],
+                                  "id": rec["id"], "agent_id": rec["agent_id"], "scenario_id": rec["scenario_id"],
+                                  "reply_to": rec.get("reply_to"), "source": rec["source"],
                                   "action_type": rec["action_type"],
                                   "content": rec["action_args"].get("content", ""),
                                   "target_name": rec["action_args"].get("post_author_name", ""),
@@ -446,14 +454,13 @@ def run_rounds(question: str, summary: str, lang: str, cast: Dict[str, Any],
                 cancel_check()
             # 1) the protagonist posts the round's facts (deterministic, no LLM)
             live = [(si, s) for si, s in enumerate(storylines) if r < len(s["rounds"])]
-            post_of: Dict[int, str] = {}
+            post_of = {}
             for si, s in live:
                 rd = s["rounds"][r]
                 content = f"【{s['label']}】{rd['label']}：" + (
                     "；".join(rd["facts"]) if rd["facts"] else _t(lang, "这一阶段没有大事发生。", "Nothing major happened."))
-                post_of[si] = content[:60]
-                act({"round_num": r + 1, "agent_name": prot["name"], "action_type": "CREATE_POST",
-                     "action_args": {"content": content}, "timestamp": ts(r, si), "department": "self"})
+                post_of[si] = record.post(s["key"], r + 1, "protagonist", content, "simulation")
+                publish(post_of[si], prot["name"], "self", ts(r, si))
             # 2) every role's members react, in batches, all storylines in parallel
             jobs = []
             for si, s in live:
@@ -496,10 +503,10 @@ def run_rounds(question: str, summary: str, lang: str, cast: Dict[str, Any],
             for si, s in live:
                 for x in per_story[si]:
                     txt = f"〔{x['choice_label']}〕{x['say']}" if x["say"] else f"〔{x['choice_label']}〕"
-                    act({"round_num": r + 1, "agent_name": x["name"], "action_type": "CREATE_COMMENT",
-                         "action_args": {"content": txt, "post_author_name": prot["name"], "post_content": post_of[si]},
-                         "timestamp": ts(r, si),
-                         "department": next((ro["name"] for ro in roles if ro["id"] == x["role_id"]), "")})
+                    parent = post_of[si]
+                    reply = record.reply(parent, r + 1, x["agent_id"], txt, "ai" if x["ok"] else "rule")
+                    role_name = next((ro["name"] for ro in roles if ro["id"] == x["role_id"]), "")
+                    publish(reply, x["name"], role_name, ts(r, si), parent)
             # 3) the protagonist decides, per storyline
             pjobs = []
             for si, s in live:
@@ -525,14 +532,14 @@ def run_rounds(question: str, summary: str, lang: str, cast: Dict[str, Any],
                        "say": pick["say"], "ok": pick["ok"]}
                 s["log"].append({"round": r + 1, "label": s["rounds"][r]["label"],
                                  "facts": s["rounds"][r]["facts"], "responses": per_story[si], "decision": dec})
-                act({"round_num": r + 1, "agent_name": prot["name"], "action_type": "CREATE_COMMENT",
-                     "action_args": {"content": f"〔{lab}〕{pick['say']}", "post_author_name": prot["name"],
-                                     "post_content": post_of[si]},
-                     "timestamp": ts(r, si), "department": "self"})
+                parent = post_of[si]
+                reply = record.reply(parent, r + 1, "protagonist", f"〔{lab}〕{pick['say']}",
+                                     "ai" if pick["ok"] else "rule")
+                publish(reply, prot["name"], "self", ts(r, si), parent)
             if emit:
                 emit("round_progress", {"round": r + 1, "total": n_rounds})
-    actions.sort(key=lambda a: a["timestamp"])
-    return {"actions": actions, "stats": stats}
+    record.actions.sort(key=lambda a: a["timestamp"])
+    return {"actions": record.actions, "stats": stats}
 
 
 # ──────────────────────────────────────────────────────────── calibrate ──
@@ -666,21 +673,23 @@ def run_agents(question: str, summary: str, lang: str, world: Dict[str, Any],
                            "is_core": False, "role_id": r["id"],
                            "choices": [c["label"] for c in r["choices"]],
                            "interests": [c["label"] for c in r["choices"]][:4]})
+    for member in roster:
+        member.update(role=member["persona"], group=member["department"], record_profile={})
     if emit:
         emit("agents_total", {"target": len(roster), "actual": len(roster)})
         for x in roster:
             emit("agent_spawned", x)
     rr = run_rounds(question, summary, lang, cast, storylines, complete_fn, emit=emit, cancel_check=cancel_check)
     cal = {} if explore else calibrate(params, cast, storylines)
+    stories = [{k: s.get(k) for k in ("key", "label", "premise", "path", "weight", "outcome", "log")}
+               for s in storylines]
     return {
         "config": dict(sim_cfg), "cast_fallback": bool(cast.get("fallback")),
         "protagonist": cast["protagonist"],
         "roles": [{k: r[k] for k in ("id", "name", "kind", "collective", "influence", "persona", "choices")}
                   | {"members": len(r["members"])} for r in cast["roles"]],
-        "roster": roster,
-        "storylines": [{k: s.get(k) for k in ("key", "label", "premise", "path", "weight", "outcome", "log")}
-                       for s in storylines],
-        "calibration": cal, "actions": rr["actions"], "stats": rr["stats"],
+        **saved_record(roster, stories, rr["actions"]),
+        "calibration": cal, "stats": rr["stats"],
         **({"exploration": True, "verification": _verification_checks(cast, storylines)} if explore else {}),
     }
 
