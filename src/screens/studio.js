@@ -921,7 +921,7 @@ export function createStudio(onExit, onProfile) {
       // A comment or a quote-with-comment both carry the engager's own words —
       // show them as a reply on the original topic (a quote is prefixed so the
       // reader sees it was a quote-reply, not an original post by the quoter).
-      if ((type === 'CREATE_COMMENT' || type === 'QUOTE_POST') && content && t.replies.length < 12) {
+      if ((type === 'CREATE_COMMENT' || type === 'QUOTE_POST') && content) {
         const body = String(content);
         t.replies.push({ agent: { name: who, faction: '', is_core: false, type: '' }, content: body, ts: String(a.timestamp || '') });
       }
@@ -1052,7 +1052,7 @@ export function createStudio(onExit, onProfile) {
     if (t.faces.length < 6 && who) t.faces.push(who);
     // Comment or quote-with-comment → show the engager's words as a reply on
     // the original topic (quotes prefixed so they read as quote-replies).
-    if ((kind === 'CREATE_COMMENT' || kind === 'QUOTE_POST') && content && t.replies.length < 12) {
+    if ((kind === 'CREATE_COMMENT' || kind === 'QUOTE_POST') && content) {
       const body = content;
       t.replies.push({ agent: { name: who, faction: '', is_core: false, type: '' }, content: body, ts: String(d.timestamp || '') });
     }
