@@ -30,16 +30,27 @@ def engine_fixture(question, kind, submode=None):
 
 
 def life_fixture(template):
+    actions = []
+    for round_num in range(1, 4):
+        for storyline in range(2):
+            post = f"Saved decision discussion for round {round_num}, storyline {storyline + 1}"
+            timestamp = f"r{round_num:02d}-s{storyline}"
+            actions.append({
+                "round_num": round_num, "action_type": "CREATE_POST", "agent_name": "Owner",
+                "action_args": {"content": post}, "timestamp": f"{timestamp}-00000",
+            })
+            for reply_num in range(1, 21):
+                actions.append({
+                    "round_num": round_num, "action_type": "CREATE_COMMENT", "agent_name": "Advisor",
+                    "action_args": {"content": f"Reply {reply_num} to: {post}",
+                                    "post_author_name": "Owner", "post_content": post},
+                    "timestamp": f"{timestamp}-{reply_num:05d}",
+                })
     agents = {
-        "config": {"rounds": 2},
+        "config": {"rounds": 3},
         "roster": [{"id": "owner", "name": "Owner", "type": "Person", "department": "Family"}],
-        "storylines": [{"key": "a", "label": "Main path"}],
-        "actions": [
-            {"round_num": 1, "action_type": "CREATE_POST", "agent_name": "Owner",
-             "action_args": {"content": "Saved decision discussion"}, "timestamp": "r01-s0-00001"},
-            {"round_num": 1, "action_type": "CREATE_COMMENT", "agent_name": "Advisor",
-             "action_args": {"content": "Saved reply", "post_author_name": "Owner"}, "timestamp": "r01-s0-00002"},
-        ],
+        "storylines": [{"key": "a", "label": "Main path"}, {"key": "b", "label": "Alternate path"}],
+        "actions": actions,
         "stats": {"calls": 2, "failed": 0},
     }
     options = [{"id": "o1", "label": "Start a business"}, {"id": "o2", "label": "Take the job"}]
@@ -73,9 +84,17 @@ def attach_fixture(page, decision, authenticated, live=False):
         "decision": decision, "report_markdown": "# Fixture results\n\n## 1. Verdict\n\nSaved simulation output.",
     }
     saved_agents = decision["agents"]
+    actions = saved_agents.get("actions") or []
     events = [
         ("personal_profile", decision["intake"]),
         ("assumptions_ready", {"template": decision["intake"]["template"]}),
+        *[("round_action", {
+            "round": action["round_num"], "action_type": action["action_type"],
+            "agent_name": action["agent_name"], "timestamp": action["timestamp"],
+            "content": action["action_args"]["content"],
+            "target_name": action["action_args"].get("post_author_name"),
+            "post_content": action["action_args"].get("post_content"),
+        }) for action in actions],
         ("round_progress", {"round": 1, "total": saved_agents["stats"]["calls"]}),
         ("agents_done", {"agents": len(saved_agents["roster"]), "calls": saved_agents["stats"]["calls"],
                          "rounds": saved_agents.get("config", {}).get("rounds"),
@@ -119,8 +138,19 @@ def attach_fixture(page, decision, authenticated, live=False):
     page.goto(ORIGIN + "/" + query + fragment, wait_until="domcontentloaded")
     if live:
         expect(page.get_by_text("Writing the report…", exact=False)).to_be_visible(timeout=15000)
+        if actions:
+            page.get_by_role("tab", name="Discussion", exact=True).click()
+            check_life_replies(page, actions)
         finished["value"] = True
     expect(page.get_by_text("Run complete", exact=True)).to_be_visible(timeout=15000)
+
+
+def check_life_replies(page, actions):
+    posts = [a["action_args"]["content"] for a in actions if a["action_type"] == "CREATE_POST"]
+    replies = [a["action_args"]["content"] for a in actions if a["action_type"] == "CREATE_COMMENT"]
+    expect(page.locator(".st-dth .st-dm-txt")).to_have_text(posts)
+    expect(page.locator(".st-pane-hd p")).to_contain_text(f"{len(replies)} comments")
+    expect(page.locator(".st-dth .st-cmsg-bubble")).to_have_text(replies)
 
 
 def check_panels(page, decision, count_label, activity_count):
@@ -156,8 +186,7 @@ def check_panels(page, decision, count_label, activity_count):
         expect(page.locator(".st-pr")).not_to_contain_text("Parallel lives")
         expect(page.locator(".st-pr")).not_to_contain_text("storylines")
     elif activity_count:
-        expect(page.locator(".st-dth")).to_contain_text("Saved decision discussion")
-        expect(page.locator(".st-cmsg")).to_contain_text("Saved reply")
+        check_life_replies(page, record["actions"])
     else:
         expect(page.get_by_role("heading", name="No discussion records")).to_be_visible()
 
@@ -166,8 +195,8 @@ def main():
     if not (DIST / "index.html").is_file():
         raise SystemExit("Build the frontend with npm run build first.")
     cases = [
-        (life_fixture("generic"), "723 simulated lives", 1),
-        (life_fixture("repeat_attempt"), "723 simulated lives", 1),
+        (life_fixture("generic"), "723 simulated lives", 6),
+        (life_fixture("repeat_attempt"), "723 simulated lives", 6),
         (engine_fixture("Run a market research survey of 150 synthetic respondents for a meeting assistant.",
                         "survey"), "150 synthetic respondents", 150),
         (engine_fixture("Simulate a price war between two delivery platforms over 6 rounds.",
@@ -189,7 +218,7 @@ def main():
     cases.append((missing, "Personal decision", 0))
     fixed = life_fixture("generic")
     fixed["results"]["fixed_cash_schedule"] = True
-    cases.append((fixed, "Cash flow calculation", 1))
+    cases.append((fixed, "Cash flow calculation", 6))
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch()
         for decision, count_label, records in cases:
