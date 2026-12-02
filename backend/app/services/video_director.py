@@ -88,6 +88,65 @@ def load_gsap_js() -> str:
     return ""
 
 
+# ────────────────────────────────────────── Per-Scene Layout Archetypes ──
+# Force genuine spatial variety across scenes so the film NEVER falls into
+# repetitive left-aligned PowerPoint slides.
+
+LAYOUT_ARCHETYPES: Dict[str, str] = {
+    "center_monolith": (
+        "CENTERED MONOLITH (`.s1` & `.s3` MUST be `display:flex; flex-direction:column; align-items:center; justify-content:center; text-align:center;` "
+        "with a symmetrical giant headline/number dead-center, framed by thin accent rules above/below — NO left-aligned text block!)."
+    ),
+    "split_50_50": (
+        "50/50 DUAL-COLOR SPLIT SCREEN (`.s1` or `.s2` MUST be `display:grid; grid-template-columns:1fr 1fr;` filling the full 1280x720 canvas with TWO "
+        "contrasting solid-color halves side-by-side — e.g. dark left half vs bright accent right half — comparing two numbers, options, or before/after)."
+    ),
+    "visual_left_copy_right": (
+        "VISUAL LEFT / COPY RIGHT (Flip the reading axis! Put the animated SVG chart, dot matrix, photo frame, or 2.5D prop on the LEFT 55% of the screen, "
+        "and align the bold headline + takeaway on the RIGHT 45% with `text-align: right` or clean right-column stack)."
+    ),
+    "bento_grid": (
+        "EDITORIAL BENTO GRID (`display:grid; grid-template-columns:1.25fr 1fr; grid-template-rows:1fr 1fr; gap:20px;` inside safe padding — "
+        "1 tall hero metric card on the left spanning 2 rows + 2 crisp insight/stat cards stacked on the right, popping in sequentially)."
+    ),
+    "top_banner_bottom_stage": (
+        "TOP HEADLINE BANNER + FULL-WIDTH BOTTOM DATA STAGE (Compact single-row headline & kicker across the top 22%, and dedicate the bottom 70% "
+        "full-width to a wide animated SVG chart, timeline bar, or multi-column comparison bar — centered horizontally)."
+    ),
+    "editorial_card_center": (
+        "CENTERED FLOATING EDITORIAL CLIPPING (A high-contrast paper/dark card max-width 880px centered dead-middle on a contrasting backdrop, "
+        "slightly rotated `-1.5deg` with crisp drop-shadow, animated highlighter sweep `scaleX(0->1)`, and an angled corner stamp)."
+    ),
+}
+
+_LAYOUT_ROTATION = [
+    "center_monolith",
+    "visual_left_copy_right",
+    "split_50_50",
+    "top_banner_bottom_stage",
+    "bento_grid",
+    "editorial_card_center",
+]
+
+
+def _pick_scene_layout(idx: int, sc: Dict[str, Any]) -> Tuple[str, str]:
+    """Deterministically assign a non-repeating layout archetype for scene `idx`."""
+    stype = str(sc.get("type") or "").lower()
+    if stype == "outro":
+        key = "center_monolith"
+    elif stype in ("compare", "arrow"):
+        key = "split_50_50" if idx % 2 == 0 else "bento_grid"
+    elif stype == "chart":
+        key = "top_banner_bottom_stage" if idx % 2 == 0 else "visual_left_copy_right"
+    elif stype in ("evidence", "quote"):
+        key = "editorial_card_center" if idx % 2 == 0 else "center_monolith"
+    elif stype == "prop_spotlight":
+        key = "visual_left_copy_right"
+    else:
+        key = _LAYOUT_ROTATION[idx % len(_LAYOUT_ROTATION)]
+    return key, LAYOUT_ARCHETYPES[key]
+
+
 # ────────────────────────────────────────── Per-Scene Director Prompt ──
 
 def _scene_director_sys(lang: str) -> str:
@@ -109,16 +168,19 @@ def _scene_director_sys(lang: str) -> str:
         "   - Giant bold kinetic headlines (`88px–148px`, font-weight 900, line-height 1.08), giant numbers (`128px–180px`).\n"
         "   - ALWAYS pair each `.shot`'s `background` with its matching high-contrast `text` and `accent` color from the provided pairs! NEVER put dark text on a dark background or dim headlines below `opacity: 0.85`.\n"
         "   - Keep every distinct number/stat in its OWN dedicated HTML element with its EXACT real value from `sc` (NEVER share a counter variable across two different stats!).\n"
-        "3. **BESPOKE SIMULATION METAPHOR + PHOTOGRAPHY + 2.5D PROPS**:\n"
+        "3. **COMPOSITIONAL VARIETY (BREAK THE LEFT-ALIGNED SLIDE HABIT!)**:\n"
+        "   - Strictly obey the `MANDATORY LAYOUT ARCHETYPE` given in the user prompt!\n"
+        "   - **NEVER make `.s1`, `.s2`, and `.s3` all left-aligned vertical text stacks.** Deliberately change focal geometry across sub-shots (e.g. centered monolith -> 50/50 split or bento grid -> right-aligned/centered punchline).\n"
+        "4. **BESPOKE SIMULATION METAPHOR + PHOTOGRAPHY + 2.5D PROPS**:\n"
         "   - Dedicate `.s2` or `.s3` to a custom SVG/DOM visual matching this scene's real numbers:\n"
         "     * Market/Auction -> animated grid of 40–80 unit tiles lighting up in waves\n"
         "     * Survey/Audience -> animated 50-dot demographic matrix splitting by percentage\n"
         "     * Multi-agent/Game -> multi-color split-screen agent panels lighting up sequentially\n"
         "     * Chart -> crisp animated SVG bar or polyline drawing with a giant callout badge\n"
         "     * Evidence/Quote -> tilted editorial newspaper clipping with animated highlighter sweep (`scaleX(0->1)`)\n"
-        "     * Photo -> if `ASSETS.photo` exists, render `<img class='bg-photo'>` FULL-BLEED (`position:absolute; inset:0; width:100%; height:100%; object-fit:cover; filter:contrast(1.06) saturate(1.08)`) inside `.s1` with Ken Burns slow zoom (`scale: 1.0 -> 1.10`) + a directional dark gradient scrim (`linear-gradient(90deg, rgba(0,0,0,0.84) 0%, rgba(0,0,0,0.52) 55%, rgba(0,0,0,0.22) 100%)`) so left-aligned headline text is razor-sharp while the photography shines!\n"
-        "     * 3D Prop -> if `ASSETS.prop` exists, render `<img class='prop-3d'>` large (`280px–340px`, `filter: drop-shadow(0 28px 40px rgba(0,0,0,0.42))`) beside the headline in a 2-column flex layout and animate a smooth 2.5D hover + gentle tilt (`y: -14, rotation: -3 -> 3`)!\n"
-        "4. **SAFE LAYOUT & DETERMINISM**:\n"
+        "     * Photo -> if `ASSETS.photo` exists, render `<img class='bg-photo'>` FULL-BLEED (`position:absolute; inset:0; width:100%; height:100%; object-fit:cover; filter:contrast(1.06) saturate(1.08)`) inside `.s1` with Ken Burns slow zoom (`scale: 1.0 -> 1.10`) + a rich dark scrim matching the layout (e.g. centered radial/bottom scrim for centered cover text, or right-to-left gradient scrim for right-aligned text — NOT always left-aligned!).\n"
+        "     * 3D Prop -> if `ASSETS.prop` exists, render `<img class='prop-3d'>` large (`280px–340px`, `filter: drop-shadow(0 28px 40px rgba(0,0,0,0.42))`) and animate a smooth 2.5D hover + gentle tilt (`y: -14, rotation: -3 -> 3`)!\n"
+        "5. **SAFE LAYOUT & DETERMINISM**:\n"
         "   - Keep all text inside `padding: 64px 80px 118px 80px` (top 48px is brand/chapter bar, bottom 96px is the host subtitle bar).\n"
         "   - Use ONLY `tl.fromTo(...)` / `tl.to(...)` / `tl.set(...)` on local time `0 .. sc.duration_s`.\n"
         "   - NEVER use `setTimeout`, `setInterval`, `requestAnimationFrame`, `fetch`, external URLs, or CSS `@keyframes`.\n"
@@ -810,15 +872,18 @@ def _generate_one_scene(
     compact = {k: v for k, v in sc.items() if not k.startswith("_") and k != "captions"}
     compact["has_photo"] = bool(sc.get("_photo_uri"))
     compact["has_prop"] = bool(sc.get("_prop_uri"))
+    layout_key, layout_spec = _pick_scene_layout(idx, sc)
 
     user_prompt = (
         f"FILM TITLE: {title}\n"
         f"SCENE INDEX: {idx} (container id=`sc-{idx}`, function name=`buildScene_{idx}`)\n"
         f"THEME: {theme_id}\n"
+        f"MANDATORY LAYOUT ARCHETYPE (`{layout_key}`): {layout_spec}\n"
         f"HIGH-CONTRAST SUB-SHOT COLOR PAIRS [bg, text, accent]: {json.dumps(shot_pairs)}\n"
         f"SCENE DATA:\n{json.dumps(compact, ensure_ascii=False)}\n\n"
         f"Choreograph 3–4 rapid, punchy huashu-motion sub-shots across 0 .. {float(sc.get('duration_s') or 10):.2f}s. "
-        "Make it look like a $10k motion-graphics reel, NOT a static PowerPoint slide."
+        "Follow the MANDATORY LAYOUT ARCHETYPE above and vary alignment/geometry across .s1/.s2/.s3 — "
+        "DO NOT make every shot a generic left-aligned text stack!"
     )
     if prev_error:
         user_prompt += f"\n\nYOUR PREVIOUS DRAFT FAILED QA WITH:\n{prev_error}\nFix it completely and return ONLY ```css, ```html, ```js."
