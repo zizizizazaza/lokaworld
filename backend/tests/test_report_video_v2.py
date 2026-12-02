@@ -275,4 +275,22 @@ def test_keyframe_audio_cues_and_procedural_3d_prop(tmp_path: Path, monkeypatch)
     assert uri_coin is not None and uri_coin.startswith("data:image/svg+xml;base64,")
     assert uri_tea != uri_coin
 
+    # 3. Layout archetypes rotate cleanly across scenes (no repetitive left-aligned monotony)
+    from video_director import LAYOUT_ARCHETYPES, _pick_scene_layout
+
+    sample_scenes = [
+        {"type": "photo_split"},
+        {"type": "hero_stat"},
+        {"type": "compare"},
+        {"type": "chart"},
+        {"type": "evidence"},
+        {"type": "prop_spotlight"},
+        {"type": "outro"},
+    ]
+    picked = [_pick_scene_layout(i, sc)[0] for i, sc in enumerate(sample_scenes)]
+    assert len(set(picked)) >= 5
+    assert all(k in LAYOUT_ARCHETYPES for k in picked)
+    assert picked[-1] == "center_monolith"
+
+
 
