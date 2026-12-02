@@ -444,7 +444,11 @@ def _fetch_wikimedia(query: str) -> Optional[Tuple[bytes, str]]:
             return None
         pages = (r.json().get("query") or {}).get("pages") or {}
         candidates: List[Tuple[float, str, str]] = []
-        skip_words = ("logo", "icon", "flag", "map", "chart", "diagram", "coat_of_arms", "seal", "signature")
+        skip_words = (
+            "logo", "icon", "flag", "map", "chart", "diagram", "coat_of_arms", "seal", "signature",
+            "engraving", "etching", "woodcut", "lithograph", "drawing", "sketch", "painting",
+            "illustration", "poster", "medieval", "18th", "19th", "17th", "antique", "manuscript",
+        )
         for page in pages.values():
             title = str(page.get("title") or "")
             low = title.lower()
@@ -500,7 +504,10 @@ def _fetch_wikipedia_pageimage(query: str) -> Optional[Tuple[bytes, str]]:
             return None
         pages = (r.json().get("query") or {}).get("pages") or {}
         candidates: List[Tuple[float, str, str]] = []
-        skip = (".svg", "logo", "icon", "flag", "map", "diagram", "chart")
+        skip = (
+            ".svg", "logo", "icon", "flag", "map", "diagram", "chart",
+            "engraving", "etching", "woodcut", "lithograph", "drawing", "painting", "sketch",
+        )
         for page in pages.values():
             thumb = page.get("thumbnail") or {}
             src = str(thumb.get("source") or "")

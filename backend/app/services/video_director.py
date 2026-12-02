@@ -98,31 +98,32 @@ def _scene_director_sys(lang: str) -> str:
         "```css\n/* ALL selectors MUST be prefixed with #sc-IDX */\n```\n"
         "```html\n<!-- inner markup placed inside <div class='d-scene' id='sc-IDX'> -->\n```\n"
         "```js\nfunction buildScene_IDX(tl, sc, ASSETS) {\n  // Add GSAP 3 tweens on `tl` from local time 0 to sc.duration_s\n}\n```\n\n"
-        "HUASHU-MOTION CRAFT RULES (MANDATORY — ZERO BORING PPT SLIDES):\n"
-        "1. **FAST-CUT SUB-SHOT RHYTHM (EVERY 2.5–3.5 SECONDS)**:\n"
-        "   - NEVER hold one static card for 10+ seconds! Split `sc.duration_s` into **3 to 4 distinct visual beats / sub-shots** (`sub-shot A` -> `clip-path band wipe` -> `sub-shot B` -> `sub-shot C`).\n"
-        "   - Use **full-screen high-contrast color inversions** between sub-shots (use the 3–4 shot palette pairs given in the prompt!).\n"
-        "   - Use snappy physical easings (`expo.out`, `power4.out`, `back.out(1.6)`), durations `0.28s–0.55s` for hits and `clipPath: 'inset(0 100% 0 0)' -> 'inset(0 0% 0 0)'` for band wipes!\n"
-        "2. **TYPE IS THE ACTOR (`字就是演员`)**:\n"
-        "   - Giant bold kinetic headlines (`96px–160px`, font-weight 900, tight line-height 1.05), giant numbers (`140px–200px`), masked slide-up reveals (`overflow: hidden` slots).\n"
-        "   - NO timid 24px text trapped inside generic rounded-rect cards!\n"
+        "HUASHU-MOTION CRAFT RULES (MANDATORY — ZERO BORING PPT SLIDES & ZERO VISUAL BUGS):\n"
+        "1. **OPAQUE FULL-SCREEN `.shot` LAYERS (PREVENTS ALL TEXT OVERLAP!)**:\n"
+        "   - Split `sc.duration_s` into **3 distinct full-screen `.shot` layers**: `<div class='shot s1'>`, `<div class='shot s2'>`, `<div class='shot s3'>`.\n"
+        "   - EVERY `.shot` MUST have `position: absolute; inset: 0; width: 1280px; height: 720px; overflow: hidden;` AND a **100% OPAQUE solid `background` color** from the provided `(bg, text, accent)` color pairs!\n"
+        "   - `.s1` is visible at `t=0`. `.s2` starts with `clip-path: inset(0 100% 0 0)` and wipes in cleanly at ~33% of `sc.duration_s` (`clipPath: 'inset(0 0% 0 0)'`), completely covering `.s1`. `.s3` starts with `clip-path: inset(0 100% 0 0)` and wipes in at ~66%, completely covering `.s2`. Because each `.shot` has a solid opaque background, text from two shots can NEVER collide!\n"
+        "   - Inside any single `.shot`, use clean `display: flex` or `display: grid` layout (NEVER stack two `position: absolute` text blocks on top of each other!).\n"
+        "2. **TYPE IS THE ACTOR (`字就是演员`) + STRICT HIGH CONTRAST**:\n"
+        "   - Giant bold kinetic headlines (`88px–148px`, font-weight 900, line-height 1.08), giant numbers (`128px–180px`).\n"
+        "   - ALWAYS pair each `.shot`'s `background` with its matching high-contrast `text` and `accent` color from the provided pairs! NEVER put dark text on a dark background or dim headlines below `opacity: 0.85`.\n"
+        "   - Keep every distinct number/stat in its OWN dedicated HTML element with its EXACT real value from `sc` (NEVER share a counter variable across two different stats!).\n"
         "3. **BESPOKE SIMULATION METAPHOR**:\n"
-        "   - Build a custom SVG or DOM visual specifically for this scene's data:\n"
-        "     * Market/Auction -> animated grid of 40–80 unit tiles lighting up in waves + price ticker\n"
-        "     * Survey/Audience -> animated 50-dot demographic matrix splitting by percentage + bold split bar\n"
-        "     * Multi-agent/Game -> Grok-Bot style multi-color split-screen agent panels lighting up sequentially\n"
-        "     * Chart -> crisp Economist/WSJ animated SVG bar or polyline drawing with a GIANT callout badge (`highlight`)\n"
+        "   - Dedicate `.s2` or `.s3` to a custom SVG/DOM visual matching this scene's real numbers:\n"
+        "     * Market/Auction -> animated grid of 40–80 unit tiles lighting up in waves\n"
+        "     * Survey/Audience -> animated 50-dot demographic matrix splitting by percentage\n"
+        "     * Multi-agent/Game -> multi-color split-screen agent panels lighting up sequentially\n"
+        "     * Chart -> crisp animated SVG bar or polyline drawing with a giant callout badge\n"
         "     * Evidence/Quote -> tilted editorial newspaper clipping with animated highlighter sweep (`scaleX(0->1)`)\n"
-        "     * Photo -> if `ASSETS.photo` exists, use it FULL-BLEED (`object-fit: cover`) with Ken Burns zoom (`scale: 1.03 -> 1.13`) + bold kinetic type overlay or asymmetric split wipe.\n"
+        "     * Photo -> if `ASSETS.photo` exists, use it FULL-BLEED (`object-fit: cover`) inside `.s1` with Ken Burns zoom + a solid dark/light gradient scrim (`rgba(0,0,0,0.62)`) behind any overlaid text.\n"
         "     * 3D Prop -> if `ASSETS.prop` exists, float it large in 2.5D with drop-shadow.\n"
         "4. **SAFE LAYOUT & DETERMINISM**:\n"
-        "   - Container `#sc-IDX` is `1280x720`. Keep critical text above `bottom: 112px` (bottom 92px is the host subtitle bar) and below `top: 44px`.\n"
-        "   - Use ONLY `tl.fromTo(...)` / `tl.to(...)` / `tl.set(...)` with explicit local timestamps `0 .. sc.duration_s`.\n"
-        "   - At `t = 0.0`, the first sub-shot must ALREADY begin entering (hook visible by `t = 0.4s`!).\n"
+        "   - Keep all text inside `padding: 64px 80px 118px 80px` (top 48px is brand/chapter bar, bottom 96px is the host subtitle bar).\n"
+        "   - Use ONLY `tl.fromTo(...)` / `tl.to(...)` / `tl.set(...)` on local time `0 .. sc.duration_s`.\n"
         "   - NEVER use `setTimeout`, `setInterval`, `requestAnimationFrame`, `fetch`, external URLs, or CSS `@keyframes`.\n"
         "   - Use `" + ("Noto Sans CJK SC, Noto Serif CJK SC" if lang == "zh" else "Inter, Georgia") + "` fonts.\n"
-        "   - Prefix EVERY CSS rule with `#sc-IDX ` and query DOM inside `const root = document.getElementById('sc-IDX');` so scenes never collide.\n"
-        "   - Keep output crisp and punchy: CSS <= 40 lines, HTML <= 35 lines, JS <= 55 lines (never verbose boilerplate)."
+        "   - Prefix EVERY CSS rule with `#sc-IDX ` and query DOM inside `const root = document.getElementById('sc-IDX');`.\n"
+        "   - Keep output crisp: CSS <= 45 lines, HTML <= 40 lines, JS <= 55 lines."
     )
 
 
@@ -554,10 +555,53 @@ def validate_director_scenes(
                 dur = max(1.0, float(sc.get("duration_s") or 4.0))
                 err_before = len(page_errors)
                 stds: List[float] = []
-                for frac in (0.28, 0.72):
+                for frac in (0.20, 0.52, 0.82):
                     page.evaluate("t => window.__seek(t)", t0 + dur * frac)
                     if len(page_errors) > err_before:
                         results[idx] = f"JS error during seek: {page_errors[-1][:160]}"
+                        break
+                    # Check for overlapping sibling text blocks inside the active scene
+                    overlap_msg = page.evaluate(r"""(scIdx) => {
+                        const root = document.getElementById('sc-' + scIdx);
+                        if (!root) return null;
+                        // Only check leaf text elements not inside clip-hidden shots
+                        const els = [...root.querySelectorAll('h1,h2,h3,p,div,span')].filter(el => {
+                            if (el.children.length > 0) return false;
+                            const txt = (el.textContent || '').trim();
+                            if (txt.length < 2) return false;
+                            const st = getComputedStyle(el);
+                            if (parseFloat(st.opacity) < 0.25 || st.visibility === 'hidden' || st.display === 'none') return false;
+                            // Skip elements inside a fully clipped-out parent .shot
+                            let p = el.parentElement;
+                            while (p && p !== root) {
+                                const ps = getComputedStyle(p);
+                                if (parseFloat(ps.opacity) < 0.25 || ps.display === 'none') return false;
+                                if (ps.clipPath && /inset\(.*100%/.test(ps.clipPath)) return false;
+                                p = p.parentElement;
+                            }
+                            const r = el.getBoundingClientRect();
+                            return r.width > 20 && r.height > 16;
+                        });
+                        for (let a = 0; a < els.length; a++) {
+                            const ra = els[a].getBoundingClientRect();
+                            for (let b = a + 1; b < els.length; b++) {
+                                // Only compare elements that share the same .shot layer (different .shot layers stack intentionally with opaque bg)
+                                const sa = els[a].closest('.shot'), sb = els[b].closest('.shot');
+                                if (sa && sb && sa !== sb) continue;
+                                const rb = els[b].getBoundingClientRect();
+                                const ox = Math.max(0, Math.min(ra.right, rb.right) - Math.max(ra.left, rb.left));
+                                const oy = Math.max(0, Math.min(ra.bottom, rb.bottom) - Math.max(ra.top, rb.top));
+                                const inter = ox * oy;
+                                const minArea = Math.min(ra.width * ra.height, rb.width * rb.height);
+                                if (minArea > 0 && (inter / minArea) > 0.35) {
+                                    return `Text overlap between "${els[a].textContent.trim().slice(0,12)}" and "${els[b].textContent.trim().slice(0,12)}"`;
+                                }
+                            }
+                        }
+                        return null;
+                    }""", idx)
+                    if overlap_msg:
+                        results[idx] = overlap_msg
                         break
                     jpg = page.screenshot(type="jpeg", quality=65)
                     im = Image.open(io.BytesIO(jpg)).convert("RGB").resize((160, 90))
