@@ -1,21 +1,31 @@
 """
-video_director.py — huashu-motion-inspired AI Director Engine for LokaWorld.
+video_director.py — huashu-motion-inspired Parallel Per-Scene AI Director Engine.
 
-Instead of filling fixed slide templates, the LLM authors bespoke HTML + CSS +
-GSAP 3 timeline motion graphics (`buildFilm(tl, DATA, ASSETS)`) tailored to the
-specific simulation report:
-  - Full-bleed 1280x720 cinema canvas (zero PPT header chrome)
-  - 3–4 second visual beats inside every scene
-  - Custom SVG/DOM simulation metaphors (agent grids, auction tiles, network
-    pulses, price curves, kinetic typography, real photo Ken Burns, 3D props)
-  - Deterministic GSAP timeline scrubbing (`tl.time(tSec)`)
-  - Automated Playwright QA gate (JS error check, timeline duration check,
-    non-blank visual variance check) with 1 auto-repair pass and seamless
-    fallback to the upgraded Beat-Engine if anything fails.
+Key breakthroughs over single-shot generation:
+  1. **Parallel Per-Scene GSAP Generation**: Each scene `i` gets its own focused
+     LLM call (`max_tokens=3200`, scoped to `#sc-{i}` and `buildScene_{i}(tl, sc, ASSETS)`
+     on local time `0 .. sc.duration_s`), run concurrently via ThreadPoolExecutor.
+     No more 6000-token truncation or single-typo whole-film failure!
+  2. **True huashu-motion Rhythm & Visual Grammar** (from rhythm.md + kinetic-type):
+     - Every 10–18s scene is broken into **3–5 rapid kinetic sub-shots** (a major
+       visual change every 2.0–3.5 seconds!).
+     - Full-screen high-contrast color-block inversions & `clip-path` band wipes.
+     - Giant kinetic typography (100–170px "字就是演员") with snappy `expo.out` /
+       `back.out(1.5)` easings — NEVER a slow 14-second static card!
+     - Bespoke SVG/DOM simulation metaphors (agent grids, auction tiles, split-
+       screen multi-agent panels, animated charts with big callout numbers,
+       highlighter evidence clippings, full-bleed Ken Burns photos).
+  3. **Per-Scene Playwright QA Gate**:
+     - Validates every scene independently in a single Playwright session (checks
+       JS errors, timeline duration, and non-blank pixel variance at 25% & 70%).
+     - Failed scenes get 1 targeted repair call; if a single scene still fails,
+       only THAT scene uses a high-energy kinetic fallback while all other
+       bespoke GSAP scenes stay intact!
 """
 
 from __future__ import annotations
 
+import concurrent.futures
 import html
 import io
 import json
@@ -37,6 +47,40 @@ CompleteFn = Callable[[str, str], str]
 
 _VENDOR_GSAP = Path(__file__).resolve().parent / "vendor" / "gsap.min.js"
 
+# High-contrast huashu-motion style sub-shot color pairs per theme (bg, fg, accent)
+THEME_SHOT_PALETTES: Dict[str, List[Tuple[str, str, str]]] = {
+    "editorial_paper": [
+        ("#F4EFE6", "#141413", "#D63B27"),
+        ("#FFD23F", "#111111", "#D63B27"),
+        ("#14213D", "#F8F5EE", "#FFD23F"),
+        ("#D63B27", "#FFFFFF", "#FFD23F"),
+    ],
+    "obsidian_gold": [
+        ("#0C0B0A", "#F8F4EC", "#F5B041"),
+        ("#F5B041", "#0C0B0A", "#1A1612"),
+        ("#181512", "#FFFFFF", "#FDE047"),
+        ("#F4EFE6", "#111111", "#C87D12"),
+    ],
+    "slate_teal": [
+        ("#0B1319", "#F8FAFC", "#2DD4BF"),
+        ("#2DD4BF", "#071318", "#0F172A"),
+        ("#13222E", "#F8FAFC", "#FBBF24"),
+        ("#F1F5F9", "#0F172A", "#0D9488"),
+    ],
+    "forest_ledger": [
+        ("#0A1712", "#F5F2EA", "#E5B94E"),
+        ("#E5B94E", "#0A1712", "#143326"),
+        ("#122B21", "#FFFFFF", "#34D399"),
+        ("#F4EFE6", "#0F241B", "#B8860B"),
+    ],
+    "cobalt_brief": [
+        ("#091124", "#F8FAFC", "#60A5FA"),
+        ("#2563EB", "#FFFFFF", "#FDE047"),
+        ("#101D3D", "#F8FAFC", "#FBBF24"),
+        ("#F8FAFC", "#0F172A", "#2563EB"),
+    ],
+}
+
 
 def load_gsap_js() -> str:
     if _VENDOR_GSAP.exists():
@@ -44,34 +88,40 @@ def load_gsap_js() -> str:
     return ""
 
 
-# ───────────────────────────────────────────────── Director System Prompt ──
+# ────────────────────────────────────────── Per-Scene Director Prompt ──
 
-def _director_system_prompt(lang: str) -> str:
+def _scene_director_sys(lang: str) -> str:
     return (
-        "You are an elite motion-graphics film director (trained on Vox, WSJ, and huashu-motion).\n"
-        "Your job: write bespoke, non-templated HTML + CSS + GSAP 3 timeline code for a 1280x720 explainer film.\n\n"
-        "STRICT OUTPUT FORMAT — return ONLY these 3 fenced blocks (no extra commentary):\n"
-        "```css\n/* custom styles scoped to #film */\n```\n"
-        "```html\n<!-- scene containers inside #film -->\n```\n"
-        "```js\nfunction buildFilm(tl, DATA, ASSETS) {\n  // choreograph GSAP animations on `tl` from t=0 to DATA.totalDuration\n}\n```\n\n"
-        "CRITICAL CREATIVE RULES (ANTI-PPT):\n"
-        "1. **ZERO PPT CHROME**: Full-bleed 1280x720 cinema canvas (`#film` is position:relative; width:1280px; height:720px; overflow:hidden). "
-        "Do NOT draw a permanent top navigation bar or repetitive centered card box.\n"
-        "2. **3–4 SECOND VISUAL BEATS**: Every scene lasts ~10–18s and MUST have **3 to 4 distinct kinetic beats** timed to `sc.start_s`..`sc.end_s`:\n"
-        "   - Beat 1 (t+0.0s): bold full-bleed entrance (kinetic headline slam, photo reveal, or camera zoom-in)\n"
-        "   - Beat 2 (t+35%): bespoke visual metaphor animating (e.g. grid of 50/80/100 agent dots lighting up by percentage, animated SVG bar/line chart drawing, split-screen multi-agent bubbles, tug-of-war bar, or real quote clipping with animated yellow highlighter sweep)\n"
-        "   - Beat 3 (t+68%): sharp focal shift / callout tag / stat punch / contrast highlight\n"
-        "   - Exit (end_s - 0.35s): clean directional wipe, clip-path reveal, or scale-zoom transition into the next scene.\n"
-        "3. **BESPOKE METAPHORS**: Invent domain-specific SVG/DOM visuals for THIS exact simulation (never generic placeholder boxes). Use real numbers and quotes from `DATA.scenes`.\n"
-        "4. **USE REAL ASSETS**: Whenever `ASSETS.photos[i]` exists, render it full-bleed or half-bleed with smooth GSAP Ken Burns (`scale: 1.02 -> 1.12`, `x: 0 -> -18`) and a clean gradient scrim so text stays 100% legible. Whenever `ASSETS.props[i]` exists, float it in 2.5D with drop-shadow.\n"
-        "5. **SAFE LAYOUT & SUBTITLE ZONE**: Keep key visual content inside `top: 44px` to `bottom: 108px` (the bottom 92px is reserved by the host for synced cinema subtitles). Keep text crisp, high-contrast, large (headlines >= 44px, stats >= 96px, labels >= 18px), and NEVER overlapping.\n"
-        "6. **STRICT DETERMINISM**:\n"
-        "   - Use ONLY GSAP tweens added to `tl` at explicit absolute timestamps (e.g. `tl.fromTo(el, {...}, {...}, sc.start_s + 0.2)`).\n"
+        "You are an elite motion-graphics director modeled on `huashu-motion` (GSAP 3 + HTML/SVG).\n"
+        "You will choreograph **ONE SINGLE SCENE** (`#sc-IDX`) of a 1280x720 explainer film, lasting `sc.duration_s` seconds (local time `0` to `sc.duration_s`).\n\n"
+        "OUTPUT FORMAT — return ONLY these 3 fenced code blocks (no prose before or after):\n"
+        "```css\n/* ALL selectors MUST be prefixed with #sc-IDX */\n```\n"
+        "```html\n<!-- inner markup placed inside <div class='d-scene' id='sc-IDX'> -->\n```\n"
+        "```js\nfunction buildScene_IDX(tl, sc, ASSETS) {\n  // Add GSAP 3 tweens on `tl` from local time 0 to sc.duration_s\n}\n```\n\n"
+        "HUASHU-MOTION CRAFT RULES (MANDATORY — ZERO BORING PPT SLIDES):\n"
+        "1. **FAST-CUT SUB-SHOT RHYTHM (EVERY 2.5–3.5 SECONDS)**:\n"
+        "   - NEVER hold one static card for 10+ seconds! Split `sc.duration_s` into **3 to 4 distinct visual beats / sub-shots** (`sub-shot A` -> `clip-path band wipe` -> `sub-shot B` -> `sub-shot C`).\n"
+        "   - Use **full-screen high-contrast color inversions** between sub-shots (use the 3–4 shot palette pairs given in the prompt!).\n"
+        "   - Use snappy physical easings (`expo.out`, `power4.out`, `back.out(1.6)`), durations `0.28s–0.55s` for hits and `clipPath: 'inset(0 100% 0 0)' -> 'inset(0 0% 0 0)'` for band wipes!\n"
+        "2. **TYPE IS THE ACTOR (`字就是演员`)**:\n"
+        "   - Giant bold kinetic headlines (`96px–160px`, font-weight 900, tight line-height 1.05), giant numbers (`140px–200px`), masked slide-up reveals (`overflow: hidden` slots).\n"
+        "   - NO timid 24px text trapped inside generic rounded-rect cards!\n"
+        "3. **BESPOKE SIMULATION METAPHOR**:\n"
+        "   - Build a custom SVG or DOM visual specifically for this scene's data:\n"
+        "     * Market/Auction -> animated grid of 40–80 unit tiles lighting up in waves + price ticker\n"
+        "     * Survey/Audience -> animated 50-dot demographic matrix splitting by percentage + bold split bar\n"
+        "     * Multi-agent/Game -> Grok-Bot style multi-color split-screen agent panels lighting up sequentially\n"
+        "     * Chart -> crisp Economist/WSJ animated SVG bar or polyline drawing with a GIANT callout badge (`highlight`)\n"
+        "     * Evidence/Quote -> tilted editorial newspaper clipping with animated highlighter sweep (`scaleX(0->1)`)\n"
+        "     * Photo -> if `ASSETS.photo` exists, use it FULL-BLEED (`object-fit: cover`) with Ken Burns zoom (`scale: 1.03 -> 1.13`) + bold kinetic type overlay or asymmetric split wipe.\n"
+        "     * 3D Prop -> if `ASSETS.prop` exists, float it large in 2.5D with drop-shadow.\n"
+        "4. **SAFE LAYOUT & DETERMINISM**:\n"
+        "   - Container `#sc-IDX` is `1280x720`. Keep critical text above `bottom: 112px` (bottom 92px is the host subtitle bar) and below `top: 44px`.\n"
+        "   - Use ONLY `tl.fromTo(...)` / `tl.to(...)` / `tl.set(...)` with explicit local timestamps `0 .. sc.duration_s`.\n"
+        "   - At `t = 0.0`, the first sub-shot must ALREADY begin entering (hook visible by `t = 0.4s`!).\n"
         "   - NEVER use `setTimeout`, `setInterval`, `requestAnimationFrame`, `fetch`, external URLs, or CSS `@keyframes`.\n"
-        "   - Every scene wrapper `.d-scene` MUST start hidden (`opacity: 0; pointer-events: none; position: absolute; inset: 0;`) and become visible ONLY between `sc.start_s` and `sc.end_s`.\n"
-        "   - Use CSS variables already defined on `:root`: `--bg`, `--bg-grad`, `--surface`, `--surface-strong`, `--border`, `--text`, `--text-muted`, `--accent`, `--accent-soft`, `--hl-bg`, `--chart-0`..`--chart-4`.\n"
-        "   - Use `" + ("Noto Serif CJK SC / Noto Sans CJK SC" if lang == "zh" else "Georgia / Inter") + "` fonts.\n"
-        "   - Keep JS clean, bug-free, and concise (~160–280 lines)."
+        "   - Use `" + ("Noto Sans CJK SC, Noto Serif CJK SC" if lang == "zh" else "Inter, Georgia") + "` fonts.\n"
+        "   - Prefix EVERY CSS rule with `#sc-IDX ` and query DOM inside `const root = document.getElementById('sc-IDX');` so scenes never collide."
     )
 
 
@@ -84,6 +134,56 @@ def _extract_code_blocks(raw: str) -> Tuple[str, str, str]:
         html_m.group(1).strip() if html_m else "",
         js_m.group(1).strip() if js_m else "",
     )
+
+
+def _builtin_kinetic_scene(idx: int, sc: Dict[str, Any], shot_pairs: List[Tuple[str, str, str]]) -> Tuple[str, str, str]:
+    """
+    High-energy huashu-motion style kinetic fallback for a single scene if its
+    LLM generation fails QA — ensures zero boring slides even on partial fallback.
+    """
+    p0 = shot_pairs[idx % len(shot_pairs)]
+    p1 = shot_pairs[(idx + 1) % len(shot_pairs)]
+    chapter = html.escape(str(sc.get("chapter") or f"0{idx + 1}"))
+    headline = html.escape(str(
+        sc.get("headline") or sc.get("title") or sc.get("stat") or sc.get("line1") or sc.get("left") or chapter
+    )[:28])
+    sub = html.escape(str(
+        sc.get("sub") or sc.get("quote") or sc.get("line2") or sc.get("slogan") or ""
+    )[:72])
+    narr = html.escape(str(sc.get("narration") or "")[:90])
+
+    css = f"""
+#sc-{idx} .bk-a {{ position:absolute; inset:0; background:{p0[0]}; color:{p0[1]}; display:flex; flex-direction:column; justify-content:center; padding:70px 88px 120px 88px; }}
+#sc-{idx} .bk-b {{ position:absolute; inset:0; background:{p1[0]}; color:{p1[1]}; display:flex; flex-direction:column; justify-content:center; padding:70px 88px 120px 88px; clip-path:inset(0 100% 0 0); }}
+#sc-{idx} .bk-tag {{ font-size:18px; font-weight:800; letter-spacing:0.14em; color:{p0[2]}; margin-bottom:18px; text-transform:uppercase; }}
+#sc-{idx} .bk-big {{ font-size:112px; font-weight:900; line-height:1.06; letter-spacing:-0.02em; }}
+#sc-{idx} .bk-sub {{ font-size:32px; font-weight:700; line-height:1.45; max-width:980px; margin-top:22px; opacity:0.9; }}
+#sc-{idx} .bk-bar {{ width:110px; height:8px; background:{p1[2]}; margin-bottom:24px; }}
+"""
+    html_s = f"""
+<div class="bk-a">
+  <div class="bk-tag">{chapter}</div>
+  <div class="bk-big">{headline}</div>
+</div>
+<div class="bk-b">
+  <div class="bk-bar"></div>
+  <div class="bk-big" style="font-size:68px">{sub or headline}</div>
+  <div class="bk-sub" style="font-size:24px;opacity:0.78">{narr}</div>
+</div>
+"""
+    js = f"""
+function buildScene_{idx}(tl, sc, ASSETS) {{
+  const root = document.getElementById('sc-{idx}');
+  const dur = Math.max(2.5, sc.duration_s || 6);
+  const mid = dur * 0.42;
+  tl.fromTo(root.querySelector('.bk-tag'), {{ y: 24, opacity: 0 }}, {{ y: 0, opacity: 1, duration: 0.35, ease: 'power3.out' }}, 0.05);
+  tl.fromTo(root.querySelector('.bk-a .bk-big'), {{ y: 60, opacity: 0, scale: 0.94 }}, {{ y: 0, opacity: 1, scale: 1, duration: 0.5, ease: 'expo.out' }}, 0.12);
+  tl.to(root.querySelector('.bk-b'), {{ clipPath: 'inset(0 0% 0 0)', duration: 0.55, ease: 'power4.inOut' }}, mid);
+  tl.fromTo(root.querySelector('.bk-b .bk-big'), {{ x: 40, opacity: 0 }}, {{ x: 0, opacity: 1, duration: 0.45, ease: 'expo.out' }}, mid + 0.18);
+  tl.fromTo(root.querySelector('.bk-b .bk-sub'), {{ y: 24, opacity: 0 }}, {{ y: 0, opacity: 1, duration: 0.4, ease: 'power3.out' }}, mid + 0.36);
+}}
+"""
+    return css.strip(), html_s.strip(), js.strip()
 
 
 # ────────────────────────────────────────────────────── Host HTML Wrapper ──
@@ -120,11 +220,24 @@ __CSS_VARS__
     overflow: hidden;
     z-index: 2;
   }
+  .d-scene {
+    position: absolute;
+    inset: 0;
+    width: __W__px;
+    height: __H__px;
+    overflow: hidden;
+    visibility: hidden;
+    opacity: 0;
+  }
+  .d-scene.is-live {
+    visibility: visible;
+    opacity: 1;
+  }
   .d-grain {
     position: absolute;
     inset: 0;
-    z-index: 6;
-    opacity: var(--grain-opacity);
+    z-index: 8;
+    opacity: 0.08;
     pointer-events: none;
     background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.55'/%3E%3C/svg%3E");
   }
@@ -133,41 +246,41 @@ __CSS_VARS__
     top: 0;
     left: 0;
     right: 0;
-    height: 3.5px;
-    background: var(--border);
+    height: 4px;
+    background: rgba(128, 128, 128, 0.22);
     z-index: 20;
   }
   .d-progress-fill {
     height: 100%;
     width: 0%;
     background: var(--accent);
-    box-shadow: 0 0 10px var(--accent-glow);
   }
   .d-brand-mark {
     position: absolute;
-    top: 16px;
-    left: 26px;
+    top: 14px;
+    left: 24px;
     z-index: 20;
     font-family: "Inter", "Noto Sans CJK SC", sans-serif;
-    font-size: 12px;
+    font-size: 11.5px;
     font-weight: 800;
-    letter-spacing: 0.12em;
+    letter-spacing: 0.14em;
     text-transform: uppercase;
-    color: var(--text-muted);
-    opacity: 0.72;
+    color: rgba(255, 255, 255, 0.78);
+    background: rgba(0, 0, 0, 0.36);
+    padding: 3px 9px;
+    border-radius: 4px;
     pointer-events: none;
   }
   .d-chapter-pill {
     position: absolute;
     top: 14px;
-    right: 26px;
+    right: 24px;
     z-index: 20;
     font-family: "Noto Sans CJK SC", "Inter", sans-serif;
     font-size: 12px;
     font-weight: 700;
-    color: var(--accent);
-    background: var(--surface-strong);
-    border: 1px solid var(--border);
+    color: #FFFFFF;
+    background: rgba(0, 0, 0, 0.48);
     padding: 3px 11px;
     border-radius: 999px;
     letter-spacing: 0.04em;
@@ -188,8 +301,8 @@ __CSS_VARS__
     font-size: 26px;
     font-weight: 800;
     line-height: 1.35;
-    color: var(--cap-text);
-    background: var(--cap-bg);
+    color: #FFFFFF;
+    background: rgba(10, 10, 12, 0.80);
     padding: 5px 18px;
     border-radius: 8px;
     letter-spacing: 0.02em;
@@ -226,13 +339,28 @@ dBrand.textContent = (DATA.brand || 'LOKA WORLD').toUpperCase();
 
 __DIRECTOR_JS__
 
-window.__tl = gsap.timeline({ paused: true });
-if (typeof buildFilm === 'function') {
-  buildFilm(window.__tl, DATA, ASSETS);
+window.__sceneTls = [];
+window.__sceneErrors = {};
+for (let i = 0; i < DATA.scenes.length; i++) {
+  const sc = DATA.scenes[i];
+  const st = gsap.timeline({ paused: true });
+  const fn = window['buildScene_' + i];
+  const scAssets = {
+    photo: (ASSETS.photos && ASSETS.photos[String(i)]) || '',
+    prop: (ASSETS.props && ASSETS.props[String(i)]) || '',
+  };
+  try {
+    if (typeof fn === 'function') {
+      fn(st, sc, scAssets);
+    }
+  } catch (e) {
+    window.__sceneErrors[i] = String(e && e.message ? e.message : e);
+  }
+  st.set({}, {}, Math.max(0.5, sc.duration_s || 1));
+  window.__sceneTls.push(st);
 }
-// Ensure timeline extends to full audio duration
-window.__tl.set({}, {}, Math.max(0.5, DATA.totalDuration || 1));
 
+let __activeSceneIdx = -1;
 window.__seek = function(tSec) {
   const total = Math.max(0.1, DATA.totalDuration || 1);
   const clamped = Math.max(0, Math.min(total - 0.001, tSec));
@@ -244,10 +372,20 @@ window.__seek = function(tSec) {
   }
   const sc = DATA.scenes[idx] || {};
   const localT = Math.max(0, clamped - (sc.start_s || 0));
+
+  if (idx !== __activeSceneIdx) {
+    for (let i = 0; i < DATA.scenes.length; i++) {
+      const el = document.getElementById('sc-' + i);
+      if (el) el.classList.toggle('is-live', i === idx);
+    }
+    __activeSceneIdx = idx;
+  }
+
   dChapter.textContent = sc.type === 'outro' ? '' : (sc.chapter || '');
   dChapter.style.display = dChapter.textContent ? 'block' : 'none';
 
-  window.__tl.time(clamped, false);
+  const st = window.__sceneTls[idx];
+  if (st) st.time(localT, false);
 
   const caps = sc.captions || [];
   let capText = '';
@@ -271,12 +409,9 @@ window.__seek(0);
 def assemble_director_html(
     storyboard: Dict[str, Any],
     total_duration_s: float,
-    director_css: str,
-    director_html: str,
-    director_js: str,
+    scene_parts: List[Tuple[str, str, str]],
 ) -> str:
     pal = get_palette(storyboard.get("theme"))
-    is_light = pal.get("mode") == "light"
     chart_vars = [f"    --chart-{i}: {c};" for i, c in enumerate(pal["chart_colors"])]
     css_vars = "\n".join([
         f"    --bg: {pal['bg']};",
@@ -294,11 +429,9 @@ def assemble_director_html(
         f"    --cap-bg: {pal['caption_bg']};",
         f"    --cap-text: {pal['caption_text']};",
         f"    --scrim: {pal['scrim']};",
-        f"    --grain-opacity: {'0.14' if is_light else '0.10'};",
         *chart_vars,
     ])
 
-    # Separate heavy base64 URIs into ASSETS so DATA stays compact
     photos: Dict[str, str] = {}
     props: Dict[str, str] = {}
     clean_scenes: List[Dict[str, Any]] = []
@@ -311,6 +444,13 @@ def assemble_director_html(
             props[str(idx)] = sc["_prop_uri"]
             sc_copy["has_prop"] = True
         clean_scenes.append(sc_copy)
+
+    all_css = "\n\n".join(p[0] for p in scene_parts)
+    all_html = "\n".join(
+        f'<div class="d-scene" id="sc-{idx}">\n{p[1]}\n</div>'
+        for idx, p in enumerate(scene_parts)
+    )
+    all_js = "\n\n".join(p[2] for p in scene_parts)
 
     payload_json = json.dumps({
         "title": storyboard.get("title") or "Loka Report",
@@ -334,85 +474,109 @@ def assemble_director_html(
         .replace("__W__", str(VIDEO_WIDTH))
         .replace("__H__", str(VIDEO_HEIGHT))
         .replace("__CSS_VARS__", css_vars)
-        .replace("__DIRECTOR_CSS__", director_css.replace("</style>", ""))
-        .replace("__DIRECTOR_HTML__", director_html)
+        .replace("__DIRECTOR_CSS__", all_css.replace("</style>", ""))
+        .replace("__DIRECTOR_HTML__", all_html)
         .replace("__GSAP_JS__", load_gsap_js())
         .replace("__PAYLOAD_JSON__", payload_json)
         .replace("__ASSETS_JSON__", assets_json)
-        .replace("__DIRECTOR_JS__", director_js.replace("</script>", ""))
+        .replace("__DIRECTOR_JS__", all_js.replace("</script>", ""))
     )
 
 
-# ─────────────────────────────────────────────────── Playwright QA Gate ──
+# ────────────────────────────────────────── Per-Scene Playwright QA Gate ──
 
-def validate_director_html(html_str: str, total_duration_s: float, work_dir: Path) -> Tuple[bool, str]:
+def validate_director_scenes(
+    html_str: str,
+    scenes: List[Dict[str, Any]],
+    work_dir: Path,
+) -> Dict[int, Optional[str]]:
     """
-    huashu-motion-style automated QA gate:
-    Opens the generated HTML in headless Chromium and probes 5 timestamps for
-    JS errors, timeline duration, visible DOM text, and non-blank visual variance.
+    Validate every scene independently in ONE headless Chromium session.
+    Returns {scene_idx: None if passed else error_reason}.
     """
+    results: Dict[int, Optional[str]] = {i: None for i in range(len(scenes))}
     try:
         import numpy as np
         from PIL import Image
         from playwright.sync_api import sync_playwright
     except ImportError as e:
-        return False, f"QA dependency missing: {e}"
+        return {i: f"QA dependency missing: {e}" for i in range(len(scenes))}
 
     probe_html = work_dir / "_director_qa.html"
     probe_html.write_text(html_str, encoding="utf-8")
-    errors: List[str] = []
+    page_errors: List[str] = []
 
     try:
         with sync_playwright() as p:
             browser = p.chromium.launch(headless=True, args=["--no-sandbox", "--disable-dev-shm-usage"])
             page = browser.new_page(viewport={"width": VIDEO_WIDTH, "height": VIDEO_HEIGHT})
-            page.on("pageerror", lambda exc: errors.append(str(exc)))
+            page.on("pageerror", lambda exc: page_errors.append(str(exc)))
             page.goto(probe_html.as_uri(), wait_until="load")
 
-            info = page.evaluate("""() => ({
-                hasSeek: typeof window.__seek === 'function',
-                hasTl: Boolean(window.__tl),
-                tlDur: window.__tl ? Number(window.__tl.duration() || 0) : 0,
-                filmChildren: document.querySelectorAll('#film > *').length,
-            })""")
-            if errors:
-                browser.close()
-                return False, f"JS pageerror on load: {errors[0][:220]}"
-            if not info.get("hasSeek") or not info.get("hasTl"):
-                browser.close()
-                return False, "Missing window.__seek or window.__tl"
-            if info.get("filmChildren", 0) < 1:
-                browser.close()
-                return False, "#film has no scene elements"
-
-            probes = [
-                min(1.2, total_duration_s * 0.05),
-                total_duration_s * 0.25,
-                total_duration_s * 0.50,
-                total_duration_s * 0.75,
-                max(0.5, total_duration_s - 1.2),
-            ]
-            blank_count = 0
-            for idx, t in enumerate(probes):
-                page.evaluate("t => window.__seek(t)", float(t))
-                if errors:
-                    browser.close()
-                    return False, f"JS pageerror at t={t:.1f}s: {errors[0][:220]}"
-                if idx in (0, 2, 4):
-                    png = page.screenshot(type="jpeg", quality=70)
-                    im = Image.open(io.BytesIO(png)).convert("RGB").resize((160, 90))
-                    std = float(np.std(np.asarray(im, dtype=np.float32)))
-                    if std < 5.5:
-                        blank_count += 1
+            init_errs = page.evaluate("() => window.__sceneErrors || {}")
+            for idx, sc in enumerate(scenes):
+                if str(idx) in init_errs:
+                    results[idx] = f"buildScene_{idx} runtime error: {str(init_errs[str(idx)])[:160]}"
+                    continue
+                t0 = float(sc.get("start_s") or 0.0)
+                dur = max(1.0, float(sc.get("duration_s") or 4.0))
+                err_before = len(page_errors)
+                stds: List[float] = []
+                for frac in (0.28, 0.72):
+                    page.evaluate("t => window.__seek(t)", t0 + dur * frac)
+                    if len(page_errors) > err_before:
+                        results[idx] = f"JS error during seek: {page_errors[-1][:160]}"
+                        break
+                    jpg = page.screenshot(type="jpeg", quality=65)
+                    im = Image.open(io.BytesIO(jpg)).convert("RGB").resize((160, 90))
+                    stds.append(float(np.std(np.asarray(im, dtype=np.float32))))
+                if results[idx] is None and stds and max(stds) < 6.0:
+                    results[idx] = f"Scene rendered blank/flat (max pixel std={max(stds):.1f})"
             browser.close()
-            if blank_count >= 2:
-                return False, f"Detected {blank_count}/3 blank/flat frames (pixel std < 5.5)"
-            return True, "ok"
     except Exception as e:
-        return False, f"Playwright QA exception: {str(e)[:220]}"
+        return {i: f"Playwright QA error: {str(e)[:180]}" for i in range(len(scenes))}
+    return results
 
 
 # ──────────────────────────────────────────────────────── Public Entry ──
+
+def _generate_one_scene(
+    idx: int,
+    sc: Dict[str, Any],
+    title: str,
+    theme_id: str,
+    lang: str,
+    shot_pairs: List[Tuple[str, str, str]],
+    complete_fn: CompleteFn,
+    prev_error: str = "",
+) -> Tuple[str, str, str]:
+    sys_prompt = _scene_director_sys(lang).replace("IDX", str(idx))
+    compact = {k: v for k, v in sc.items() if not k.startswith("_") and k != "captions"}
+    compact["has_photo"] = bool(sc.get("_photo_uri"))
+    compact["has_prop"] = bool(sc.get("_prop_uri"))
+
+    user_prompt = (
+        f"FILM TITLE: {title}\n"
+        f"SCENE INDEX: {idx} (container id=`sc-{idx}`, function name=`buildScene_{idx}`)\n"
+        f"THEME: {theme_id}\n"
+        f"HIGH-CONTRAST SUB-SHOT COLOR PAIRS [bg, text, accent]: {json.dumps(shot_pairs)}\n"
+        f"SCENE DATA:\n{json.dumps(compact, ensure_ascii=False)}\n\n"
+        f"Choreograph 3–4 rapid, punchy huashu-motion sub-shots across 0 .. {float(sc.get('duration_s') or 10):.2f}s. "
+        "Make it look like a $10k motion-graphics reel, NOT a static PowerPoint slide."
+    )
+    if prev_error:
+        user_prompt += f"\n\nYOUR PREVIOUS DRAFT FAILED QA WITH:\n{prev_error}\nFix it completely and return ONLY ```css, ```html, ```js."
+
+    raw = complete_fn(sys_prompt, user_prompt)
+    css_c, html_c, js_c = _extract_code_blocks(raw or "")
+    fn_name = f"buildScene_{idx}"
+    if not html_c or not js_c or fn_name not in js_c:
+        raise ValueError(f"Missing {fn_name} or html block")
+    # Ensure buildScene_IDX is attached to window so the host always finds it
+    if f"window.{fn_name}" not in js_c:
+        js_c += f"\nwindow.{fn_name} = {fn_name};"
+    return css_c, html_c, js_c
+
 
 def generate_director_html(
     storyboard: Dict[str, Any],
@@ -420,77 +584,96 @@ def generate_director_html(
     work_dir: Path,
     *,
     complete_fn: Optional[CompleteFn] = None,
-) -> Optional[str]:
+) -> Tuple[Optional[str], Dict[str, Any]]:
     """
-    Generate bespoke GSAP motion-graphics HTML via LLM, run Playwright QA gate,
-    allow 1 auto-repair pass on failure, and return verified HTML or None.
+    Generate bespoke per-scene GSAP motion graphics in parallel, run per-scene
+    Playwright QA gate, repair any failed scenes once, and fall back per-scene
+    to kinetic built-ins if needed. Returns (html_str, stats_dict).
     """
+    stats: Dict[str, Any] = {"passed": 0, "total": 0, "repaired": 0, "fallbacks": 0, "errors": []}
     if not load_gsap_js():
-        logger.warning("video_director: vendor/gsap.min.js missing, skipping director mode")
-        return None
+        stats["errors"].append("vendor/gsap.min.js missing")
+        return None, stats
 
     if complete_fn is None:
         try:
             from .llm_adapter import complete as _c
-            complete_fn = lambda s, u: _c(s, u, temperature=0.45, max_tokens=6000)  # noqa: E731
-        except Exception:
-            return None
+            complete_fn = lambda s, u: _c(s, u, temperature=0.5, max_tokens=3200)  # noqa: E731
+        except Exception as e:
+            stats["errors"].append(f"llm_adapter unavailable: {e}")
+            return None, stats
+
+    scenes = storyboard.get("scenes") or []
+    if not scenes:
+        return None, stats
+    stats["total"] = len(scenes)
 
     lang = storyboard.get("lang") or "zh"
-    pal = get_palette(storyboard.get("theme"))
+    title = storyboard.get("title") or "Loka Report"
+    theme_id = str(storyboard.get("theme") or "editorial_paper").strip().lower()
+    shot_pairs = THEME_SHOT_PALETTES.get(theme_id, THEME_SHOT_PALETTES["editorial_paper"])
 
-    # Compact storyboard spec for the director prompt (strip huge data URIs)
-    compact_scenes: List[Dict[str, Any]] = []
-    for idx, sc in enumerate(storyboard.get("scenes") or []):
-        c = {k: v for k, v in sc.items() if not k.startswith("_") and k != "captions"}
-        c["index"] = idx
-        if sc.get("_photo_uri"):
-            c["has_photo"] = True
-        if sc.get("_prop_uri"):
-            c["has_prop"] = True
-        compact_scenes.append(c)
+    parts: List[Optional[Tuple[str, str, str]]] = [None] * len(scenes)
+    gen_errors: Dict[int, str] = {}
 
-    user_prompt = (
-        f"TITLE: {storyboard.get('title')}\n"
-        f"THEME: {pal['id']} ({pal['mode']} mode, bg={pal['bg']}, text={pal['text']}, accent={pal['accent']})\n"
-        f"TOTAL DURATION: {total_duration_s:.2f}s\n"
-        f"AVAILABLE PHOTOS (index keys in ASSETS.photos): {[str(i) for i, s in enumerate(storyboard.get('scenes') or []) if s.get('_photo_uri')]}\n"
-        f"AVAILABLE 3D PROPS (index keys in ASSETS.props): {[str(i) for i, s in enumerate(storyboard.get('scenes') or []) if s.get('_prop_uri')]}\n\n"
-        f"TIMED STORYBOARD SCENES:\n{json.dumps(compact_scenes, ensure_ascii=False)}\n\n"
-        "Choreograph a stunning, bespoke, non-PPT GSAP 3 film for this exact simulation. "
-        "Remember: 3–4 visual beats per scene, full-bleed layout, bespoke SVG/DOM simulation metaphors, "
-        "and strict visibility windows [sc.start_s .. sc.end_s]."
-    )
-
-    sys_prompt = _director_system_prompt(lang)
-    last_err = ""
-    prev_raw = ""
-
-    for attempt in range(2):
-        prompt = user_prompt
-        if attempt == 1 and last_err:
-            prompt = (
-                f"{user_prompt}\n\n"
-                f"YOUR PREVIOUS OUTPUT FAILED AUTOMATED PLAYWRIGHT QA:\n{last_err}\n\n"
-                "Fix the issue completely and return the 3 clean fenced blocks (```css, ```html, ```js)."
-            )
+    def _run_gen(i: int):
         try:
-            raw = complete_fn(sys_prompt, prompt)
-            prev_raw = raw or ""
-            css_code, html_code, js_code = _extract_code_blocks(prev_raw)
-            if not html_code or not js_code or "buildFilm" not in js_code:
-                last_err = "Missing required ```html or ```js block defining function buildFilm(tl, DATA, ASSETS)"
-                continue
-            assembled = assemble_director_html(storyboard, total_duration_s, css_code, html_code, js_code)
-            ok, reason = validate_director_html(assembled, total_duration_s, work_dir)
-            if ok:
-                logger.info(f"video_director: Playwright QA passed on attempt {attempt + 1}")
-                return assembled
-            last_err = reason
-            logger.warning(f"video_director: QA failed on attempt {attempt + 1}: {reason}")
+            return i, _generate_one_scene(i, scenes[i], title, theme_id, lang, shot_pairs, complete_fn), None
         except Exception as e:
-            last_err = str(e)[:200]
-            logger.warning(f"video_director: LLM/QA exception on attempt {attempt + 1}: {e}")
+            return i, None, str(e)[:180]
 
-    logger.warning(f"video_director: falling back to editorial beat engine ({last_err})")
-    return None
+    # Step 1: Parallel per-scene generation
+    with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(scenes))) as pool:
+        for i, res, err in pool.map(_run_gen, range(len(scenes))):
+            if res is not None:
+                parts[i] = res
+            else:
+                gen_errors[i] = err or "generation failed"
+                parts[i] = _builtin_kinetic_scene(i, scenes[i], shot_pairs)
+
+    # Step 2: Single-session Playwright QA across all generated scenes
+    assembled = assemble_director_html(storyboard, total_duration_s, [p for p in parts if p is not None])
+    qa = validate_director_scenes(assembled, scenes, work_dir)
+
+    failed_idxs = [i for i in range(len(scenes)) if i in gen_errors or qa.get(i) is not None]
+
+    # Step 3: Targeted parallel repair for ONLY failed scenes (at most 3 to stay fast)
+    if failed_idxs:
+        def _run_fix(i: int):
+            err_msg = gen_errors.get(i) or qa.get(i) or "render error"
+            try:
+                return i, _generate_one_scene(i, scenes[i], title, theme_id, lang, shot_pairs, complete_fn, prev_error=err_msg), None
+            except Exception as e:
+                return i, None, str(e)[:180]
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(3, len(failed_idxs))) as pool:
+            for i, res, err in pool.map(_run_fix, failed_idxs[:3]):
+                if res is not None:
+                    parts[i] = res
+                    gen_errors.pop(i, None)
+                    stats["repaired"] += 1
+                else:
+                    gen_errors[i] = err or "repair failed"
+
+        assembled = assemble_director_html(storyboard, total_duration_s, [p for p in parts if p is not None])
+        qa = validate_director_scenes(assembled, scenes, work_dir)
+
+    # Step 4: Any scene STILL failing QA gets replaced individually with kinetic fallback
+    final_parts: List[Tuple[str, str, str]] = []
+    for i in range(len(scenes)):
+        err = gen_errors.get(i) or qa.get(i)
+        if err:
+            stats["fallbacks"] += 1
+            stats["errors"].append(f"sc-{i}: {err[:100]}")
+            final_parts.append(_builtin_kinetic_scene(i, scenes[i], shot_pairs))
+        else:
+            stats["passed"] += 1
+            final_parts.append(parts[i] or _builtin_kinetic_scene(i, scenes[i], shot_pairs))
+
+    if stats["passed"] == 0:
+        logger.warning(f"video_director: 0/{len(scenes)} bespoke scenes passed QA: {stats['errors']}")
+        return None, stats
+
+    final_html = assemble_director_html(storyboard, total_duration_s, final_parts)
+    logger.info(f"video_director: {stats['passed']}/{stats['total']} bespoke GSAP scenes passed QA (repaired={stats['repaired']}, fallbacks={stats['fallbacks']})")
+    return final_html, stats

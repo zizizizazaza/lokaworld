@@ -207,22 +207,24 @@ def test_audio_synth_and_director_assembly(tmp_path: Path):
     )
     assert sfx_wav.exists() and sfx_wav.stat().st_size > 100_000
 
-    # 3. Director code extraction + HTML assembly
+    # 3. Per-scene Director code extraction + HTML assembly
     raw_llm = """
 ```css
-.d-scene { position: absolute; inset: 0; opacity: 0; }
+#sc-0 .title { font-size: 120px; font-weight: 900; }
 ```
 ```html
-<div class="d-scene" id="s0"><h1>Hello Film</h1></div>
+<div class="title">Hello Film</div>
 ```
 ```js
-function buildFilm(tl, DATA, ASSETS) {
-  tl.to('#s0', { opacity: 1, duration: 0.4 }, 0);
+function buildScene_0(tl, sc, ASSETS) {
+  const root = document.getElementById('sc-0');
+  tl.fromTo(root.querySelector('.title'), { opacity: 0, y: 40 }, { opacity: 1, y: 0, duration: 0.4 }, 0);
 }
+window.buildScene_0 = buildScene_0;
 ```
 """
     css, html_b, js = _extract_code_blocks(raw_llm)
-    assert ".d-scene" in css and "Hello Film" in html_b and "buildFilm" in js
+    assert "#sc-0" in css and "Hello Film" in html_b and "buildScene_0" in js
 
     sb = sanitize_storyboard({
         "title": "测试导演模式",
@@ -231,8 +233,8 @@ function buildFilm(tl, DATA, ASSETS) {
         "scenes": [{"chapter": "开场", "type": "quote", "line1": "A", "narration": "测试口播文案内容。", "start_s": 0.0, "end_s": 5.0, "duration_s": 5.0}],
     })
     assert sb is not None and sb["mode"] == "director"
-    assembled = assemble_director_html(sb, 5.0, css, html_b, js)
+    assembled = assemble_director_html(sb, 5.0, [(css, html_b, js)])
     assert "__GSAP_JS__" not in assembled
     assert "__DIRECTOR_JS__" not in assembled
-    assert "window.__tl" in assembled and "window.__seek" in assembled
+    assert "window.__sceneTls" in assembled and "window.__seek" in assembled
 
