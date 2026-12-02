@@ -102,7 +102,7 @@ def _scene_director_sys(lang: str) -> str:
         "1. **OPAQUE FULL-SCREEN `.shot` LAYERS (PREVENTS ALL TEXT OVERLAP!)**:\n"
         "   - Split `sc.duration_s` into **3 distinct full-screen `.shot` layers**: `<div class='shot s1'>`, `<div class='shot s2'>`, `<div class='shot s3'>`.\n"
         "   - EVERY `.shot` MUST have `position: absolute; inset: 0; width: 1280px; height: 720px; overflow: hidden;` AND a **100% OPAQUE solid `background` color** from the provided `(bg, text, accent)` color pairs!\n"
-        "   - `.s1` is visible at `t=0`. `.s2` starts with `clip-path: inset(0 100% 0 0)` and wipes in cleanly at ~33% of `sc.duration_s` (`clipPath: 'inset(0 0% 0 0)'`), completely covering `.s1`. `.s3` starts with `clip-path: inset(0 100% 0 0)` and wipes in at ~66%, completely covering `.s2`. Because each `.shot` has a solid opaque background, text from two shots can NEVER collide!\n"
+        "   - `.s1` is visible at `t=0`. `.s2` starts with `clip-path: inset(0 100% 0 0)` and wipes in cleanly at ~33% of `sc.duration_s` (`clipPath: 'inset(0 0% 0 0)'`), completely covering `.s1`. `.s3` starts with `clip-path: inset(0 100% 0 0)` and wipes in at ~66%, completely covering `.s2`. NEVER fade out the final `.shot` before `sc.duration_s` (keep the final frame crisp and visible all the way to `sc.duration_s`!).\n"
         "   - Inside any single `.shot`, use clean `display: flex` or `display: grid` layout (NEVER stack two `position: absolute` text blocks on top of each other!).\n"
         "2. **TYPE IS THE ACTOR (`字就是演员`) + STRICT HIGH CONTRAST**:\n"
         "   - Giant bold kinetic headlines (`88px–148px`, font-weight 900, line-height 1.08), giant numbers (`128px–180px`).\n"
@@ -261,6 +261,12 @@ __CSS_VARS__
     visibility: visible;
     opacity: 1;
   }
+  /* Strict stacking-context isolation per .shot layer so .s1 text can NEVER punch through .s2/.s3 */
+  .d-scene .shot { position: absolute; inset: 0; width: __W__px; height: __H__px; overflow: hidden; isolation: isolate; }
+  .d-scene .shot.s1 { z-index: 1; }
+  .d-scene .shot.s2 { z-index: 2; }
+  .d-scene .shot.s3 { z-index: 3; }
+  .d-scene .shot.s4 { z-index: 4; }
   .d-grain {
     position: absolute;
     inset: 0;
@@ -555,7 +561,7 @@ def validate_director_scenes(
                 dur = max(1.0, float(sc.get("duration_s") or 4.0))
                 err_before = len(page_errors)
                 stds: List[float] = []
-                for frac in (0.20, 0.52, 0.82):
+                for frac in (0.20, 0.52, 0.88):
                     page.evaluate("t => window.__seek(t)", t0 + dur * frac)
                     if len(page_errors) > err_before:
                         results[idx] = f"JS error during seek: {page_errors[-1][:160]}"
