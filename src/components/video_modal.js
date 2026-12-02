@@ -782,7 +782,15 @@ export function openVideoModal({ projectId, projectTitle = '', readonly = false,
     updateDurationPill();
 
     const th = _getTheme(currentScript.theme);
+    const curMode = currentScript.mode === 'editorial' ? 'editorial' : 'director';
     const mfStyle = `--mf-bg:${th.bg};--mf-fg:${th.fg};--mf-accent:${th.accent};`;
+    const modesHtml = [
+      { id: 'director', zh: 'AI 导演定制（专属动效 + BGM）', en: 'AI Director (Custom GSAP + BGM)' },
+      { id: 'editorial', zh: '极速杂志流（快速出片 + BGM）', en: 'Fast Editorial (Beat Flow + BGM)' },
+    ].map((m) => `
+      <button type="button" class="${NS}__tone ${curMode === m.id ? 'is-active' : ''}" data-mode="${m.id}" ${rewriting ? 'disabled' : ''}>
+        ${_esc(zh ? m.zh : m.en)}
+      </button>`).join('');
     const themesHtml = THEMES.map((t) => `
       <button type="button" class="${NS}__theme-chip ${th.id === t.id ? 'is-active' : ''}" data-theme="${t.id}" ${rewriting ? 'disabled' : ''}>
         <span class="${NS}__swatch" style="background:linear-gradient(135deg, ${t.bg} 50%, ${t.accent} 50%)"></span>
@@ -828,6 +836,10 @@ export function openVideoModal({ projectId, projectTitle = '', readonly = false,
 
     bodyEl.innerHTML = `
       <div class="${NS}__tones" style="margin-bottom:8px">
+        <span class="${NS}__tone-lbl">${zh ? '导演引擎' : 'Engine'}</span>
+        ${modesHtml}
+      </div>
+      <div class="${NS}__tones" style="margin-bottom:8px">
         <span class="${NS}__tone-lbl">${zh ? '画面风格' : 'Theme'}</span>
         ${themesHtml}
       </div>
@@ -863,6 +875,16 @@ export function openVideoModal({ projectId, projectTitle = '', readonly = false,
       const hasChange = selectedTone !== appliedTone || Boolean((instrInput?.value || '').trim());
       rewriteBtn.classList.toggle('is-ready', hasChange);
     };
+
+    // Render engine mode chips -> immediate toggle (no LLM call needed)
+    bodyEl.querySelectorAll('[data-mode]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const mode = btn.dataset.mode;
+        if (!mode || rewriting) return;
+        currentScript.mode = mode;
+        renderScriptEditor(currentScript);
+      });
+    });
 
     // Theme chips -> immediate visual palette switch (no LLM call needed)
     bodyEl.querySelectorAll('[data-theme]').forEach((btn) => {
