@@ -130,18 +130,20 @@ _LAYOUT_ROTATION = [
 
 
 def _pick_scene_layout(idx: int, sc: Dict[str, Any]) -> Tuple[str, str]:
-    """Deterministically assign a non-repeating layout archetype for scene `idx`."""
+    """Deterministically assign a diverse layout archetype for scene `idx`."""
     stype = str(sc.get("type") or "").lower()
     if stype == "outro":
         key = "center_monolith"
     elif stype in ("compare", "arrow"):
-        key = "split_50_50" if idx % 2 == 0 else "bento_grid"
+        key = "split_50_50"
     elif stype == "chart":
-        key = "top_banner_bottom_stage" if idx % 2 == 0 else "visual_left_copy_right"
+        key = "top_banner_bottom_stage"
     elif stype in ("evidence", "quote"):
-        key = "editorial_card_center" if idx % 2 == 0 else "center_monolith"
+        key = "editorial_card_center"
     elif stype == "prop_spotlight":
         key = "visual_left_copy_right"
+    elif stype in ("hero_stat", "icon_card"):
+        key = "bento_grid" if idx % 2 == 1 else "center_monolith"
     else:
         key = _LAYOUT_ROTATION[idx % len(_LAYOUT_ROTATION)]
     return key, LAYOUT_ARCHETYPES[key]
