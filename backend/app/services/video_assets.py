@@ -421,6 +421,38 @@ def _fetch_unsplash(query: str, access_key: str) -> Optional[Tuple[bytes, str]]:
     return None
 
 
+def _fetch_pixabay(query: str, api_key: str) -> Optional[Tuple[bytes, str]]:
+    """High-quota free photography backup via Pixabay API (100 req/min)."""
+    try:
+        r = requests.get(
+            "https://pixabay.com/api/",
+            params={
+                "key": api_key,
+                "q": query,
+                "image_type": "photo",
+                "orientation": "horizontal",
+                "safesearch": "true",
+                "per_page": 5,
+            },
+            headers={"User-Agent": _UA},
+            timeout=10,
+        )
+        if r.status_code != 200:
+            return None
+        hits = r.json().get("hits") or []
+        for ph in hits:
+            url = ph.get("largeImageURL") or ph.get("webformatURL")
+            if not url:
+                continue
+            img_r = requests.get(url, headers={"User-Agent": _UA}, timeout=12)
+            if img_r.status_code == 200 and len(img_r.content) > 6000:
+                author = ph.get("user") or "Photo"
+                return img_r.content, f"Pixabay · {author}"
+    except Exception as e:
+        logger.debug(f"video_assets: pixabay failed for {query!r}: {e}")
+    return None
+
+
 def _fetch_wikimedia(query: str) -> Optional[Tuple[bytes, str]]:
     """Zero-key free photography fallback via Wikimedia Commons MediaWiki API."""
     try:
@@ -613,6 +645,7 @@ def fetch_stock_photo(query: str, cache_dir: Path) -> Optional[Dict[str, str]]:
     res: Optional[Tuple[bytes, str]] = None
     pexels_key = os.environ.get("PEXELS_API_KEY", "").strip()
     unsplash_key = os.environ.get("UNSPLASH_ACCESS_KEY", "").strip()
+    pixabay_key = os.environ.get("PIXABAY_API_KEY", "").strip()
     variants = _query_variants(q)
 
     for vq in variants:
@@ -620,6 +653,8 @@ def fetch_stock_photo(query: str, cache_dir: Path) -> Optional[Dict[str, str]]:
             res = _fetch_pexels(vq, pexels_key)
         if unsplash_key and res is None:
             res = _fetch_unsplash(vq, unsplash_key)
+        if pixabay_key and res is None:
+            res = _fetch_pixabay(vq, pixabay_key)
         if res is None:
             res = _fetch_openverse(vq)
         if res is None:
@@ -765,11 +800,113 @@ def _get_image_gen_config() -> Optional[Tuple[str, str, str]]:
     return key, base_url, model
 
 
+def _render_procedural_3d_prop(prop_prompt: str, accent_hex: str) -> str:
+    """
+    Zero-key fallback: synthesize a crisp 2.5D isometric glass/matte editorial
+    emblem as an SVG data URI matching the prompt's domain & theme accent color.
+    Ensures every `prop_spotlight` / key scene gets a high-craft floating visual
+    even when no paid image-generation API key is configured.
+    """
+    low = (prop_prompt or "").lower()
+    ac = accent_hex if re.match(r"^#[0-9a-fA-F]{6}$", accent_hex or "") else "#E5B94E"
+
+    if any(k in low for k in ("tea", "coffee", "cup", "drink", "beverage", "cafe", "茶", "咖啡", "杯")):
+        # 2.5D stylized editorial drink cup + lid + straw + floating price ring
+        inner = f"""
+        <ellipse cx="256" cy="402" rx="116" ry="28" fill="#000" opacity="0.28"/>
+        <path d="M168 176 L344 176 L316 376 C312 396 200 396 196 376 Z" fill="url(#gBody)" stroke="rgba(255,255,255,0.35)" stroke-width="3"/>
+        <path d="M174 238 L338 238 L328 310 L184 310 Z" fill="{ac}" opacity="0.92"/>
+        <ellipse cx="256" cy="176" rx="96" ry="26" fill="url(#gTop)" stroke="rgba(255,255,255,0.55)" stroke-width="3"/>
+        <path d="M160 162 C160 130 352 130 352 162 L352 178 C352 198 160 198 160 178 Z" fill="url(#gLid)" stroke="rgba(255,255,255,0.45)" stroke-width="2.5"/>
+        <rect x="276" y="72" width="18" height="92" rx="9" transform="rotate(14 285 118)" fill="{ac}" stroke="#FFF" stroke-width="2.5"/>
+        <circle cx="256" cy="274" r="24" fill="#FFF" opacity="0.92"/>
+        <circle cx="256" cy="274" r="12" fill="{ac}"/>
+        """
+    elif any(k in low for k in ("house", "home", "building", "estate", "apartment", "房", "楼", "学区")):
+        # 2.5D isometric architectural block + glowing roof
+        inner = f"""
+        <ellipse cx="256" cy="410" rx="146" ry="34" fill="#000" opacity="0.28"/>
+        <polygon points="256,118 392,196 256,268 120,196" fill="{ac}" stroke="rgba(255,255,255,0.55)" stroke-width="3"/>
+        <polygon points="120,196 256,268 256,396 120,324" fill="url(#gLeft)" stroke="rgba(255,255,255,0.28)" stroke-width="2.5"/>
+        <polygon points="392,196 256,268 256,396 392,324" fill="url(#gRight)" stroke="rgba(255,255,255,0.22)" stroke-width="2.5"/>
+        <polygon points="158,244 214,274 214,322 158,292" fill="{ac}" opacity="0.88"/>
+        <polygon points="296,278 352,248 352,296 296,326" fill="#FFF" opacity="0.24"/>
+        """
+    elif any(k in low for k in ("coin", "money", "profit", "gold", "price", "bank", "cash", "钱", "利润", "补贴", "币")):
+        # 2.5D stacked isometric metallic coins + rising bar
+        inner = f"""
+        <ellipse cx="256" cy="412" rx="138" ry="30" fill="#000" opacity="0.28"/>
+        <path d="M138 320 L138 362 C138 390 374 390 374 362 L374 320 Z" fill="url(#gLeft)" stroke="rgba(255,255,255,0.25)" stroke-width="2.5"/>
+        <ellipse cx="256" cy="320" rx="118" ry="36" fill="url(#gTop)" stroke="rgba(255,255,255,0.45)" stroke-width="2.5"/>
+        <path d="M148 252 L148 294 C148 320 364 320 364 294 L364 252 Z" fill="{ac}" opacity="0.86" stroke="rgba(255,255,255,0.35)" stroke-width="2.5"/>
+        <ellipse cx="256" cy="252" rx="108" ry="32" fill="{ac}" stroke="#FFF" stroke-width="3"/>
+        <path d="M162 184 L162 222 C162 246 350 246 350 222 L350 184 Z" fill="url(#gBody)" stroke="rgba(255,255,255,0.38)" stroke-width="2.5"/>
+        <ellipse cx="256" cy="184" rx="94" ry="28" fill="url(#gTop)" stroke="#FFF" stroke-width="3"/>
+        <ellipse cx="256" cy="184" rx="58" ry="16" fill="none" stroke="{ac}" stroke-width="4"/>
+        """
+    elif any(k in low for k in ("scale", "balance", "auction", "gavel", "compare", "天平", "拍卖", "博弈")):
+        # 2.5D editorial equilibrium prism & orbiting spheres
+        inner = f"""
+        <ellipse cx="256" cy="410" rx="140" ry="28" fill="#000" opacity="0.28"/>
+        <polygon points="256,148 350,368 162,368" fill="url(#gBody)" stroke="rgba(255,255,255,0.38)" stroke-width="3"/>
+        <polygon points="256,148 350,368 256,368" fill="url(#gRight)" opacity="0.65"/>
+        <rect x="92" y="182" width="328" height="16" rx="8" transform="rotate(-8 256 190)" fill="{ac}" stroke="#FFF" stroke-width="2.5"/>
+        <circle cx="122" cy="212" r="40" fill="url(#gTop)" stroke="#FFF" stroke-width="3"/>
+        <circle cx="388" cy="168" r="52" fill="{ac}" stroke="#FFF" stroke-width="3"/>
+        """
+    else:
+        # 2.5D isometric data monolith cube + glowing accent core (universal editorial prop)
+        inner = f"""
+        <ellipse cx="256" cy="416" rx="140" ry="30" fill="#000" opacity="0.28"/>
+        <polygon points="256,104 396,184 256,264 116,184" fill="url(#gTop)" stroke="rgba(255,255,255,0.55)" stroke-width="3"/>
+        <polygon points="116,184 256,264 256,396 116,316" fill="url(#gLeft)" stroke="rgba(255,255,255,0.28)" stroke-width="2.5"/>
+        <polygon points="396,184 256,264 256,396 396,316" fill="url(#gRight)" stroke="rgba(255,255,255,0.22)" stroke-width="2.5"/>
+        <polygon points="256,146 336,192 256,238 176,192" fill="{ac}" stroke="#FFF" stroke-width="2.5"/>
+        <circle cx="256" cy="192" r="22" fill="#FFF" opacity="0.92"/>
+        """
+
+    svg = (
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">'
+        f'<defs>'
+        f'<radialGradient id="gGlow" cx="50%" cy="45%" r="48%">'
+        f'<stop offset="0%" stop-color="{ac}" stop-opacity="0.32"/>'
+        f'<stop offset="100%" stop-color="{ac}" stop-opacity="0"/>'
+        f'</radialGradient>'
+        f'<linearGradient id="gTop" x1="0" y1="0" x2="1" y2="1">'
+        f'<stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.96"/>'
+        f'<stop offset="100%" stop-color="#CBD5E1" stop-opacity="0.88"/>'
+        f'</linearGradient>'
+        f'<linearGradient id="gBody" x1="0" y1="0" x2="1" y2="1">'
+        f'<stop offset="0%" stop-color="#F8FAFC" stop-opacity="0.94"/>'
+        f'<stop offset="100%" stop-color="#94A3B8" stop-opacity="0.92"/>'
+        f'</linearGradient>'
+        f'<linearGradient id="gLid" x1="0" y1="0" x2="0" y2="1">'
+        f'<stop offset="0%" stop-color="#FFFFFF"/>'
+        f'<stop offset="100%" stop-color="#CBD5E1"/>'
+        f'</linearGradient>'
+        f'<linearGradient id="gLeft" x1="0" y1="0" x2="0" y2="1">'
+        f'<stop offset="0%" stop-color="#334155"/>'
+        f'<stop offset="100%" stop-color="#0F172A"/>'
+        f'</linearGradient>'
+        f'<linearGradient id="gRight" x1="0" y1="0" x2="1" y2="1">'
+        f'<stop offset="0%" stop-color="#1E293B"/>'
+        f'<stop offset="100%" stop-color="#090D16"/>'
+        f'</linearGradient>'
+        f'</defs>'
+        f'<circle cx="256" cy="240" r="210" fill="url(#gGlow)"/>'
+        f'{inner}'
+        f'</svg>'
+    )
+    b64 = base64.b64encode(svg.encode("utf-8")).decode("ascii")
+    return f"data:image/svg+xml;base64,{b64}"
+
+
 def generate_3d_prop(prop_prompt: str, accent_hex: str, cache_dir: Path) -> Optional[str]:
     """
     Generate a single stylized 3D editorial prop on a flat #E9E9EE backdrop,
     cut out the background to transparent PNG, cache it, and return a data URI.
-    Returns None gracefully if no image generation API key is configured.
+    Falls back cleanly to a high-craft procedural 2.5D isometric editorial emblem
+    when no image generation API key is configured.
     """
     prompt_clean = re.sub(r"\s+", " ", str(prop_prompt or "")).strip()
     if not prompt_clean:
@@ -784,7 +921,7 @@ def generate_3d_prop(prop_prompt: str, accent_hex: str, cache_dir: Path) -> Opti
 
     cfg = _get_image_gen_config()
     if cfg is None:
-        return None
+        return _render_procedural_3d_prop(prompt_clean, accent_hex)
     api_key, base_url, model = cfg
 
     full_prompt = (
@@ -870,7 +1007,9 @@ def hydrate_storyboard_assets(
             progress_cb(pct, f"Sourcing editorial visuals ({idx + 1}/{total})...")
 
         photo_q = str(sc.get("photo_query") or "").strip()
-        if photo_q and sc.get("type") in ("photo_split", "hero_stat", "arrow", "quote", "prop_spotlight"):
+        if photo_q and photos_loaded < 3 and sc.get("type") in (
+            "photo_split", "hero_stat", "arrow", "quote", "prop_spotlight", "compare"
+        ):
             ph = fetch_stock_photo(photo_q, cache_dir)
             if ph:
                 sc["_photo_uri"] = ph["data_uri"]
@@ -880,6 +1019,8 @@ def hydrate_storyboard_assets(
                 photo_misses.append(photo_q)
 
         prop_p = str(sc.get("prop_prompt") or "").strip()
+        if not prop_p and sc.get("type") == "prop_spotlight":
+            prop_p = str(sc.get("headline") or sb.get("title") or "editorial data prism")
         if prop_p and props_generated < 3 and sc.get("type") in ("prop_spotlight", "photo_split", "icon_card", "hero_stat"):
             prop_uri = generate_3d_prop(prop_p, pal["accent"], cache_dir)
             if prop_uri:

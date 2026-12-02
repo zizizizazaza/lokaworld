@@ -121,8 +121,14 @@ def synthesize_sfx_track(
     total_duration_s: float,
     out_wav: Path,
     sr: int = 48000,
+    audio_cues: Optional[List[Dict[str, Any]]] = None,
 ) -> Path:
-    """Build a synchronized stereo SFX track with subtle editorial transition & cue hits."""
+    """
+    Build a synchronized stereo SFX track with subtle editorial transition & cue hits.
+    When `audio_cues` (extracted from exact GSAP animation keyframes) are supplied,
+    SFX hits lock directly onto sub-shot wipes (`whoosh`), hero slams (`thud`),
+    stat pops (`pop`), and chart draws (`tick`).
+    """
     import numpy as np
 
     n = max(sr, int(math.ceil(total_duration_s * sr)))
@@ -144,11 +150,10 @@ def synthesize_sfx_track(
         m = int(dur * sr)
         tt = np.linspace(0.0, dur, m, endpoint=False, dtype=np.float32)
         noise = rng.normal(0.0, 1.0, m).astype(np.float32)
-        # Simple low-pass moving average for airy whoosh
         k = 28
         smooth = np.convolve(noise, np.ones(k, dtype=np.float32) / k, mode="same")
         env = np.sin(np.pi * tt / dur) ** 2
-        tone = 0.25 * np.sin(2.0 * np.pi * (140.0 + 220.0 * (tt / dur)) * tt)
+        tone = 0.24 * np.sin(2.0 * np.pi * (145.0 + 230.0 * (tt / dur)) * tt)
         return (smooth * 0.9 + tone) * env
 
     def _soft_pop(freq: float = 520.0, dur: float = 0.14) -> np.ndarray:
@@ -157,6 +162,21 @@ def synthesize_sfx_track(
         env = np.exp(-tt * 28.0) * np.minimum(1.0, tt / 0.008)
         f = freq * (1.0 + 0.35 * np.exp(-tt * 40.0))
         return np.sin(2.0 * np.pi * f * tt) * env
+
+    def _sub_thud(dur: float = 0.22) -> np.ndarray:
+        m = int(dur * sr)
+        tt = np.linspace(0.0, dur, m, endpoint=False, dtype=np.float32)
+        env = np.exp(-tt * 16.0) * np.minimum(1.0, tt / 0.006)
+        freq = 52.0 + 68.0 * np.exp(-tt * 26.0)
+        phase = 2.0 * np.pi * np.cumsum(freq) / sr
+        click = 0.22 * np.exp(-tt * 90.0) * np.sin(2.0 * np.pi * 240.0 * tt)
+        return (np.sin(phase) * 0.85 + click) * env
+
+    def _crisp_tick(freq: float = 860.0, dur: float = 0.065) -> np.ndarray:
+        m = int(dur * sr)
+        tt = np.linspace(0.0, dur, m, endpoint=False, dtype=np.float32)
+        env = np.exp(-tt * 55.0) * np.minimum(1.0, tt / 0.003)
+        return np.sin(2.0 * np.pi * freq * tt) * env
 
     def _marker_sweep(dur: float = 0.42) -> np.ndarray:
         m = int(dur * sr)
@@ -167,20 +187,49 @@ def synthesize_sfx_track(
         env = np.sin(np.pi * tt / dur) ** 1.4
         return smooth * env * 0.55
 
+    # Always place clean scene-boundary transition whooshes aligned to cross-scene wipes
     for idx, sc in enumerate(scenes or []):
         t0 = float(sc.get("start_s") or 0.0)
-        stype = str(sc.get("type") or "")
         if idx > 0:
-            _add(max(0.0, t0 - 0.06), _whoosh(0.26), pan=-0.15 if idx % 2 else 0.15, gain=0.28)
-        if stype == "hero_stat":
-            _add(t0 + 0.18, _soft_pop(587.33, 0.18), gain=0.22)
-        elif stype == "evidence":
-            _add(t0 + 0.52, _marker_sweep(0.45), gain=0.22)
-        elif stype in ("chart", "compare"):
-            _add(t0 + 0.26, _soft_pop(440.0, 0.13), pan=-0.1, gain=0.18)
-            _add(t0 + 0.44, _soft_pop(554.37, 0.13), pan=0.1, gain=0.16)
-        elif stype == "prop_spotlight":
-            _add(t0 + 0.20, _soft_pop(659.25, 0.16), gain=0.20)
+            _add(max(0.0, t0 - 0.04), _whoosh(0.30), pan=-0.18 if idx % 2 else 0.18, gain=0.28)
+
+    if audio_cues:
+        # Exact GSAP keyframe-locked SFX
+        last_by_kind: Dict[str, float] = {}
+        pop_notes = (440.0, 523.25, 587.33, 659.25)
+        for ci, cue in enumerate(sorted(audio_cues, key=lambda c: float(c.get("time") or 0.0))):
+            t_cue = float(cue.get("time") or 0.0)
+            kind = str(cue.get("kind") or "pop").lower()
+            if t_cue < 0.02 or t_cue >= total_duration_s - 0.15:
+                continue
+            min_gap = 0.55 if kind == "whoosh" else (0.45 if kind == "thud" else 0.30)
+            if t_cue - last_by_kind.get(kind, -9.0) < min_gap:
+                continue
+            last_by_kind[kind] = t_cue
+            pan = -0.14 if ci % 2 else 0.14
+            if kind == "whoosh":
+                _add(max(0.0, t_cue - 0.03), _whoosh(0.24), pan=pan, gain=0.23)
+            elif kind == "thud":
+                _add(t_cue, _sub_thud(0.22), pan=0.0, gain=0.26)
+            elif kind == "tick":
+                _add(t_cue, _crisp_tick(780.0 + (ci % 4) * 90.0, 0.065), pan=pan, gain=0.14)
+            elif kind == "sweep":
+                _add(t_cue, _marker_sweep(0.42), pan=pan, gain=0.20)
+            else:
+                _add(t_cue, _soft_pop(pop_notes[ci % len(pop_notes)], 0.14), pan=pan, gain=0.18)
+    else:
+        for idx, sc in enumerate(scenes or []):
+            t0 = float(sc.get("start_s") or 0.0)
+            stype = str(sc.get("type") or "")
+            if stype == "hero_stat":
+                _add(t0 + 0.18, _sub_thud(0.22), gain=0.24)
+            elif stype == "evidence":
+                _add(t0 + 0.52, _marker_sweep(0.45), gain=0.22)
+            elif stype in ("chart", "compare"):
+                _add(t0 + 0.26, _soft_pop(440.0, 0.13), pan=-0.1, gain=0.18)
+                _add(t0 + 0.44, _soft_pop(554.37, 0.13), pan=0.1, gain=0.16)
+            elif stype == "prop_spotlight":
+                _add(t0 + 0.20, _soft_pop(659.25, 0.16), gain=0.20)
 
     _write_wav_mono_or_stereo(out_wav, buf, sr=sr)
     return out_wav
@@ -192,14 +241,17 @@ def mix_master_audio(
     total_duration_s: float,
     theme: str,
     work_dir: Path,
+    audio_cues: Optional[List[Dict[str, Any]]] = None,
 ) -> Path:
     """
-    Combine voiceover narration + subtle ducked BGM + editorial micro-SFX
+    Combine voiceover narration + subtle ducked BGM + keyframe-synced micro-SFX
     into a single 48kHz stereo master WAV. Falls back to narration_wav on any error.
     """
     try:
         bgm_path = get_bgm_track(theme, work_dir)
-        sfx_wav = synthesize_sfx_track(scenes, total_duration_s, work_dir / "sfx.wav")
+        sfx_wav = synthesize_sfx_track(
+            scenes, total_duration_s, work_dir / "sfx.wav", audio_cues=audio_cues
+        )
         master_out = work_dir / "master_mix.wav"
         fade_out_start = max(0.5, total_duration_s - 2.2)
 
