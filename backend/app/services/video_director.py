@@ -121,7 +121,8 @@ def _scene_director_sys(lang: str) -> str:
         "   - At `t = 0.0`, the first sub-shot must ALREADY begin entering (hook visible by `t = 0.4s`!).\n"
         "   - NEVER use `setTimeout`, `setInterval`, `requestAnimationFrame`, `fetch`, external URLs, or CSS `@keyframes`.\n"
         "   - Use `" + ("Noto Sans CJK SC, Noto Serif CJK SC" if lang == "zh" else "Inter, Georgia") + "` fonts.\n"
-        "   - Prefix EVERY CSS rule with `#sc-IDX ` and query DOM inside `const root = document.getElementById('sc-IDX');` so scenes never collide."
+        "   - Prefix EVERY CSS rule with `#sc-IDX ` and query DOM inside `const root = document.getElementById('sc-IDX');` so scenes never collide.\n"
+        "   - Keep output crisp and punchy: CSS <= 40 lines, HTML <= 35 lines, JS <= 55 lines (never verbose boilerplate)."
     )
 
 
@@ -362,29 +363,8 @@ const dChapter = document.getElementById('dChapter');
 const dCaption = document.getElementById('dCaption');
 
 dBrand.textContent = (DATA.brand || 'LOKA WORLD').toUpperCase();
-
-__DIRECTOR_JS__
-
 window.__sceneTls = [];
 window.__sceneErrors = {};
-for (let i = 0; i < DATA.scenes.length; i++) {
-  const sc = DATA.scenes[i];
-  const st = gsap.timeline({ paused: true });
-  const fn = window['buildScene_' + i];
-  const scAssets = {
-    photo: (ASSETS.photos && ASSETS.photos[String(i)]) || '',
-    prop: (ASSETS.props && ASSETS.props[String(i)]) || '',
-  };
-  try {
-    if (typeof fn === 'function') {
-      fn(st, sc, scAssets);
-    }
-  } catch (e) {
-    window.__sceneErrors[i] = String(e && e.message ? e.message : e);
-  }
-  st.set({}, {}, Math.max(0.5, sc.duration_s || 1));
-  window.__sceneTls.push(st);
-}
 
 let __activeSceneIdx = -1;
 window.__seek = function(tSec) {
@@ -426,6 +406,29 @@ window.__seek = function(tSec) {
   }
   dCaption.textContent = capText;
 };
+</script>
+__DIRECTOR_JS_SCRIPTS__
+<script>
+for (let i = 0; i < DATA.scenes.length; i++) {
+  const sc = DATA.scenes[i];
+  const st = gsap.timeline({ paused: true });
+  const fn = window['buildScene_' + i];
+  const scAssets = {
+    photo: (ASSETS.photos && ASSETS.photos[String(i)]) || '',
+    prop: (ASSETS.props && ASSETS.props[String(i)]) || '',
+  };
+  try {
+    if (typeof fn === 'function') {
+      fn(st, sc, scAssets);
+    } else {
+      window.__sceneErrors[i] = 'buildScene_' + i + ' not defined (syntax error in scene script)';
+    }
+  } catch (e) {
+    window.__sceneErrors[i] = String(e && e.message ? e.message : e);
+  }
+  st.set({}, {}, Math.max(0.5, sc.duration_s || 1));
+  window.__sceneTls.push(st);
+}
 window.__seek(0);
 </script>
 </body>
@@ -476,7 +479,10 @@ def assemble_director_html(
         f'<div class="d-scene" id="sc-{idx}">\n{p[1]}\n</div>'
         for idx, p in enumerate(scene_parts)
     )
-    all_js = "\n\n".join(p[2] for p in scene_parts)
+    all_js_scripts = "\n".join(
+        f'<script id="sc-js-{idx}">\n{p[2].replace("</script>", "")}\n</script>'
+        for idx, p in enumerate(scene_parts)
+    )
 
     payload_json = json.dumps({
         "title": storyboard.get("title") or "Loka Report",
@@ -505,7 +511,7 @@ def assemble_director_html(
         .replace("__GSAP_JS__", load_gsap_js())
         .replace("__PAYLOAD_JSON__", payload_json)
         .replace("__ASSETS_JSON__", assets_json)
-        .replace("__DIRECTOR_JS__", all_js.replace("</script>", ""))
+        .replace("__DIRECTOR_JS_SCRIPTS__", all_js_scripts)
     )
 
 
