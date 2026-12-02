@@ -176,3 +176,63 @@ def test_pick_default_theme():
     assert pick_default_theme("茶饮9.9元补贴价格战博弈") == "cobalt_brief"
     assert pick_default_theme("智能宠物项圈50人用户调研") == "editorial_paper"
     assert pick_default_theme("新消费爆款社交网络传播") == "slate_teal"
+
+
+def test_audio_synth_and_director_assembly(tmp_path: Path):
+    import wave
+    from video_audio import _synthesize_ambient_bgm, synthesize_sfx_track
+    from video_director import _extract_code_blocks, assemble_director_html, load_gsap_js
+
+    # 1. Vendored GSAP present
+    gsap_js = load_gsap_js()
+    assert len(gsap_js) > 50_000
+
+    # 2. Procedural BGM & SFX produce valid 48kHz stereo WAVs
+    bgm_wav = tmp_path / "bgm.wav"
+    _synthesize_ambient_bgm(bgm_wav, duration_s=4.0)
+    assert bgm_wav.exists() and bgm_wav.stat().st_size > 100_000
+    with wave.open(str(bgm_wav), "rb") as wf:
+        assert wf.getnchannels() == 2
+        assert wf.getframerate() == 48000
+
+    sfx_wav = synthesize_sfx_track(
+        [
+            {"type": "photo_split", "start_s": 0.0},
+            {"type": "chart", "start_s": 2.0},
+            {"type": "evidence", "start_s": 4.0},
+            {"type": "hero_stat", "start_s": 6.0},
+        ],
+        total_duration_s=8.0,
+        out_wav=tmp_path / "sfx.wav",
+    )
+    assert sfx_wav.exists() and sfx_wav.stat().st_size > 100_000
+
+    # 3. Director code extraction + HTML assembly
+    raw_llm = """
+```css
+.d-scene { position: absolute; inset: 0; opacity: 0; }
+```
+```html
+<div class="d-scene" id="s0"><h1>Hello Film</h1></div>
+```
+```js
+function buildFilm(tl, DATA, ASSETS) {
+  tl.to('#s0', { opacity: 1, duration: 0.4 }, 0);
+}
+```
+"""
+    css, html_b, js = _extract_code_blocks(raw_llm)
+    assert ".d-scene" in css and "Hello Film" in html_b and "buildFilm" in js
+
+    sb = sanitize_storyboard({
+        "title": "测试导演模式",
+        "mode": "director",
+        "theme": "obsidian_gold",
+        "scenes": [{"chapter": "开场", "type": "quote", "line1": "A", "narration": "测试口播文案内容。", "start_s": 0.0, "end_s": 5.0, "duration_s": 5.0}],
+    })
+    assert sb is not None and sb["mode"] == "director"
+    assembled = assemble_director_html(sb, 5.0, css, html_b, js)
+    assert "__GSAP_JS__" not in assembled
+    assert "__DIRECTOR_JS__" not in assembled
+    assert "window.__tl" in assembled and "window.__seek" in assembled
+

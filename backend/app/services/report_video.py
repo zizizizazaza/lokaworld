@@ -53,6 +53,8 @@ try:
         normalize_exhibit_for_video,
         pick_default_theme,
     )
+    from .video_audio import mix_master_audio
+    from .video_director import generate_director_html
 except ImportError:
     from video_assets import (  # type: ignore[no-redef]
         DEFAULT_THEME,
@@ -63,6 +65,8 @@ except ImportError:
         normalize_exhibit_for_video,
         pick_default_theme,
     )
+    from video_audio import mix_master_audio  # type: ignore[no-redef]
+    from video_director import generate_director_html  # type: ignore[no-redef]
 
 logger = logging.getLogger(__name__)
 
@@ -351,6 +355,9 @@ def sanitize_storyboard(obj: Any, fallback_title: str = "Loka Analysis Report",
     theme = str(obj.get("theme") or fallback_theme or DEFAULT_THEME).strip().lower()
     if theme not in PALETTES:
         theme = fallback_theme if fallback_theme in PALETTES else DEFAULT_THEME
+    mode = str(obj.get("mode") or "director").strip().lower()
+    if mode not in ("director", "editorial"):
+        mode = "director"
     return {
         "title": str(obj.get("title") or fallback_title).strip()[:60],
         "brand": str(obj.get("brand") or "Loka World").strip()[:30],
@@ -360,6 +367,7 @@ def sanitize_storyboard(obj: Any, fallback_title: str = "Loka Analysis Report",
         "lang": detected_lang,
         "tone": str(obj.get("tone") or "rational").strip()[:24],
         "theme": theme,
+        "mode": mode,
         "target_duration_s": TARGET_DURATION_S,
         "estimated_duration_s": estimate_duration_s(scenes, detected_lang),
         "scenes": scenes,
@@ -890,72 +898,71 @@ __CSS_VARS__
     z-index: 3;
   }
 
-  /* ── Top Brand + Editorial Chapter Progress Bar ── */
+  /* ── Minimal Cinema Edge Progress + Corner Marks (No PPT Header Chrome) ── */
   .header {
-    position: relative;
-    z-index: 10;
-    margin-bottom: 14px;
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    z-index: 14;
+    pointer-events: none;
   }
   .brand-row {
     display: flex;
-    align-items: baseline;
+    align-items: center;
     justify-content: space-between;
-    margin-bottom: 11px;
+    padding: 14px 28px 0 28px;
   }
   .brand-left {
     display: flex;
-    align-items: baseline;
-    gap: 12px;
+    align-items: center;
+    gap: 10px;
   }
   .brand-name {
-    font-size: 19px;
-    font-weight: 900;
-    letter-spacing: 0.04em;
-    color: var(--text);
+    font-family: "Inter", "Noto Sans CJK SC", sans-serif;
+    font-size: 12px;
+    font-weight: 800;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--text-muted);
+    opacity: 0.72;
   }
   .brand-slogan {
-    font-family: "Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei", sans-serif;
-    font-size: 12.5px;
-    font-weight: 600;
-    color: var(--accent);
-    letter-spacing: 0.05em;
+    display: none;
   }
   .brand-time {
     font-family: "Inter", "Noto Sans CJK SC", monospace;
-    font-size: 12.5px;
-    color: var(--text-muted);
+    font-size: 11.5px;
+    font-weight: 700;
+    color: var(--accent);
+    background: var(--surface-strong);
+    border: 1px solid var(--border);
+    padding: 3px 10px;
+    border-radius: 999px;
     font-variant-numeric: tabular-nums;
   }
   .chapters {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
     display: flex;
-    gap: 9px;
+    gap: 3px;
     width: 100%;
   }
   .ch-item {
     flex: 1;
     display: flex;
     flex-direction: column;
-    gap: 5px;
     min-width: 0;
   }
   .ch-label {
-    font-family: "Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei", sans-serif;
-    font-size: 13px;
-    font-weight: 700;
-    color: var(--text-muted);
-    opacity: 0.55;
-    text-align: center;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    display: none;
   }
-  .ch-item.is-done .ch-label { opacity: 0.82; }
-  .ch-item.is-active .ch-label { color: var(--accent); opacity: 1; }
   .ch-rail {
-    height: 3px;
+    height: 3.5px;
     width: 100%;
     background: var(--border);
-    border-radius: 2px;
     overflow: hidden;
   }
   .ch-fill {
@@ -975,30 +982,38 @@ __CSS_VARS__
     align-items: center;
     justify-content: center;
     min-height: 0;
+    transform-origin: center center;
   }
 
-  /* ── NEW 1: PHOTO_SPLIT (55/45 Editorial Photography + Typography) ── */
+  /* ── NEW 1: PHOTO_SPLIT (Full-Bleed Edge-to-Edge Editorial Split) ── */
   .ps-grid {
-    width: 100%;
-    height: 100%;
-    max-height: 492px;
+    position: absolute;
+    inset: -26px -56px -92px -56px;
+    width: 1280px;
+    height: 720px;
     display: grid;
-    grid-template-columns: 1.12fr 0.88fr;
-    gap: 36px;
-    align-items: center;
+    grid-template-columns: 1.08fr 0.92fr;
+    gap: 0;
+    align-items: stretch;
   }
   .ps-grid.is-right {
-    grid-template-columns: 0.88fr 1.12fr;
+    grid-template-columns: 0.92fr 1.08fr;
   }
   .ps-photo-frame {
     position: relative;
     width: 100%;
-    height: 440px;
-    border-radius: 16px;
+    height: 100%;
+    border-radius: 0;
     overflow: hidden;
-    border: 1px solid var(--border);
-    box-shadow: 0 26px 60px rgba(0, 0, 0, 0.28);
     background: var(--surface);
+  }
+  .ps-copy {
+    padding: 64px 56px 110px 52px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 18px;
+    position: relative;
   }
   .ps-photo-img {
     width: 100%;
@@ -1912,18 +1927,36 @@ window.__seek = function(tSec) {
     renderScene(sc);
   }
 
-  const fadeOut = Math.max(0, Math.min(1, (dur - localT) / 0.25));
+  // Spring overshoot + directional camera drift so scenes never feel static
+  function springOut(x) {
+    const t = Math.max(0, Math.min(1, x));
+    const c1 = 1.45, c3 = c1 + 1;
+    return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+  }
+  const fadeOut = Math.max(0, Math.min(1, (dur - localT) / 0.28));
+  const exitShift = (1 - fadeOut) * -28;
+  // Subtle continuous camera push across non-split scenes
+  if (sc.type !== 'photo_split') {
+    const camScale = (1.00 + 0.032 * localFrac).toFixed(4);
+    canvasEl.style.transform = `scale(${camScale}) translateY(${exitShift.toFixed(1)}px)`;
+  } else {
+    canvasEl.style.transform = `translateY(${exitShift.toFixed(1)}px)`;
+  }
+  timeCodeEl.textContent = (sc.chapter ? sc.chapter + ' · ' : '') + fmtTime(clamped);
+
   canvasEl.querySelectorAll('.anim').forEach(el => {
     const d = parseFloat(el.dataset.d || '0');
-    const p = easeOut((localT - d) / 0.45);
-    el.style.opacity = (p * fadeOut).toFixed(3);
+    const rawP = (localT - d) / 0.48;
+    const op = easeOut(rawP);
+    const sp = springOut(rawP);
+    el.style.opacity = (op * fadeOut).toFixed(3);
     if (el.classList.contains('float-prop')) {
-      const bob = Math.sin(localT * 2.4) * 7;
-      el.style.transform = `translateY(${(((1 - p) * 20) + bob).toFixed(1)}px) scale(${(0.92 + 0.08 * p).toFixed(3)})`;
+      const bob = Math.sin(localT * 2.6) * 8;
+      el.style.transform = `translateY(${(((1 - sp) * 24) + bob).toFixed(1)}px) scale(${(0.88 + 0.12 * sp).toFixed(3)})`;
     } else if (el.classList.contains('ev-card')) {
-      el.style.transform = `rotate(-0.55deg) translateY(${((1 - p) * 18).toFixed(1)}px)`;
+      el.style.transform = `rotate(-0.55deg) translateY(${((1 - sp) * 24).toFixed(1)}px)`;
     } else {
-      el.style.transform = `translateY(${((1 - p) * 18).toFixed(1)}px)`;
+      el.style.transform = `translateY(${((1 - sp) * 22).toFixed(1)}px)`;
     }
   });
 
@@ -2119,17 +2152,35 @@ def generate_report_video(project_dir: Path, *, force: bool = False,
     with tempfile.TemporaryDirectory(prefix="loka_vid_") as tmp:
         work = Path(tmp)
         if progress_cb:
-            progress_cb(12, "Synthesizing voiceover (edge-tts)...")
-        master_wav, total_dur = synthesize_audio(sb, work)
+            progress_cb(10, "Synthesizing voiceover (edge-tts)...")
+        vo_wav, total_dur = synthesize_audio(sb, work)
 
         if progress_cb:
-            progress_cb(18, "Sourcing editorial photos & 3D props...")
+            progress_cb(15, "Mastering BGM & editorial micro-SFX...")
+        master_wav = mix_master_audio(vo_wav, sb["scenes"], total_dur, sb.get("theme") or DEFAULT_THEME, work)
+
+        if progress_cb:
+            progress_cb(19, "Sourcing editorial photos & 3D props...")
         hydrated_sb = hydrate_storyboard_assets(sb, project_dir, progress_cb=progress_cb)
 
-        if progress_cb:
-            progress_cb(28, "Building editorial visual deck...")
+        engine_used = "editorial"
+        html_str: Optional[str] = None
+        if (sb.get("mode") or "director") == "director":
+            if progress_cb:
+                progress_cb(25, "AI Director choreographing bespoke GSAP motion...")
+            html_str = generate_director_html(
+                hydrated_sb, total_dur, work, complete_fn=complete_fn,
+            )
+            if html_str:
+                engine_used = "director"
+
+        if not html_str:
+            if progress_cb:
+                progress_cb(28, "Building kinetic editorial film deck...")
+            html_str = build_player_html(hydrated_sb, total_dur)
+
         html_path = work / "deck.html"
-        html_path.write_text(build_player_html(hydrated_sb, total_dur), encoding="utf-8")
+        html_path.write_text(html_str, encoding="utf-8")
 
         render_video_mp4(html_path, master_wav, total_dur, out_mp4, progress_cb=progress_cb)
 
@@ -2140,6 +2191,8 @@ def generate_report_video(project_dir: Path, *, force: bool = False,
         "title": sb["title"],
         "lang": sb.get("lang") or "zh",
         "theme": sb.get("theme") or DEFAULT_THEME,
+        "engine": engine_used,
+        "bgm": True,
         "assets": hydrated_sb.get("_assets_summary") or {},
         "duration_s": total_dur,
         "scenes": len(sb["scenes"]),
