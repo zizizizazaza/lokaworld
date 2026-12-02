@@ -99,24 +99,25 @@ def _scene_director_sys(lang: str) -> str:
         "```html\n<!-- inner markup placed inside <div class='d-scene' id='sc-IDX'> -->\n```\n"
         "```js\nfunction buildScene_IDX(tl, sc, ASSETS) {\n  // Add GSAP 3 tweens on `tl` from local time 0 to sc.duration_s\n}\n```\n\n"
         "HUASHU-MOTION CRAFT RULES (MANDATORY — ZERO BORING PPT SLIDES & ZERO VISUAL BUGS):\n"
-        "1. **OPAQUE FULL-SCREEN `.shot` LAYERS (PREVENTS ALL TEXT OVERLAP!)**:\n"
+        "1. **OPAQUE FULL-SCREEN `.shot` LAYERS + ZERO-DELAY OPENING (PREVENTS ALL OVERLAP & BLANK FRAMES!)**:\n"
         "   - Split `sc.duration_s` into **3 distinct full-screen `.shot` layers**: `<div class='shot s1'>`, `<div class='shot s2'>`, `<div class='shot s3'>`.\n"
         "   - EVERY `.shot` MUST have `position: absolute; inset: 0; width: 1280px; height: 720px; overflow: hidden;` AND a **100% OPAQUE solid `background` color** from the provided `(bg, text, accent)` color pairs!\n"
-        "   - `.s1` is visible at `t=0`. `.s2` starts with `clip-path: inset(0 100% 0 0)` and wipes in cleanly at ~33% of `sc.duration_s` (`clipPath: 'inset(0 0% 0 0)'`), completely covering `.s1`. `.s3` starts with `clip-path: inset(0 100% 0 0)` and wipes in at ~66%, completely covering `.s2`. NEVER fade out the final `.shot` before `sc.duration_s` (keep the final frame crisp and visible all the way to `sc.duration_s`!).\n"
+        "   - **ZERO BLANK OPENING**: `.s1` MUST ALREADY be visible at `t=0` (`opacity: 1`), and its primary headline/visual MUST start at `t=0` and reach full `opacity: 1` by `t <= 0.25s` (NEVER leave the first 0.5s empty or dark!).\n"
+        "   - `.s2` starts with `clip-path: inset(0 100% 0 0)` and wipes in cleanly at ~33% of `sc.duration_s` (`clipPath: 'inset(0 0% 0 0)'`), completely covering `.s1`. `.s3` starts with `clip-path: inset(0 100% 0 0)` and wipes in at ~66%, completely covering `.s2`. NEVER fade out the final `.shot` before `sc.duration_s` (keep the final frame crisp and visible all the way to `sc.duration_s`!).\n"
         "   - Inside any single `.shot`, use clean `display: flex` or `display: grid` layout (NEVER stack two `position: absolute` text blocks on top of each other!).\n"
         "2. **TYPE IS THE ACTOR (`字就是演员`) + STRICT HIGH CONTRAST**:\n"
         "   - Giant bold kinetic headlines (`88px–148px`, font-weight 900, line-height 1.08), giant numbers (`128px–180px`).\n"
         "   - ALWAYS pair each `.shot`'s `background` with its matching high-contrast `text` and `accent` color from the provided pairs! NEVER put dark text on a dark background or dim headlines below `opacity: 0.85`.\n"
         "   - Keep every distinct number/stat in its OWN dedicated HTML element with its EXACT real value from `sc` (NEVER share a counter variable across two different stats!).\n"
-        "3. **BESPOKE SIMULATION METAPHOR**:\n"
+        "3. **BESPOKE SIMULATION METAPHOR + PHOTOGRAPHY + 2.5D PROPS**:\n"
         "   - Dedicate `.s2` or `.s3` to a custom SVG/DOM visual matching this scene's real numbers:\n"
         "     * Market/Auction -> animated grid of 40–80 unit tiles lighting up in waves\n"
         "     * Survey/Audience -> animated 50-dot demographic matrix splitting by percentage\n"
         "     * Multi-agent/Game -> multi-color split-screen agent panels lighting up sequentially\n"
         "     * Chart -> crisp animated SVG bar or polyline drawing with a giant callout badge\n"
         "     * Evidence/Quote -> tilted editorial newspaper clipping with animated highlighter sweep (`scaleX(0->1)`)\n"
-        "     * Photo -> if `ASSETS.photo` exists, use it FULL-BLEED (`object-fit: cover`) inside `.s1` with Ken Burns zoom + a solid dark/light gradient scrim (`rgba(0,0,0,0.62)`) behind any overlaid text.\n"
-        "     * 3D Prop -> if `ASSETS.prop` exists, float it large in 2.5D with drop-shadow.\n"
+        "     * Photo -> if `ASSETS.photo` exists, render `<img class='bg-photo'>` FULL-BLEED (`position:absolute; inset:0; width:100%; height:100%; object-fit:cover; filter:contrast(1.06) saturate(1.08)`) inside `.s1` with Ken Burns slow zoom (`scale: 1.0 -> 1.10`) + a directional dark gradient scrim (`linear-gradient(90deg, rgba(0,0,0,0.84) 0%, rgba(0,0,0,0.52) 55%, rgba(0,0,0,0.22) 100%)`) so left-aligned headline text is razor-sharp while the photography shines!\n"
+        "     * 3D Prop -> if `ASSETS.prop` exists, render `<img class='prop-3d'>` large (`280px–340px`, `filter: drop-shadow(0 28px 40px rgba(0,0,0,0.42))`) beside the headline in a 2-column flex layout and animate a smooth 2.5D hover + gentle tilt (`y: -14, rotation: -3 -> 3`)!\n"
         "4. **SAFE LAYOUT & DETERMINISM**:\n"
         "   - Keep all text inside `padding: 64px 80px 118px 80px` (top 48px is brand/chapter bar, bottom 96px is the host subtitle bar).\n"
         "   - Use ONLY `tl.fromTo(...)` / `tl.to(...)` / `tl.set(...)` on local time `0 .. sc.duration_s`.\n"
@@ -256,6 +257,8 @@ __CSS_VARS__
     overflow: hidden;
     visibility: hidden;
     opacity: 0;
+    z-index: 1;
+    will-change: clip-path, transform, opacity;
   }
   .d-scene.is-live {
     visibility: visible;
@@ -267,11 +270,45 @@ __CSS_VARS__
   .d-scene .shot.s2 { z-index: 2; }
   .d-scene .shot.s3 { z-index: 3; }
   .d-scene .shot.s4 { z-index: 4; }
+  /* Living Canvas: subtle editorial grid + drifting atmospheric glow + soft vignette */
+  .d-ambient-grid {
+    position: absolute;
+    inset: 0;
+    z-index: 6;
+    pointer-events: none;
+    opacity: 0.045;
+    background-image:
+      linear-gradient(to right, rgba(255, 255, 255, 0.45) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(255, 255, 255, 0.45) 1px, transparent 1px);
+    background-size: 64px 64px;
+    mix-blend-mode: overlay;
+  }
+  .d-ambient-glow {
+    position: absolute;
+    top: -180px;
+    left: -180px;
+    width: 680px;
+    height: 680px;
+    border-radius: 50%;
+    z-index: 7;
+    pointer-events: none;
+    background: radial-gradient(circle, var(--accent-glow) 0%, transparent 68%);
+    opacity: 0.16;
+    mix-blend-mode: screen;
+    will-change: transform;
+  }
+  .d-vignette {
+    position: absolute;
+    inset: 0;
+    z-index: 7;
+    pointer-events: none;
+    background: radial-gradient(ellipse 84% 82% at 50% 50%, transparent 62%, rgba(0, 0, 0, 0.24) 100%);
+  }
   .d-grain {
     position: absolute;
     inset: 0;
     z-index: 8;
-    opacity: 0.08;
+    opacity: 0.075;
     pointer-events: none;
     background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.55'/%3E%3C/svg%3E");
   }
@@ -355,6 +392,9 @@ __DIRECTOR_CSS__
     <div id="film">
 __DIRECTOR_HTML__
     </div>
+    <div class="d-ambient-grid"></div>
+    <div class="d-ambient-glow" id="dGlow"></div>
+    <div class="d-vignette"></div>
     <div class="d-grain"></div>
     <div class="d-caption-bar"><span class="d-caption-text" id="dCaption"></span></div>
   </div>
@@ -368,16 +408,24 @@ const dProg = document.getElementById('dProg');
 const dBrand = document.getElementById('dBrand');
 const dChapter = document.getElementById('dChapter');
 const dCaption = document.getElementById('dCaption');
+const dGlow = document.getElementById('dGlow');
 
 dBrand.textContent = (DATA.brand || 'LOKA WORLD').toUpperCase();
 window.__sceneTls = [];
 window.__sceneErrors = {};
 
-let __activeSceneIdx = -1;
+const __TRANS_DUR = 0.36;
 window.__seek = function(tSec) {
   const total = Math.max(0.1, DATA.totalDuration || 1);
   const clamped = Math.max(0, Math.min(total - 0.001, tSec));
   dProg.style.width = ((clamped / total) * 100).toFixed(2) + '%';
+
+  // Deterministic subtle atmospheric orb drift
+  if (dGlow) {
+    const gx = 420 + Math.sin(clamped * 0.35) * 340;
+    const gy = 160 + Math.cos(clamped * 0.27) * 150;
+    dGlow.style.transform = `translate3d(${gx.toFixed(1)}px, ${gy.toFixed(1)}px, 0)`;
+  }
 
   let idx = DATA.scenes.length - 1;
   for (let i = 0; i < DATA.scenes.length; i++) {
@@ -385,13 +433,54 @@ window.__seek = function(tSec) {
   }
   const sc = DATA.scenes[idx] || {};
   const localT = Math.max(0, clamped - (sc.start_s || 0));
+  const inTrans = idx > 0 && localT < __TRANS_DUR;
 
-  if (idx !== __activeSceneIdx) {
-    for (let i = 0; i < DATA.scenes.length; i++) {
-      const el = document.getElementById('sc-' + i);
-      if (el) el.classList.toggle('is-live', i === idx);
+  for (let i = 0; i < DATA.scenes.length; i++) {
+    const el = document.getElementById('sc-' + i);
+    if (!el) continue;
+    if (i === idx) {
+      el.classList.add('is-live');
+      el.style.zIndex = '2';
+      if (inTrans) {
+        const p = Math.max(0, Math.min(1, localT / __TRANS_DUR));
+        const e = 1 - Math.pow(1 - p, 3);
+        const styleIdx = idx % 3;
+        if (styleIdx === 1) {
+          el.style.clipPath = `inset(0 ${((1 - e) * 100).toFixed(2)}% 0 0)`;
+          el.style.transform = `scale(${(1 + 0.025 * (1 - e)).toFixed(4)})`;
+          el.style.opacity = '1';
+        } else if (styleIdx === 2) {
+          el.style.clipPath = `inset(${((1 - e) * 100).toFixed(2)}% 0 0 0)`;
+          el.style.transform = 'none';
+          el.style.opacity = '1';
+        } else {
+          el.style.clipPath = 'none';
+          el.style.transform = `scale(${(1.035 - 0.035 * e).toFixed(4)})`;
+          el.style.opacity = e.toFixed(3);
+        }
+      } else {
+        el.style.clipPath = 'none';
+        el.style.transform = 'none';
+        el.style.opacity = '1';
+      }
+    } else if (inTrans && i === idx - 1) {
+      el.classList.add('is-live');
+      el.style.zIndex = '1';
+      const p = Math.max(0, Math.min(1, localT / __TRANS_DUR));
+      const e = 1 - Math.pow(1 - p, 3);
+      el.style.clipPath = 'none';
+      el.style.opacity = '1';
+      el.style.transform = `scale(${(1 - 0.02 * e).toFixed(4)})`;
+      const prevTl = window.__sceneTls[i];
+      const prevSc = DATA.scenes[i] || {};
+      if (prevTl) prevTl.time(Math.max(0, (prevSc.duration_s || 1) - 0.02), false);
+    } else {
+      el.classList.remove('is-live');
+      el.style.zIndex = '1';
+      el.style.clipPath = 'none';
+      el.style.transform = 'none';
+      el.style.opacity = '0';
     }
-    __activeSceneIdx = idx;
   }
 
   dChapter.textContent = sc.type === 'outro' ? '' : (sc.chapter || '');
@@ -412,6 +501,36 @@ window.__seek = function(tSec) {
     capText = caps[caps.length - 1].text;
   }
   dCaption.textContent = capText;
+};
+
+window.__extractAudioCues = function() {
+  const cues = [];
+  for (let i = 0; i < window.__sceneTls.length; i++) {
+    const tl = window.__sceneTls[i];
+    const sc = DATA.scenes[i] || {};
+    const t0 = Number(sc.start_s || 0);
+    if (!tl || typeof tl.getChildren !== 'function') continue;
+    const kids = tl.getChildren(true, true, false) || [];
+    for (let k = 0; k < kids.length; k++) {
+      const tw = kids[k];
+      if (!tw || typeof tw.startTime !== 'function') continue;
+      const st = tw.startTime();
+      const vars = tw.vars || {};
+      const dur = typeof tw.duration === 'function' ? tw.duration() : 0;
+      if (dur <= 0.01) continue;
+      const tAbs = Number((t0 + st).toFixed(3));
+      if (vars.clipPath) {
+        cues.push({ time: tAbs, kind: 'whoosh' });
+      } else if (vars.scaleX !== undefined && !vars.scale) {
+        cues.push({ time: tAbs, kind: 'sweep' });
+      } else if (vars.strokeDashoffset !== undefined || vars.width !== undefined || vars.height !== undefined) {
+        cues.push({ time: tAbs, kind: 'tick' });
+      } else if (vars.scale !== undefined) {
+        cues.push({ time: tAbs, kind: st < 0.45 ? 'thud' : 'pop' });
+      }
+    }
+  }
+  return cues;
 };
 </script>
 __DIRECTOR_JS_SCRIPTS__
@@ -528,9 +647,14 @@ def validate_director_scenes(
     html_str: str,
     scenes: List[Dict[str, Any]],
     work_dir: Path,
+    *,
+    cues_out: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[int, Optional[str]]:
     """
     Validate every scene independently in ONE headless Chromium session.
+    Checks JS errors, sibling text overlap, opening-frame blankness (right after
+    the 0.36s transition), mid-scene visuals, and premature closing fade-out.
+    If `cues_out` is provided, populates it with exact GSAP keyframe audio cues.
     Returns {scene_idx: None if passed else error_reason}.
     """
     results: Dict[int, Optional[str]] = {i: None for i in range(len(scenes))}
@@ -560,9 +684,17 @@ def validate_director_scenes(
                 t0 = float(sc.get("start_s") or 0.0)
                 dur = max(1.0, float(sc.get("duration_s") or 4.0))
                 err_before = len(page_errors)
-                stds: List[float] = []
-                for frac in (0.20, 0.52, 0.88):
-                    page.evaluate("t => window.__seek(t)", t0 + dur * frac)
+                # Probe opening (right after 0.36s cross-scene wipe), early, mid, and closing
+                open_off = min(dur * 0.14, 0.42 if idx > 0 else 0.30)
+                probes = [
+                    ("open", t0 + open_off),
+                    ("early", t0 + dur * 0.24),
+                    ("mid", t0 + dur * 0.54),
+                    ("close", t0 + dur * 0.88),
+                ]
+                stds: Dict[str, float] = {}
+                for label, t_probe in probes:
+                    page.evaluate("t => window.__seek(t)", t_probe)
                     if len(page_errors) > err_before:
                         results[idx] = f"JS error during seek: {page_errors[-1][:160]}"
                         break
@@ -611,9 +743,29 @@ def validate_director_scenes(
                         break
                     jpg = page.screenshot(type="jpeg", quality=65)
                     im = Image.open(io.BytesIO(jpg)).convert("RGB").resize((160, 90))
-                    stds.append(float(np.std(np.asarray(im, dtype=np.float32))))
-                if results[idx] is None and stds and max(stds) < 6.0:
-                    results[idx] = f"Scene rendered blank/flat (max pixel std={max(stds):.1f})"
+                    stds[label] = float(np.std(np.asarray(im, dtype=np.float32)))
+                if results[idx] is None and stds:
+                    if max(stds.values()) < 6.0:
+                        results[idx] = f"Scene rendered blank/flat (max pixel std={max(stds.values()):.1f})"
+                    elif stds.get("open", 10.0) < 5.5:
+                        results[idx] = (
+                            f"Scene opens blank/dark at t=0.4s (std={stds['open']:.1f}) — "
+                            "make Shot 1 visible immediately at t=0 with opacity:1 by t<=0.25s"
+                        )
+                    elif stds.get("close", 10.0) < 5.5:
+                        results[idx] = (
+                            f"Scene fades to blank before end at t=88% (std={stds['close']:.1f}) — "
+                            "keep the final shot crisp and visible all the way to sc.duration_s"
+                        )
+
+            if cues_out is not None:
+                try:
+                    extracted = page.evaluate("() => window.__extractAudioCues ? window.__extractAudioCues() : []")
+                    if isinstance(extracted, list):
+                        cues_out.clear()
+                        cues_out.extend(extracted)
+                except Exception:
+                    pass
             browser.close()
     except Exception as e:
         return {i: f"Playwright QA error: {str(e)[:180]}" for i in range(len(scenes))}
@@ -714,9 +866,10 @@ def generate_director_html(
                 gen_errors[i] = err or "generation failed"
                 parts[i] = _builtin_kinetic_scene(i, scenes[i], shot_pairs)
 
-    # Step 2: Single-session Playwright QA across all generated scenes
+    # Step 2: Single-session Playwright QA across all generated scenes + extract GSAP audio cues
+    audio_cues: List[Dict[str, Any]] = []
     assembled = assemble_director_html(storyboard, total_duration_s, [p for p in parts if p is not None])
-    qa = validate_director_scenes(assembled, scenes, work_dir)
+    qa = validate_director_scenes(assembled, scenes, work_dir, cues_out=audio_cues)
 
     failed_idxs = [i for i in range(len(scenes)) if i in gen_errors or qa.get(i) is not None]
 
@@ -739,7 +892,7 @@ def generate_director_html(
                     gen_errors[i] = err or "repair failed"
 
         assembled = assemble_director_html(storyboard, total_duration_s, [p for p in parts if p is not None])
-        qa = validate_director_scenes(assembled, scenes, work_dir)
+        qa = validate_director_scenes(assembled, scenes, work_dir, cues_out=audio_cues)
 
     # Step 4: Any scene STILL failing QA gets replaced individually with kinetic fallback
     final_parts: List[Tuple[str, str, str]] = []
@@ -757,6 +910,11 @@ def generate_director_html(
         logger.warning(f"video_director: 0/{len(scenes)} bespoke scenes passed QA: {stats['errors']}")
         return None, stats
 
+    stats["audio_cues"] = audio_cues
+    stats["audio_cues_count"] = len(audio_cues)
     final_html = assemble_director_html(storyboard, total_duration_s, final_parts)
-    logger.info(f"video_director: {stats['passed']}/{stats['total']} bespoke GSAP scenes passed QA (repaired={stats['repaired']}, fallbacks={stats['fallbacks']})")
+    logger.info(
+        f"video_director: {stats['passed']}/{stats['total']} bespoke GSAP scenes passed QA "
+        f"(repaired={stats['repaired']}, fallbacks={stats['fallbacks']}, cues={len(audio_cues)})"
+    )
     return final_html, stats

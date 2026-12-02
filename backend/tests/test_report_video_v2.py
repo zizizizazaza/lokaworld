@@ -238,4 +238,41 @@ window.buildScene_0 = buildScene_0;
     assert "__DIRECTOR_JS_SCRIPTS__" not in assembled
     assert 'id="sc-js-0"' in assembled
     assert "window.__sceneTls" in assembled and "window.__seek" in assembled
+    assert "d-ambient-grid" in assembled and "d-ambient-glow" in assembled
+    assert "window.__extractAudioCues" in assembled
+
+
+def test_keyframe_audio_cues_and_procedural_3d_prop(tmp_path: Path, monkeypatch):
+    import wave
+    from video_assets import generate_3d_prop
+    from video_audio import synthesize_sfx_track
+
+    # 1. Keyframe-locked SFX synthesis with whoosh/thud/pop/tick/sweep
+    cues = [
+        {"time": 0.25, "kind": "thud"},
+        {"time": 1.60, "kind": "whoosh"},
+        {"time": 2.40, "kind": "tick"},
+        {"time": 3.10, "kind": "sweep"},
+        {"time": 4.20, "kind": "pop"},
+    ]
+    sfx_wav = synthesize_sfx_track(
+        [{"type": "photo_split", "start_s": 0.0}, {"type": "chart", "start_s": 3.0}],
+        total_duration_s=6.0,
+        out_wav=tmp_path / "sfx_cued.wav",
+        audio_cues=cues,
+    )
+    assert sfx_wav.exists() and sfx_wav.stat().st_size > 100_000
+    with wave.open(str(sfx_wav), "rb") as wf:
+        assert wf.getnchannels() == 2
+        assert wf.getframerate() == 48000
+
+    # 2. Zero-key procedural 2.5D isometric editorial prop fallback
+    for env_k in ("VIDEO_IMAGE_API_KEY", "OPENAI_IMAGE_API_KEY", "OPENAI_API_KEY"):
+        monkeypatch.delenv(env_k, raising=False)
+    uri_tea = generate_3d_prop("bubble tea cup with price tag", "#E5B94E", tmp_path)
+    assert uri_tea is not None and uri_tea.startswith("data:image/svg+xml;base64,")
+    uri_coin = generate_3d_prop("stack of profit coins", "#2DD4BF", tmp_path)
+    assert uri_coin is not None and uri_coin.startswith("data:image/svg+xml;base64,")
+    assert uri_tea != uri_coin
+
 

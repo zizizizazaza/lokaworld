@@ -2156,29 +2156,34 @@ def generate_report_video(project_dir: Path, *, force: bool = False,
         vo_wav, total_dur = synthesize_audio(sb, work)
 
         if progress_cb:
-            progress_cb(15, "Mastering BGM & editorial micro-SFX...")
-        master_wav = mix_master_audio(vo_wav, sb["scenes"], total_dur, sb.get("theme") or DEFAULT_THEME, work)
-
-        if progress_cb:
-            progress_cb(19, "Sourcing editorial photos & 3D props...")
+            progress_cb(15, "Sourcing editorial photos & 3D props...")
         hydrated_sb = hydrate_storyboard_assets(sb, project_dir, progress_cb=progress_cb)
 
         engine_used = "editorial"
         director_stats: Dict[str, Any] = {}
+        audio_cues: Optional[List[Dict[str, Any]]] = None
         html_str: Optional[str] = None
         if (sb.get("mode") or "director") == "director":
             if progress_cb:
-                progress_cb(23, "AI Director choreographing bespoke GSAP scenes...")
+                progress_cb(21, "AI Director choreographing bespoke GSAP scenes...")
             html_str, director_stats = generate_director_html(
                 hydrated_sb, total_dur, work, complete_fn=complete_fn,
             )
             if html_str:
                 engine_used = "director"
+                audio_cues = director_stats.pop("audio_cues", None)
 
         if not html_str:
             if progress_cb:
-                progress_cb(28, "Building kinetic editorial film deck...")
+                progress_cb(25, "Building kinetic editorial film deck...")
             html_str = build_player_html(hydrated_sb, total_dur)
+
+        if progress_cb:
+            progress_cb(28, "Mastering BGM & keyframe-synced micro-SFX...")
+        master_wav = mix_master_audio(
+            vo_wav, sb["scenes"], total_dur, sb.get("theme") or DEFAULT_THEME, work,
+            audio_cues=audio_cues,
+        )
 
         html_path = work / "deck.html"
         html_path.write_text(html_str, encoding="utf-8")
