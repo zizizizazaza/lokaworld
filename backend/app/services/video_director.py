@@ -698,18 +698,16 @@ def validate_director_scenes(
                     if len(page_errors) > err_before:
                         results[idx] = f"JS error during seek: {page_errors[-1][:160]}"
                         break
-                    # Check for overlapping sibling text blocks inside the active scene
-                    overlap_msg = page.evaluate(r"""(scIdx) => {
+                    # Check for visible content AND overlapping sibling text blocks inside the active scene
+                    dom_check = page.evaluate(r"""(scIdx) => {
                         const root = document.getElementById('sc-' + scIdx);
-                        if (!root) return null;
-                        // Only check leaf text elements not inside clip-hidden shots
+                        if (!root) return { visibleCount: 0, overlap: null };
                         const els = [...root.querySelectorAll('h1,h2,h3,p,div,span')].filter(el => {
                             if (el.children.length > 0) return false;
                             const txt = (el.textContent || '').trim();
-                            if (txt.length < 2) return false;
+                            if (txt.length < 1) return false;
                             const st = getComputedStyle(el);
                             if (parseFloat(st.opacity) < 0.25 || st.visibility === 'hidden' || st.display === 'none') return false;
-                            // Skip elements inside a fully clipped-out parent .shot
                             let p = el.parentElement;
                             while (p && p !== root) {
                                 const ps = getComputedStyle(p);
@@ -718,44 +716,68 @@ def validate_director_scenes(
                                 p = p.parentElement;
                             }
                             const r = el.getBoundingClientRect();
-                            return r.width > 20 && r.height > 16;
+                            return r.width > 10 && r.height > 10 && r.bottom > 48 && r.top < 620 && r.right > 20 && r.left < 1260;
                         });
-                        for (let a = 0; a < els.length; a++) {
+                        const svgs = [...root.querySelectorAll('svg, img')].filter(el => {
+                            const st = getComputedStyle(el);
+                            if (parseFloat(st.opacity) < 0.25 || st.display === 'none') return false;
+                            let p = el.parentElement;
+                            while (p && p !== root) {
+                                const ps = getComputedStyle(p);
+                                if (parseFloat(ps.opacity) < 0.25 || ps.display === 'none') return false;
+                                if (ps.clipPath && /inset\(.*100%/.test(ps.clipPath)) return false;
+                                p = p.parentElement;
+                            }
+                            const r = el.getBoundingClientRect();
+                            return r.width > 24 && r.height > 24;
+                        });
+                        let overlap = null;
+                        for (let a = 0; a < els.length && !overlap; a++) {
                             const ra = els[a].getBoundingClientRect();
+                            if (ra.width <= 20 || ra.height <= 16) continue;
                             for (let b = a + 1; b < els.length; b++) {
-                                // Only compare elements that share the same .shot layer (different .shot layers stack intentionally with opaque bg)
                                 const sa = els[a].closest('.shot'), sb = els[b].closest('.shot');
                                 if (sa && sb && sa !== sb) continue;
                                 const rb = els[b].getBoundingClientRect();
+                                if (rb.width <= 20 || rb.height <= 16) continue;
                                 const ox = Math.max(0, Math.min(ra.right, rb.right) - Math.max(ra.left, rb.left));
                                 const oy = Math.max(0, Math.min(ra.bottom, rb.bottom) - Math.max(ra.top, rb.top));
                                 const inter = ox * oy;
                                 const minArea = Math.min(ra.width * ra.height, rb.width * rb.height);
                                 if (minArea > 0 && (inter / minArea) > 0.35) {
-                                    return `Text overlap between "${els[a].textContent.trim().slice(0,12)}" and "${els[b].textContent.trim().slice(0,12)}"`;
+                                    overlap = `Text overlap between "${els[a].textContent.trim().slice(0,12)}" and "${els[b].textContent.trim().slice(0,12)}"`;
+                                    break;
                                 }
                             }
                         }
-                        return null;
+                        return { visibleCount: els.length + svgs.length, overlap };
                     }""", idx)
-                    if overlap_msg:
-                        results[idx] = overlap_msg
+                    if dom_check.get("overlap"):
+                        results[idx] = dom_check["overlap"]
+                        break
+                    if int(dom_check.get("visibleCount") or 0) == 0:
+                        results[idx] = (
+                            f"Scene has 0 visible text/SVG elements at {label} ({t_probe - t0:.2f}s) — "
+                            "ensure .s1 is visible at t=0 and never leave shots empty"
+                        )
                         break
                     jpg = page.screenshot(type="jpeg", quality=65)
+                    # Crop strictly to inner content canvas (exclude top pills, bottom caption bar, outer vignette)
                     im = Image.open(io.BytesIO(jpg)).convert("RGB").resize((160, 90))
-                    stds[label] = float(np.std(np.asarray(im, dtype=np.float32)))
+                    inner = im.crop((14, 12, 146, 70))
+                    stds[label] = float(np.std(np.asarray(inner, dtype=np.float32)))
                 if results[idx] is None and stds:
-                    if max(stds.values()) < 6.0:
-                        results[idx] = f"Scene rendered blank/flat (max pixel std={max(stds.values()):.1f})"
-                    elif stds.get("open", 10.0) < 5.5:
+                    if max(stds.values()) < 9.0:
+                        results[idx] = f"Scene inner canvas rendered blank/flat (max inner std={max(stds.values()):.1f})"
+                    elif stds.get("open", 12.0) < 7.5:
                         results[idx] = (
-                            f"Scene opens blank/dark at t=0.4s (std={stds['open']:.1f}) — "
-                            "make Shot 1 visible immediately at t=0 with opacity:1 by t<=0.25s"
+                            f"Scene opens blank/flat at t=0.4s (inner std={stds['open']:.1f}) — "
+                            "make Shot 1 visible with high-contrast text immediately at t=0"
                         )
-                    elif stds.get("close", 10.0) < 5.5:
+                    elif stds.get("close", 12.0) < 7.5:
                         results[idx] = (
-                            f"Scene fades to blank before end at t=88% (std={stds['close']:.1f}) — "
-                            "keep the final shot crisp and visible all the way to sc.duration_s"
+                            f"Scene fades to blank before end at t=88% (inner std={stds['close']:.1f}) — "
+                            "keep the final shot crisp and high-contrast all the way to sc.duration_s"
                         )
 
             if cues_out is not None:
