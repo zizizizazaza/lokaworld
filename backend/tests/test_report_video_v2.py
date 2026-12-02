@@ -235,6 +235,7 @@ window.buildScene_0 = buildScene_0;
     assert sb is not None and sb["mode"] == "director"
     assembled = assemble_director_html(sb, 5.0, [(css, html_b, js)])
     assert "__GSAP_JS__" not in assembled
-    assert "__DIRECTOR_JS__" not in assembled
+    assert "__DIRECTOR_JS_SCRIPTS__" not in assembled
+    assert 'id="sc-js-0"' in assembled
     assert "window.__sceneTls" in assembled and "window.__seek" in assembled
 
