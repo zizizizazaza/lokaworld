@@ -62,20 +62,20 @@ PALETTES: Dict[str, Dict[str, Any]] = {
         "bg": "#0B0A09",
         "bg_grad": "radial-gradient(760px 440px at 50% 48%, rgba(245, 176, 65, 0.13), transparent 68%), linear-gradient(180deg, #0D0C0B 0%, #151311 48%, #090807 100%)",
         "surface": "rgba(255, 255, 255, 0.06)",
-        "surface_strong": "rgba(22, 20, 17, 0.90)",
-        "border": "rgba(245, 242, 235, 0.16)",
-        "text": "#F5F2EB",
-        "text_muted": "rgba(245, 242, 235, 0.72)",
-        "accent": "#F5B041",
-        "accent_soft": "rgba(245, 176, 65, 0.13)",
-        "accent_glow": "rgba(245, 176, 65, 0.42)",
-        "highlight_bg": "rgba(245, 176, 65, 0.34)",
-        "highlight_text": "#FFF6DF",
-        "chart_colors": ["#F5B041", "#5EEAD4", "#93C5FD", "#F87171", "#C4B5FD"],
-        "caption_bg": "rgba(9, 8, 7, 0.72)",
+        "surface_strong": "rgba(18, 20, 26, 0.84)",
+        "border": "rgba(255, 255, 255, 0.14)",
+        "text": "#FFFFFF",
+        "text_muted": "rgba(255, 255, 255, 0.72)",
+        "accent": "#EAB454",
+        "accent_soft": "rgba(234, 180, 84, 0.14)",
+        "accent_glow": "rgba(234, 180, 84, 0.42)",
+        "highlight_bg": "rgba(234, 180, 84, 0.34)",
+        "highlight_text": "#FFF8E7",
+        "chart_colors": ["#EAB454", "#F06458", "#60A5FA", "#34D399", "#C4B5FD"],
+        "caption_bg": "rgba(10, 10, 13, 0.0)",
         "caption_text": "#FFFFFF",
-        "scrim": "rgba(11, 10, 9, 0.78)",
-        "swatch": ["#0E0D0B", "#F5B041"],
+        "scrim": "rgba(10, 10, 13, 0.76)",
+        "swatch": ["#0A0A0D", "#EAB454"],
     },
     "slate_teal": {
         "id": "slate_teal",
@@ -901,12 +901,111 @@ def _render_procedural_3d_prop(prop_prompt: str, accent_hex: str) -> str:
     return f"data:image/svg+xml;base64,{b64}"
 
 
+def _call_image_gen_api(
+    full_prompt: str,
+    api_key: str,
+    base_url: str,
+    model: str,
+    size: str = "1024x1024",
+) -> Optional[bytes]:
+    """
+    Call an OpenAI- or SiliconFlow-compatible `/images/generations` endpoint
+    and return raw image bytes. Returns None gracefully on 429/timeout/errors.
+    """
+    is_sf = "siliconflow" in base_url.lower()
+    if is_sf:
+        payload: Dict[str, Any] = {
+            "model": model,
+            "prompt": full_prompt,
+            "image_size": size,
+            "batch_size": 1,
+        }
+    else:
+        payload = {
+            "model": model,
+            "prompt": full_prompt,
+            "size": size,
+            "n": 1,
+        }
+        if "gpt-image" not in model.lower():
+            payload["response_format"] = "b64_json"
+
+    try:
+        r = requests.post(
+            f"{base_url}/images/generations",
+            headers={
+                "Authorization": f"Bearer {api_key}",
+                "Content-Type": "application/json",
+            },
+            json=payload,
+            timeout=35,
+        )
+        if r.status_code != 200:
+            logger.warning(f"video_assets: image gen HTTP {r.status_code}: {r.text[:200]}")
+            return None
+        body = r.json()
+        items = body.get("images") or body.get("data") or []
+        first = items[0] if items else {}
+        if first.get("b64_json"):
+            return base64.b64decode(first["b64_json"])
+        if first.get("url"):
+            ir = requests.get(first["url"], timeout=20)
+            if ir.status_code == 200 and len(ir.content) > 2000:
+                return ir.content
+    except Exception as e:
+        logger.warning(f"video_assets: image gen request failed: {e}")
+    return None
+
+
+def generate_concept_illustration(
+    concept_prompt: str,
+    accent_hex: str,
+    cache_dir: Path,
+) -> Optional[str]:
+    """
+    Loka World 3.0 Section 5 Rule #3:
+    Generate a moody, high-contrast minimalist editorial concept metaphor image
+    (strictly NO text, NO numbers, NO watermarks) via SiliconFlow Kolors / OpenAI.
+    Cached on disk; returns None gracefully on missing key, 429, or timeout.
+    """
+    prompt_clean = re.sub(r"\s+", " ", str(concept_prompt or "")).strip()
+    if not prompt_clean:
+        return None
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    h = hashlib.sha1(f"concept|{prompt_clean.lower()}|{accent_hex.lower()}".encode("utf-8")).hexdigest()[:12]
+    jpg_p = cache_dir / f"concept_{h}.jpg"
+    if jpg_p.exists() and jpg_p.stat().st_size > 2000:
+        return _image_bytes_to_data_uri(jpg_p.read_bytes(), max_w=1280, fmt="JPEG")
+
+    cfg = _get_image_gen_config()
+    if cfg is None:
+        return None
+    api_key, base_url, model = cfg
+    full_prompt = (
+        f"Minimalist dark editorial concept art metaphor: {prompt_clean}. "
+        f"Deep obsidian charcoal #0A0A0D atmosphere with warm amber gold {accent_hex} rim lighting, "
+        f"dramatic chiaroscuro silhouette and architectural depth, Wall Street Journal / Economist documentary aesthetic. "
+        f"STRICTLY NO TEXT, NO LETTERS, NO NUMBERS, NO LABELS, NO WATERMARKS, NO UI."
+    )
+    raw = _call_image_gen_api(full_prompt, api_key, base_url, model, size="1024x1024")
+    if not raw:
+        return None
+    uri = _image_bytes_to_data_uri(raw, max_w=1280, fmt="JPEG")
+    if not uri:
+        return None
+    try:
+        jpg_p.write_bytes(base64.b64decode(uri.split(",", 1)[1]))
+    except Exception:
+        pass
+    return uri
+
+
 def generate_3d_prop(prop_prompt: str, accent_hex: str, cache_dir: Path) -> Optional[str]:
     """
     Generate a single stylized 3D editorial prop on a flat #E9E9EE backdrop,
     cut out the background to transparent PNG, cache it, and return a data URI.
     Falls back cleanly to a high-craft procedural 2.5D isometric editorial emblem
-    when no image generation API key is configured.
+    when no image generation API key is configured or rate-limited.
     """
     prompt_clean = re.sub(r"\s+", " ", str(prop_prompt or "")).strip()
     if not prompt_clean:
@@ -932,51 +1031,21 @@ def generate_3d_prop(prop_prompt: str, accent_hex: str, cache_dir: Path) -> Opti
         f"No text, no numbers, no watermark, no background scenery, no frame."
     )
 
+    raw_bytes = _call_image_gen_api(full_prompt, api_key, base_url, model, size="1024x1024")
+    if not raw_bytes:
+        return _render_procedural_3d_prop(prompt_clean, accent_hex)
+
+    cut_png = cut_flat_bg(raw_bytes)
+    if not cut_png:
+        uri = _image_bytes_to_data_uri(raw_bytes, max_w=512, fmt="PNG")
+        return uri or _render_procedural_3d_prop(prompt_clean, accent_hex)
+
     try:
-        payload: Dict[str, Any] = {
-            "model": model,
-            "prompt": full_prompt,
-            "size": "1024x1024",
-            "n": 1,
-        }
-        # dall-e-3 / Flux endpoints often accept response_format; gpt-image-1 returns b64_json by default
-        if "gpt-image" not in model.lower():
-            payload["response_format"] = "b64_json"
-        r = requests.post(
-            f"{base_url}/images/generations",
-            headers={
-                "Authorization": f"Bearer {api_key}",
-                "Content-Type": "application/json",
-            },
-            json=payload,
-            timeout=45,
-        )
-        if r.status_code != 200:
-            logger.warning(f"video_assets: image gen HTTP {r.status_code}: {r.text[:200]}")
-            return None
-        data = (r.json().get("data") or [{}])[0]
-        raw_bytes: Optional[bytes] = None
-        if data.get("b64_json"):
-            raw_bytes = base64.b64decode(data["b64_json"])
-        elif data.get("url"):
-            ir = requests.get(data["url"], timeout=20)
-            if ir.status_code == 200:
-                raw_bytes = ir.content
-        if not raw_bytes:
-            return None
-
-        cut_png = cut_flat_bg(raw_bytes)
-        if not cut_png:
-            # Fallback: use resized PNG as-is
-            uri = _image_bytes_to_data_uri(raw_bytes, max_w=512, fmt="PNG")
-            return uri
-
         png_p.write_bytes(cut_png)
-        b64 = base64.b64encode(cut_png).decode("ascii")
-        return f"data:image/png;base64,{b64}"
-    except Exception as e:
-        logger.warning(f"video_assets: 3D prop gen failed for {prompt_clean!r}: {e}")
-        return None
+    except Exception:
+        pass
+    b64 = base64.b64encode(cut_png).decode("ascii")
+    return f"data:image/png;base64,{b64}"
 
 
 # ────────────────────────────────────────── Storyboard Asset Hydration ──
@@ -987,8 +1056,8 @@ def hydrate_storyboard_assets(
     progress_cb: Optional[Any] = None,
 ) -> Dict[str, Any]:
     """
-    Attach cached data URIs (`_photo_uri`, `_photo_credit`, `_prop_uri`) onto a
-    copy of the storyboard scenes right before HTML rendering.
+    Attach cached data URIs (`_photo_uri`, `_prop_uri`, `_snapshot_uri`, `_concept_uri`)
+    onto a copy of the storyboard scenes right before HTML rendering.
     Never mutates the saved 05e_report_script.json with huge base64 strings.
     """
     sb = json.loads(json.dumps(storyboard))
@@ -997,14 +1066,55 @@ def hydrate_storyboard_assets(
     scenes = sb.get("scenes") or []
     total = max(1, len(scenes))
 
-    # Limit expensive 3D prop calls to at most 3 unique props per video
+    # 1. Capture Loka World 3.0 product UI evidence snapshots (Agents / Report / Discussion)
+    snapshots: Dict[str, Any] = {}
+    try:
+        try:
+            from .video_snapshots import capture_product_snapshots
+        except ImportError:
+            from video_snapshots import capture_product_snapshots  # type: ignore[no-redef]
+        if progress_cb:
+            progress_cb(16, "Capturing Loka World product evidence snapshots...")
+        snapshots = capture_product_snapshots(project_dir) or {}
+    except Exception as e:
+        logger.debug(f"video_assets: product snapshots skipped: {e}")
+
+    if snapshots.get("agent_count"):
+        sb["agent_count"] = int(snapshots["agent_count"])
+
     props_generated = 0
     photos_loaded = 0
+    concepts_loaded = 0
+    snapshots_attached = 0
     photo_misses: List[str] = []
+
     for idx, sc in enumerate(scenes):
         if progress_cb:
-            pct = 18 + int(10 * (idx + 1) / total)
+            pct = 18 + int(8 * (idx + 1) / total)
             progress_cb(pct, f"Sourcing editorial visuals ({idx + 1}/{total})...")
+
+        # Map 3.0 product evidence snapshots onto Agents (idx=1), Report/Burn (idx=3), Voices/Discussion (idx=4)
+        snap_tab = str(sc.get("snapshot_tab") or "").strip().lower()
+        ch_low = str(sc.get("chapter") or "").strip().lower()
+        if not snap_tab:
+            if ch_low in ("agents", "受众", "智能体", "样本") or (len(scenes) == 6 and idx == 1):
+                snap_tab = "agents"
+            elif ch_low in ("burn", "report", "轨迹", "报告", "博弈") or (len(scenes) == 6 and idx == 3):
+                snap_tab = "report"
+            elif ch_low in ("voices", "discussion", "原声", "原话", "访谈") or sc.get("type") == "evidence" or (len(scenes) == 6 and idx == 4):
+                snap_tab = "discussion"
+        if snap_tab in ("agents", "report", "discussion") and snapshots.get(snap_tab):
+            sc["_snapshot_uri"] = snapshots[snap_tab]
+            sc["_snapshot_label"] = f"LIVE LOKA WORLD · {snap_tab.upper()}"
+            snapshots_attached += 1
+
+        # Optional AI concept metaphor illustration (at most 2 per video, per 3.0 Section 5)
+        concept_p = str(sc.get("concept_prompt") or "").strip()
+        if concept_p and concepts_loaded < 2:
+            c_uri = generate_concept_illustration(concept_p, pal["accent"], cache_dir)
+            if c_uri:
+                sc["_concept_uri"] = c_uri
+                concepts_loaded += 1
 
         photo_q = str(sc.get("photo_query") or "").strip()
         if photo_q and photos_loaded < 3 and sc.get("type") in (
@@ -1021,13 +1131,15 @@ def hydrate_storyboard_assets(
         prop_p = str(sc.get("prop_prompt") or "").strip()
         if not prop_p and sc.get("type") == "prop_spotlight":
             prop_p = str(sc.get("headline") or sb.get("title") or "editorial data prism")
-        if prop_p and props_generated < 3 and sc.get("type") in ("prop_spotlight", "photo_split", "icon_card", "hero_stat"):
+        if prop_p and props_generated < 2 and sc.get("type") in ("prop_spotlight", "photo_split", "icon_card", "hero_stat"):
             prop_uri = generate_3d_prop(prop_p, pal["accent"], cache_dir)
             if prop_uri:
                 sc["_prop_uri"] = prop_uri
                 props_generated += 1
 
     sb["_assets_summary"] = {
+        "snapshots_loaded": snapshots_attached,
+        "concepts_loaded": concepts_loaded,
         "photos_loaded": photos_loaded,
         "props_loaded": props_generated,
         "photo_misses": photo_misses[:4],

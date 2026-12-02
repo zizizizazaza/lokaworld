@@ -255,12 +255,17 @@ def mix_master_audio(
         master_out = work_dir / "master_mix.wav"
         fade_out_start = max(0.5, total_duration_s - 2.2)
 
+        # Loka World 3.0 broadcast loudness spec:
+        #   - Narration: loudnorm=I=-15:TP=-1.5:LRA=11
+        #   - BGM bed:   lowpass=f=3600 + loudnorm=I=-29:TP=-6:LRA=8 (~12–14dB below VO)
+        #   - SFX:       subtle keyframe-locked hits
         filter_complex = (
             f"[1:a]aloop=loop=-1:size=2e+09,atrim=0:{total_duration_s:.3f},"
-            f"asetpts=PTS-STARTPTS,afade=t=in:st=0:d=1.2,"
-            f"afade=t=out:st={fade_out_start:.3f}:d=2.2,volume=0.13[bgm];"
-            f"[2:a]atrim=0:{total_duration_s:.3f},asetpts=PTS-STARTPTS,volume=0.30[sfx];"
-            f"[0:a]volume=1.05[vo];"
+            f"asetpts=PTS-STARTPTS,afade=t=in:st=0:d=1.0,"
+            f"afade=t=out:st={fade_out_start:.3f}:d=2.0,"
+            f"lowpass=f=3600,loudnorm=I=-29:TP=-6:LRA=8[bgm];"
+            f"[2:a]atrim=0:{total_duration_s:.3f},asetpts=PTS-STARTPTS,volume=0.28[sfx];"
+            f"[0:a]loudnorm=I=-15:TP=-1.5:LRA=11[vo];"
             f"[vo][bgm][sfx]amix=inputs=3:duration=first:dropout_transition=0:normalize=0,"
             f"alimiter=limit=0.95[out]"
         )

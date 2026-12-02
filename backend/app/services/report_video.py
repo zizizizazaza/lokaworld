@@ -54,7 +54,7 @@ try:
         pick_default_theme,
     )
     from .video_audio import mix_master_audio
-    from .video_director import generate_director_html
+    from .video_director import generate_director_html, get_video_dimensions
 except ImportError:
     from video_assets import (  # type: ignore[no-redef]
         DEFAULT_THEME,
@@ -66,7 +66,7 @@ except ImportError:
         pick_default_theme,
     )
     from video_audio import mix_master_audio  # type: ignore[no-redef]
-    from video_director import generate_director_html  # type: ignore[no-redef]
+    from video_director import generate_director_html, get_video_dimensions  # type: ignore[no-redef]
 
 logger = logging.getLogger(__name__)
 
@@ -77,12 +77,13 @@ META_FILENAME = "05e_report_video.json"
 VIDEO_WIDTH = 1280
 VIDEO_HEIGHT = 720
 VIDEO_FPS = 24
-TARGET_DURATION_S = 90.0
-DEFAULT_SCENE_PAD_S = 0.60
+TARGET_DURATION_S = 60.0
+DEFAULT_SCENE_PAD_S = 0.16
+OUTRO_HOLD_S = 1.10
 
 DEFAULT_VOICES = {
-    "zh": ["zh-CN-XiaoxiaoNeural", "zh-CN-YunyangNeural"],
-    "en": ["en-US-ChristopherNeural", "en-US-AndrewNeural"],
+    "zh": ["zh-CN-YunyangNeural", "zh-CN-XiaoxiaoNeural"],
+    "en": ["en-US-AndrewMultilingualNeural", "en-US-AndrewNeural", "en-US-ChristopherNeural"],
 }
 
 SCENE_TYPES = (
@@ -167,50 +168,56 @@ def _storyboard_sys(lang: str) -> str:
             "你是一位顶级财经/深度杂志解说视频编导（类似 Vox / WSJ / 华尔街深度解读风格：视觉层次丰富、实景配图 + 动态数据图 + 荧光笔证据卡 + 3D 视觉道具交错，绝不做千篇一律的纯文字 PPT）。\n"
             "请把下面的模拟报告改编成一条 **约 1 分 30 秒（90 秒）** 的 6–7 幕解说脚本。\n\n"
             "严格要求：\n"
-            "1. **只用报告和访谈里的真实数字、原话和结论**，严禁编造数字，也严禁照抄示例数字；报告里的英文动作代码（如 `bid_up`、`hold`、`wait`）必须翻译成自然中文（如「加价抢拍」「观望持稳」「等待降价」），严禁在口播和画面里出现英文代码词。\n"
-            "2. **总口播字数严格控制在 350–410 个汉字**（共 6–7 幕，每幕 narration 约 48–68 字，最后一幕 outro 约 25–40 字），确保按正常语速刚好约 1 分 30 秒。\n"
-            "3. 每幕必须有简短的顶部章节标签 `chapter`（3–5 字），用于顶部进度导航条。\n"
-            "4. **画面多样性硬规则**（相邻两幕绝不重复同一种 type；必须包含至少 1 幕 `photo_split`、至少 1 幕 `chart`、至少 1 幕 `evidence`；最后一幕必须是 `outro`）：\n"
-            "   - `photo_split`：实景摄影图文分屏（最适合第 1 幕开场），字段 `kicker`(<=12字)、`headline`(<=18字)、`sub`(<=36字)、`photo_query`(仅写 2 个简单具体的英文名词，如 `city skyline`、`dog home`、`coffee shop`，绝不写长短语)、`align`(`left`|`right`)、可选 `prop_prompt`(英文3D单个物体描述)\n"
-            "   - `chart`：动态生长数据图（把报告真实数据画成柱状图或折线图），字段 `title`(<=22字)、`sub`(<=32字)、`chart`: `{kind:'bar'|'hbar'|'line', unit:'万元'|'%'|..., bars:[{label,value,display?}] 或 x:[...], series:[{name,values:[...]}]}`\n"
-            "   - `evidence`：杂志剪报/荧光笔划词证据卡（优先用提供给你的真实受访者/讨论原话），字段 `speaker`(说话人)、`role`(身份标签<=16字)、`source`(来源如「模拟访谈」)、`quote`(原话<=72字)、`highlight`(quote里最关键的6–16字，画面上会用荧光笔动画划出)\n"
-            "   - `prop_spotlight`：3D 道具视觉锚点 + 大字排版，字段 `kicker`(<=12字)、`headline`(<=18字)、`bullets`(2–3条短要点，每条<=20字)、`prop_prompt`(英文单个3D物体描述，如 `minimalist miniature house model with brass key`)、`photo_query`(备用英文配图词)\n"
-            "   - `hero_stat`：巨型核心数字，字段 `kicker`(<=14字)、`stat`(巨型数字如 `43.2万` 或 `38.3%`)、`sub`(<=28字)、可选 `photo_query`(英文低饱和氛围背景图词)\n"
+            "1. **新闻播报体 + 结果前置（绝不铺垫 15 秒、绝不说教）**：只用报告和访谈里的真实数字、原话和结论，严禁编造数字，严禁说「你应该…」「建议不要…」，让观众自己判断。报告里的英文动作代码（如 `bid_up`、`hold`、`wait`）必须翻译成自然中文。\n"
+            "2. **黄金 6 幕叙事 + 50–65 秒快节奏**：严格输出 **6 幕**，总口播字数控制在 **230–285 个汉字**（每幕只讲 1 个核心信息点，约 36–50 字，最后一幕 Verdict 约 20–32 字）：\n"
+            "   - 第 1 幕 `chapter`: `Hook`（`photo_split` 或 `hero_stat`）— 前 3 秒直接砸「冲突 + 反直觉结果大数字」，可选 `concept_prompt`（无字暗金隐喻）或 `photo_query`\n"
+            "   - 第 2 幕 `chapter`: `Agents`（`icon_card` 或 `prop_spotlight`，加 `snapshot_tab`: `agents`）— 亮出真实 Agents 矩阵立住可信度 + 抛出第一道现实阻力\n"
+            "   - 第 3 幕 `chapter`: `Ledger`（`hero_stat` 或 `compare`）— 摊开硬核账本：C 位巨型数字 + 2–3 条核心财务/比例指标\n"
+            "   - 第 4 幕 `chapter`: `Burn`（`chart`，加 `snapshot_tab`: `report`）— 动态生长数据图 + 官方 Report 实证截图\n"
+            "   - 第 5 幕 `chapter`: `Voices`（`evidence`，加 `snapshot_tab`: `discussion`）— 展示 Discussion 真实发言池，挑最锋利的一句角色原话放大\n"
+            "   - 第 6 幕 `chapter`: `Verdict`（`outro`）— 一句可转发金句收尾 + 强制标注「模拟推演，并非预测 · Simulation, not a prediction.」\n"
+            "3. **可用画面类型**：\n"
+            "   - `photo_split`：实景摄影/概念图分屏，字段 `kicker`(<=12字)、`headline`(<=18字)、`sub`(<=36字)、`photo_query`(2个简单英文名词)、可选 `concept_prompt`(英文极简暗金无字隐喻)\n"
+            "   - `chart`：动态生长数据图，字段 `title`(<=22字)、`sub`(<=32字)、`chart`: `{kind:'bar'|'hbar'|'line', unit, bars:[{label,value,display?}] 或 x:[...], series:[{name,values:[...]}]}`、`snapshot_tab`: `report`\n"
+            "   - `evidence`：真实角色原话证据卡，字段 `speaker`、`role`(<=16字)、`source`、`quote`(<=72字)、`highlight`(6–16字)、`snapshot_tab`: `discussion`\n"
+            "   - `prop_spotlight`：立体视觉锚点 + 要点，字段 `kicker`、`headline`、`bullets`(2–3条)、`prop_prompt`(英文单个物体)、可选 `snapshot_tab`\n"
+            "   - `hero_stat`：巨型核心数字，字段 `kicker`、`stat`、`sub`、可选 `photo_query`/`concept_prompt`\n"
             "   - `compare`：左右双方案对比卡，字段 `title`、`left`:{label,value,sub,win}、`right`:{label,value,sub,win}\n"
-            "   - `arrow`：因果/转折双框箭头，字段 `left`、`right`(各<=8字)、`sub`、可选 `photo_query`\n"
-            "   - `icon_card`：居中宽幅信息卡，字段 `icon`(coins|shield|users|chart|clock|target)、`title`、`sub`、`keyword`、可选 `prop_prompt`\n"
-            "   - `quote`：两行震撼金句大字，字段 `line1`、`line2`、`highlight`(line2中要高亮的词)、可选 `photo_query`\n"
-            "   - `outro`：品牌结尾幕，字段 `brand`、`slogan`、`disclaimer`\n"
-            "5. `photo_query` 和 `prop_prompt` 必须写**简短精准的英文视觉词**（不要写抽象概念或中文），便于精准检索实拍图与生成纯底 3D 道具；全片最多给 2–3 幕写 `prop_prompt`。\n"
-            "6. 只输出严格合法的 JSON，不要任何多余文字。\n\n"
+            "   - `icon_card`：关键机制卡，字段 `icon`(coins|shield|users|chart|clock|target)、`title`、`sub`、`keyword`、可选 `snapshot_tab`\n"
+            "   - `outro`：品牌金句收尾幕，字段 `brand`、`slogan`(一句锋利可转发金句)、`disclaimer`\n"
+            "4. `photo_query`、`concept_prompt` 和 `prop_prompt` 必须写简短精准的英文视觉词；`concept_prompt` 全片最多 1–2 幕，且严禁包含文字/数字。\n"
+            "5. 只输出严格合法的 JSON，不要任何多余文字。\n\n"
             "JSON 结构：\n"
             "{\n"
-            '  "title": "视频主标题（<=22字）",\n'
+            '  "title": "极窄单变量标题（<=22字）",\n'
             '  "brand": "Loka World",\n'
             '  "slogan": "在行动前先看清未来",\n'
-            '  "scenes": [ { "chapter": "...", "type": "...", "badge": "模型模拟", "narration": "...", ... } ]\n'
+            '  "scenes": [ { "chapter": "Hook", "type": "...", "badge": "模型模拟", "narration": "...", ... } ]\n'
             "}"
         )
     return (
-        "You are a senior Vox / WSJ-style editorial explainer video producer (rich visual pacing: real photography, animated data charts, highlighter evidence clippings, and 3D editorial props—never flat repetitive text slides).\n"
-        "Turn the simulation report into a **~1:30 (90-second)** narrated script of 6–7 scenes.\n\n"
-        "STRICT RULES:\n"
-        "1. Use ONLY real numbers, quotes, and facts from the report and discussion snippets. Never invent numbers.\n"
-        "2. Keep total narration to **205–240 English words** across 6–7 scenes (30–42 words per scene; 15–25 for outro) so spoken runtime lands cleanly near 1:30.\n"
-        "3. Every scene needs a short top-nav `chapter` label (2–3 words).\n"
-        "4. Visual variety rules (never repeat the same `type` back-to-back; include at least 1 `photo_split`, 1 `chart`, and 1 `evidence`; final scene MUST be `outro`):\n"
-        "   - `photo_split`: `kicker`, `headline`, `sub`, `photo_query` (2–4 concrete photography keywords), `align` (`left`|`right`), optional `prop_prompt`\n"
-        "   - `chart`: `title`, `sub`, `chart`: `{kind:'bar'|'hbar'|'line', unit, bars:[{label,value,display?}] OR x:[...], series:[{name,values:[...]}]}`\n"
-        "   - `evidence`: `speaker`, `role`, `source`, `quote`, `highlight` (exact substring of `quote` to sweep with animated highlighter)\n"
-        "   - `prop_spotlight`: `kicker`, `headline`, `bullets` (2–3 concise bullets), `prop_prompt` (single concrete 3D object), `photo_query` (fallback photo keywords)\n"
-        "   - `hero_stat`: `kicker`, `stat`, `sub`, optional `photo_query`\n"
+        "You are an elite Loka World 3.0 data-journalism short-video producer (WSJ / Economist black-gold empirical style).\n"
+        "Turn the simulation report into a **tight 50–65 second** narrated script of **EXACTLY 6 scenes**.\n\n"
+        "STRICT 3.0 RULES:\n"
+        "1. **News-anchor tone, NEVER preach**: State hard numbers and real agent quotes objectively. NEVER say 'You should...' or 'Don't...'.\n"
+        "2. **One Idea Per Scene (20–35 English words per scene, 135–175 words total)** across the 6 golden acts:\n"
+        "   - Act 1 `chapter`: `Hook` (`photo_split` or `hero_stat`) — Lead with conflict + counter-intuitive result in the first 3 seconds! Optional `concept_prompt` (minimalist dark-gold metaphor, NO text) or `photo_query`.\n"
+        "   - Act 2 `chapter`: `Agents` (`icon_card` or `prop_spotlight`, `snapshot_tab`: `agents`) — Show the real Loka World Agents matrix for credibility + introduce the first real-world friction.\n"
+        "   - Act 3 `chapter`: `Ledger` (`hero_stat` or `compare`) — Giant rolling hero number + 2–3 key financial/ratio ledger rows.\n"
+        "   - Act 4 `chapter`: `Burn` (`chart`, `snapshot_tab`: `report`) — Animated SVG trajectory/bar chart + real Loka World Report evidence snapshot.\n"
+        "   - Act 5 `chapter`: `Voices` (`evidence`, `snapshot_tab`: `discussion`) — Real Discussion pool + amplify the single sharpest agent quote.\n"
+        "   - Act 6 `chapter`: `Verdict` (`outro`) — One shareable punchline sentence + mandatory `Simulation, not a prediction.` disclaimer.\n"
+        "3. Supported scene types & fields:\n"
+        "   - `photo_split`: `kicker`, `headline`, `sub`, `photo_query` (2–3 concrete photo words), optional `concept_prompt`\n"
+        "   - `chart`: `title`, `sub`, `chart`: `{kind:'bar'|'hbar'|'line', unit, bars:[{label,value,display?}] OR x:[...], series:[{name,values:[...]}]}`, `snapshot_tab`: `report`\n"
+        "   - `evidence`: `speaker`, `role`, `source`, `quote`, `highlight`, `snapshot_tab`: `discussion`\n"
+        "   - `prop_spotlight`: `kicker`, `headline`, `bullets` (2–3), `prop_prompt`, optional `snapshot_tab`\n"
+        "   - `hero_stat`: `kicker`, `stat`, `sub`, optional `photo_query` / `concept_prompt`\n"
         "   - `compare`: `title`, `left`:{label,value,sub,win}, `right`:{label,value,sub,win}\n"
-        "   - `arrow`: `left`, `right`, `sub`, optional `photo_query`\n"
-        "   - `icon_card`: `icon` (coins|shield|users|chart|clock|target), `title`, `sub`, `keyword`, optional `prop_prompt`\n"
-        "   - `quote`: `line1`, `line2`, `highlight`, optional `photo_query`\n"
-        "   - `outro`: `brand`, `slogan`, `disclaimer`\n"
-        "5. Include `prop_prompt` on at most 2–3 scenes with concrete physical objects.\n"
-        "6. Return ONLY valid JSON: {\"title\": \"...\", \"brand\": \"Loka World\", \"slogan\": \"...\", \"scenes\": [...]}"
+        "   - `icon_card`: `icon` (coins|shield|users|chart|clock|target), `title`, `sub`, `keyword`, optional `snapshot_tab`\n"
+        "   - `outro`: `brand`, `slogan` (one crisp shareable punchline), `disclaimer` ('Simulation, not a prediction.')\n"
+        "4. Use `concept_prompt` on at most 1–2 scenes (strictly NO text or numbers in imagery).\n"
+        "5. Return ONLY valid JSON: {\"title\": \"...\", \"brand\": \"Loka World\", \"slogan\": \"...\", \"scenes\": [...]}"
     )
 
 
@@ -264,6 +271,12 @@ def sanitize_storyboard(obj: Any, fallback_title: str = "Loka Analysis Report",
         prop_p = str(raw.get("prop_prompt") or "").strip()[:120]
         if prop_p:
             sc["prop_prompt"] = prop_p
+        concept_p = str(raw.get("concept_prompt") or "").strip()[:140]
+        if concept_p:
+            sc["concept_prompt"] = concept_p
+        snap_tab = str(raw.get("snapshot_tab") or "").strip().lower()
+        if snap_tab in ("agents", "report", "discussion"):
+            sc["snapshot_tab"] = snap_tab
 
         if stype == "photo_split":
             sc["kicker"] = str(raw.get("kicker") or chapter).strip()[:28]
@@ -358,16 +371,20 @@ def sanitize_storyboard(obj: Any, fallback_title: str = "Loka Analysis Report",
     mode = str(obj.get("mode") or "director").strip().lower()
     if mode not in ("director", "editorial"):
         mode = "director"
+    aspect = str(obj.get("aspect") or "16:9").strip()
+    if aspect not in ("16:9", "9:16"):
+        aspect = "16:9"
     return {
         "title": str(obj.get("title") or fallback_title).strip()[:60],
         "brand": str(obj.get("brand") or "Loka World").strip()[:30],
         "slogan": str(obj.get("slogan") or (
-            "在行动前先看清未来" if detected_lang == "zh" else "Test every decision before you commit"
+            "在行动前先看清未来" if detected_lang == "zh" else "Simulation, not a prediction."
         )).strip()[:48],
         "lang": detected_lang,
         "tone": str(obj.get("tone") or "rational").strip()[:24],
         "theme": theme,
         "mode": mode,
+        "aspect": aspect,
         "target_duration_s": TARGET_DURATION_S,
         "estimated_duration_s": estimate_duration_s(scenes, detected_lang),
         "scenes": scenes,
@@ -741,17 +758,11 @@ def _build_caption_chunks(text: str, cues: List[Dict[str, Any]], audio_dur: floa
 
 
 def synthesize_audio(storyboard: Dict[str, Any], work_dir: Path) -> Tuple[Path, float]:
-    """Fixed-voice edge-tts synthesis with gentle padding toward TARGET_DURATION_S (90s)."""
+    """Loka World 3.0 edge-tts synthesis: brisk pacing (+20% EN / +14% ZH), 0.16s scene gap, 1.10s outro hold."""
     lang = storyboard.get("lang") or "zh"
     voices = list(DEFAULT_VOICES.get(lang, DEFAULT_VOICES["en"]))
-    # Pick a slightly brisker rate if user wrote a long script so it still stays near ~1:30
-    est = estimate_duration_s(storyboard["scenes"], lang)
-    if est > 102:
-        rate = "+12%" if lang == "zh" else "+10%"
-    elif est > 94:
-        rate = "+8%" if lang == "zh" else "+6%"
-    else:
-        rate = "+3%" if lang == "zh" else "+1%"
+    # 3.0 spec: crisp data-news pacing (+20% EN Andrew, +14% ZH)
+    rate = "+14%" if lang == "zh" else "+20%"
 
     async def _run_all():
         results = []
@@ -779,16 +790,14 @@ def synthesize_audio(storyboard: Dict[str, Any], work_dir: Path) -> Tuple[Path, 
         loop.close()
 
     raw_durs = [_probe_duration(mp3) for mp3, _ in scene_files]
-    raw_sum = sum(raw_durs)
     n_scenes = max(1, len(raw_durs))
-    # Gently adjust inter-scene breathing room (0.35s .. 1.8s) to land close to 1:30
-    desired_pad = (TARGET_DURATION_S - raw_sum) / n_scenes
-    pad_s = max(0.35, min(1.80, desired_pad))
 
     padded_wavs: List[Path] = []
     t_cursor = 0.0
     for idx, (sc, (mp3, cues), audio_dur) in enumerate(zip(storyboard["scenes"], scene_files, raw_durs)):
-        scene_dur = round(max(2.6, audio_dur + pad_s), 3)
+        is_last = idx == n_scenes - 1
+        pad_s = OUTRO_HOLD_S if is_last else DEFAULT_SCENE_PAD_S
+        scene_dur = round(max(2.2, audio_dur + pad_s), 3)
         sc["start_s"] = round(t_cursor, 3)
         sc["duration_s"] = scene_dur
         sc["end_s"] = round(t_cursor + scene_dur, 3)
@@ -2073,7 +2082,8 @@ def build_player_html(storyboard: Dict[str, Any], total_duration_s: float) -> st
 # ────────────────────────────────────────────────── Playwright + FFmpeg ──
 
 def render_video_mp4(html_path: Path, audio_wav: Path, total_duration_s: float,
-                     out_mp4: Path, progress_cb: Optional[ProgressFn] = None) -> None:
+                     out_mp4: Path, progress_cb: Optional[ProgressFn] = None,
+                     *, width: int = VIDEO_WIDTH, height: int = VIDEO_HEIGHT) -> None:
     from playwright.sync_api import sync_playwright
 
     total_frames = max(1, int(math.ceil(total_duration_s * VIDEO_FPS)))
@@ -2094,7 +2104,7 @@ def render_video_mp4(html_path: Path, audio_wav: Path, total_duration_s: float,
     try:
         with sync_playwright() as p:
             browser = p.chromium.launch(headless=True, args=["--no-sandbox", "--disable-dev-shm-usage"])
-            page = browser.new_page(viewport={"width": VIDEO_WIDTH, "height": VIDEO_HEIGHT})
+            page = browser.new_page(viewport={"width": width, "height": height})
             page.goto(html_path.as_uri(), wait_until="load")
             for frame in range(total_frames):
                 t = frame / VIDEO_FPS
@@ -2188,7 +2198,11 @@ def generate_report_video(project_dir: Path, *, force: bool = False,
         html_path = work / "deck.html"
         html_path.write_text(html_str, encoding="utf-8")
 
-        render_video_mp4(html_path, master_wav, total_dur, out_mp4, progress_cb=progress_cb)
+        vid_w, vid_h = get_video_dimensions(sb.get("aspect"))
+        render_video_mp4(
+            html_path, master_wav, total_dur, out_mp4,
+            progress_cb=progress_cb, width=vid_w, height=vid_h,
+        )
 
     meta = {
         "status": "done",
@@ -2197,6 +2211,7 @@ def generate_report_video(project_dir: Path, *, force: bool = False,
         "title": sb["title"],
         "lang": sb.get("lang") or "zh",
         "theme": sb.get("theme") or DEFAULT_THEME,
+        "aspect": sb.get("aspect") or "16:9",
         "engine": engine_used,
         "director_stats": director_stats,
         "bgm": True,
