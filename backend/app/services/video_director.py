@@ -125,15 +125,41 @@ def _scene_director_sys(lang: str) -> str:
     )
 
 
-def _extract_code_blocks(raw: str) -> Tuple[str, str, str]:
-    css_m = re.search(r"```css\s*([\s\S]*?)```", raw or "", re.I)
-    html_m = re.search(r"```html\s*([\s\S]*?)```", raw or "", re.I)
-    js_m = re.search(r"```(?:js|javascript)\s*([\s\S]*?)```", raw or "", re.I)
-    return (
-        css_m.group(1).strip() if css_m else "",
-        html_m.group(1).strip() if html_m else "",
-        js_m.group(1).strip() if js_m else "",
-    )
+def _extract_code_blocks(raw: str, idx: int = 0) -> Tuple[str, str, str]:
+    text = raw or ""
+    css_m = re.search(r"```css\s*([\s\S]*?)(?:```|$)", text, re.I)
+    html_m = re.search(r"```html\s*([\s\S]*?)(?:```|$)", text, re.I)
+    js_m = re.search(r"```(?:js|javascript)\s*([\s\S]*?)(?:```|$)", text, re.I)
+
+    css_c = css_m.group(1).strip() if css_m else ""
+    html_c = html_m.group(1).strip() if html_m else ""
+    js_c = js_m.group(1).strip() if js_m else ""
+
+    # Fallback: single HTML document/snippet containing <style> and <script>
+    if (not html_c or not js_c) and ("<script" in text.lower() or "<style" in text.lower()):
+        src = html_c or text
+        if not css_c:
+            sm = re.findall(r"<style[^>]*>([\s\S]*?)</style>", src, re.I)
+            if sm:
+                css_c = "\n".join(s.strip() for s in sm)
+        if not js_c:
+            jm = re.findall(r"<script[^>]*>([\s\S]*?)</script>", src, re.I)
+            if jm:
+                js_c = "\n".join(j.strip() for j in jm)
+        cleaned_html = re.sub(r"<style[^>]*>[\s\S]*?</style>", "", src, flags=re.I)
+        cleaned_html = re.sub(r"<script[^>]*>[\s\S]*?</script>", "", cleaned_html, flags=re.I)
+        cleaned_html = re.sub(r"```[a-zA-Z]*", "", cleaned_html).strip()
+        if cleaned_html and not html_c:
+            html_c = cleaned_html
+
+    # If the model wrote `function buildScene(` without `_{idx}`, auto-alias it
+    fn_name = f"buildScene_{idx}"
+    if js_c and fn_name not in js_c:
+        m_fn = re.search(r"function\s+(buildScene(?:_\w+)?|buildFilm)\s*\(", js_c)
+        if m_fn:
+            js_c += f"\nwindow.{fn_name} = {m_fn.group(1)};"
+
+    return css_c, html_c, js_c
 
 
 def _builtin_kinetic_scene(idx: int, sc: Dict[str, Any], shot_pairs: List[Tuple[str, str, str]]) -> Tuple[str, str, str]:
@@ -568,10 +594,11 @@ def _generate_one_scene(
         user_prompt += f"\n\nYOUR PREVIOUS DRAFT FAILED QA WITH:\n{prev_error}\nFix it completely and return ONLY ```css, ```html, ```js."
 
     raw = complete_fn(sys_prompt, user_prompt)
-    css_c, html_c, js_c = _extract_code_blocks(raw or "")
+    css_c, html_c, js_c = _extract_code_blocks(raw or "", idx=idx)
     fn_name = f"buildScene_{idx}"
     if not html_c or not js_c or fn_name not in js_c:
-        raise ValueError(f"Missing {fn_name} or html block")
+        preview = re.sub(r"\s+", " ", (raw or ""))[:140]
+        raise ValueError(f"Missing {fn_name} or html block (raw={preview!r})")
     # Ensure buildScene_IDX is attached to window so the host always finds it
     if f"window.{fn_name}" not in js_c:
         js_c += f"\nwindow.{fn_name} = {fn_name};"
@@ -598,7 +625,7 @@ def generate_director_html(
     if complete_fn is None:
         try:
             from .llm_adapter import complete as _c
-            complete_fn = lambda s, u: _c(s, u, temperature=0.5, max_tokens=3200)  # noqa: E731
+            complete_fn = lambda s, u: _c(s, u, temperature=0.5, max_tokens=6000)  # noqa: E731
         except Exception as e:
             stats["errors"].append(f"llm_adapter unavailable: {e}")
             return None, stats
