@@ -2164,11 +2164,12 @@ def generate_report_video(project_dir: Path, *, force: bool = False,
         hydrated_sb = hydrate_storyboard_assets(sb, project_dir, progress_cb=progress_cb)
 
         engine_used = "editorial"
+        director_stats: Dict[str, Any] = {}
         html_str: Optional[str] = None
         if (sb.get("mode") or "director") == "director":
             if progress_cb:
-                progress_cb(25, "AI Director choreographing bespoke GSAP motion...")
-            html_str = generate_director_html(
+                progress_cb(23, "AI Director choreographing bespoke GSAP scenes...")
+            html_str, director_stats = generate_director_html(
                 hydrated_sb, total_dur, work, complete_fn=complete_fn,
             )
             if html_str:
@@ -2192,6 +2193,7 @@ def generate_report_video(project_dir: Path, *, force: bool = False,
         "lang": sb.get("lang") or "zh",
         "theme": sb.get("theme") or DEFAULT_THEME,
         "engine": engine_used,
+        "director_stats": director_stats,
         "bgm": True,
         "assets": hydrated_sb.get("_assets_summary") or {},
         "duration_s": total_dur,
