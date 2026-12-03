@@ -41,12 +41,14 @@ def _load_json_safe(path: Path) -> Any:
 
 
 def _extract_agents_for_snapshot(project_dir: Path, limit: int = 6) -> Tuple[List[Dict[str, Any]], int]:
-    """Extract real simulated agents & total count from project files."""
+    """Extract real simulated agents & total count from actual Loka World project files."""
     agents: List[Dict[str, Any]] = []
     total_count = 0
 
-    # Check common Loka World artifact filenames
+    # Actual Loka World filenames (pipeline_runner / workflow_nodes / personal_v2)
     for fname in (
+        "03d_profiles.json",
+        "02_entities.json",
         "05b_personal_v2.json",
         "05a_agents.json",
         "02_personas.json",
@@ -60,18 +62,18 @@ def _extract_agents_for_snapshot(project_dir: Path, limit: int = 6) -> Tuple[Lis
         if isinstance(data, list):
             raw_list = data
         elif isinstance(data, dict):
-            for key in ("agents", "personas", "respondents", "participants", "profiles", "characters"):
+            for key in ("profiles", "entities", "agents", "personas", "respondents", "participants", "characters", "data"):
                 if isinstance(data.get(key), list) and data[key]:
                     raw_list = data[key]
                     break
             if raw_list is None and isinstance(data.get("simulation"), dict):
                 sim = data["simulation"]
-                for key in ("agents", "personas", "respondents"):
+                for key in ("profiles", "agents", "personas", "respondents"):
                     if isinstance(sim.get(key), list) and sim[key]:
                         raw_list = sim[key]
                         break
             if not total_count:
-                for ck in ("agent_count", "total_agents", "n_agents", "respondent_count", "sample_size"):
+                for ck in ("agent_count", "total_agents", "n_agents", "respondent_count", "sample_size", "count"):
                     if isinstance(data.get(ck), (int, float)) and data[ck] > 0:
                         total_count = int(data[ck])
                         break
@@ -81,23 +83,30 @@ def _extract_agents_for_snapshot(project_dir: Path, limit: int = 6) -> Tuple[Lis
             for item in raw_list[:limit]:
                 if not isinstance(item, dict):
                     continue
-                name = str(item.get("name") or item.get("agent_name") or item.get("role") or item.get("id") or "Agent").strip()[:22]
+                name = str(
+                    item.get("name") or item.get("agent_name") or item.get("user_name")
+                    or item.get("username") or item.get("role") or item.get("id") or "Agent"
+                ).strip()[:22]
                 handle = str(item.get("handle") or item.get("username") or f"@{name}").strip()[:24]
                 if not handle.startswith("@"):
                     handle = "@" + handle
-                role_tag = str(item.get("category") or item.get("group") or item.get("archetype") or item.get("role_type") or "Agent").strip()[:16]
+                role_tag = str(
+                    item.get("department") or item.get("category") or item.get("group")
+                    or item.get("entity_type") or item.get("archetype") or item.get("role_type")
+                    or item.get("profession") or "Agent"
+                ).strip()[:16]
                 bio = str(
                     item.get("bio")
-                    or item.get("description")
                     or item.get("persona")
+                    or item.get("description")
                     or item.get("background")
                     or item.get("summary")
                     or item.get("stance")
                     or ""
                 ).strip()[:115]
-                actions = item.get("actions") or item.get("goals") or item.get("tags") or item.get("traits") or []
+                actions = item.get("actions") or item.get("goals") or item.get("interests") or item.get("tags") or item.get("traits") or []
                 if isinstance(actions, str):
-                    actions = [actions]
+                    actions = [x.strip() for x in re.split(r"[,，、;；]+", actions) if x.strip()]
                 clean_actions = [str(a).strip()[:18] for a in actions[:3] if str(a).strip()]
                 agents.append({
                     "name": name,
@@ -112,7 +121,7 @@ def _extract_agents_for_snapshot(project_dir: Path, limit: int = 6) -> Tuple[Lis
 
     # Fallback: derive cards from discussion speakers or report headings
     if not agents:
-        quotes = extract_discussion_quotes(project_dir, limit=limit)
+        quotes = _extract_discussion_posts_for_snapshot(project_dir, limit=limit)
         total_count = max(total_count, len(quotes) * 10, 40)
         for idx, q in enumerate(quotes[:limit]):
             agents.append({
@@ -125,6 +134,89 @@ def _extract_agents_for_snapshot(project_dir: Path, limit: int = 6) -> Tuple[Lis
             })
 
     return agents[:limit], max(total_count, len(agents))
+
+
+def _extract_discussion_posts_for_snapshot(project_dir: Path, limit: int = 5) -> List[Dict[str, Any]]:
+    """Extract real agent discussion posts from 04c_actions.json / 04e_actions.jsonl / personal_v2 / report."""
+    posts: List[Dict[str, Any]] = []
+    seen: set[str] = set()
+
+    def _push(speaker: str, role: str, quote: str, source: str):
+        q = re.sub(r"\s+", " ", str(quote or "")).strip().strip('"\'“”')
+        if len(q) < 12 or q[:28] in seen:
+            return
+        seen.add(q[:28])
+        posts.append({
+            "speaker": str(speaker or "模拟主体").strip()[:22],
+            "role": str(role or "Agent").strip()[:20],
+            "quote": q[:150],
+            "source": str(source or "Round Log").strip()[:20],
+        })
+
+    # 1. Real OASIS / pipeline actions: 04c_actions.json
+    act_data = _load_json_safe(project_dir / "04c_actions.json")
+    raw_actions: List[Dict[str, Any]] = []
+    if isinstance(act_data, list):
+        raw_actions = act_data
+    elif isinstance(act_data, dict):
+        for k in ("actions", "data", "posts", "records", "items"):
+            if isinstance(act_data.get(k), list):
+                raw_actions = act_data[k]
+                break
+
+    # 2. Real JSONL actions: 04e_actions.jsonl
+    jsonl_p = project_dir / "04e_actions.jsonl"
+    if not raw_actions and jsonl_p.exists():
+        try:
+            for line in jsonl_p.read_text(encoding="utf-8", errors="ignore").splitlines()[:120]:
+                line = line.strip()
+                if not line:
+                    continue
+                obj = json.loads(line)
+                if isinstance(obj, dict):
+                    raw_actions.append(obj)
+        except Exception:
+            pass
+
+    for a in raw_actions:
+        if not isinstance(a, dict):
+            continue
+        args = a.get("action_args") if isinstance(a.get("action_args"), dict) else {}
+        content = (
+            a.get("content") or a.get("text") or a.get("post_content") or a.get("comment")
+            or a.get("reason") or args.get("content") or args.get("text") or ""
+        )
+        if content:
+            sp = a.get("agent_name") or a.get("author") or a.get("user_name") or f"Agent #{a.get('agent_id', '')}".strip()
+            rl = a.get("department") or a.get("role") or a.get("action_type") or "Simulation"
+            rnd = a.get("round") or a.get("step") or a.get("turn")
+            src = f"Round {rnd}" if rnd is not None else "Live Feed"
+            _push(sp, rl, content, src)
+            if len(posts) >= limit:
+                return posts
+
+    # 3. Existing extractor (05b_personal_v2.json / 05_oasis_sim.json / markdown blockquotes)
+    for q in extract_discussion_quotes(project_dir, limit=limit):
+        _push(q.get("speaker") or "受访者", q.get("role") or "Agent", q.get("quote") or "", q.get("source") or "模拟记录")
+        if len(posts) >= limit:
+            return posts
+
+    # 4. Guaranteed non-empty fallback: extract real quoted statements & key bullet insights from 05c_report.md
+    rep_p = project_dir / "05c_report.md"
+    if rep_p.exists() and len(posts) < 3:
+        md = rep_p.read_text(encoding="utf-8", errors="ignore")
+        # Direct Chinese/English quotes inside the report
+        for m in re.finditer(r'[“"]([^”"\n]{16,130})[”"]', md):
+            _push("模拟受访者", "原话摘录", m.group(1), "报告实证")
+            if len(posts) >= limit:
+                return posts
+        # Bold key findings / round highlights
+        for m in re.finditer(r"^[-*]\s+\*\*(.+?)\*\*[：:]\s*(.+)$", md, re.M):
+            _push(m.group(1)[:18], "推演记录", re.sub(r"[*_`]", "", m.group(2)), "沙盘日志")
+            if len(posts) >= limit:
+                return posts
+
+    return posts[:limit]
 
 
 def _extract_report_exhibits_for_snapshot(project_dir: Path) -> Tuple[str, List[Dict[str, Any]], List[Tuple[str, str]]]:
@@ -362,6 +454,7 @@ def capture_product_snapshots(project_dir: Path) -> Dict[str, Any]:
     """
     Generate & cache 3 authentic Loka World product UI evidence PNGs
     (`agents`, `report`, `discussion`) from the project's real data files.
+    Tight-crops to actual rendered content (never empty viewport padding).
     Returns `{"agents": data_uri, "report": data_uri, "discussion": data_uri, "agent_count": int}`.
     """
     cache_dir = project_dir / "_video_assets"
@@ -371,18 +464,19 @@ def capture_product_snapshots(project_dir: Path) -> Dict[str, Any]:
     agents, total_count = _extract_agents_for_snapshot(project_dir, limit=6)
     out["agent_count"] = total_count
     title, exhibits, rows = _extract_report_exhibits_for_snapshot(project_dir)
-    quotes = extract_discussion_quotes(project_dir, limit=4)
+    quotes = _extract_discussion_posts_for_snapshot(project_dir, limit=4)
 
-    specs = {
-        "agents": _build_agents_snapshot_html(agents, total_count),
-        "report": _build_report_snapshot_html(title, exhibits, rows),
-        "discussion": _build_discussion_snapshot_html(quotes),
-    }
+    specs: Dict[str, str] = {}
+    if agents:
+        specs["agents"] = _build_agents_snapshot_html(agents, total_count)
+    specs["report"] = _build_report_snapshot_html(title, exhibits, rows)
+    if quotes:
+        specs["discussion"] = _build_discussion_snapshot_html(quotes)
 
-    # Check if all 3 are already cached
+    # Check if all available snapshots are already cached (v2 tight-cropped)
     all_cached = True
     for k in specs:
-        p = cache_dir / f"snap_{k}.png"
+        p = cache_dir / f"snap_v2_{k}.png"
         if p.exists() and p.stat().st_size > 4000:
             out[k] = "data:image/png;base64," + base64.b64encode(p.read_bytes()).decode("ascii")
         else:
@@ -399,9 +493,10 @@ def capture_product_snapshots(project_dir: Path) -> Dict[str, Any]:
     try:
         with sync_playwright() as p:
             browser = p.chromium.launch(headless=True, args=["--no-sandbox", "--disable-dev-shm-usage"])
-            page = browser.new_page(viewport={"width": 820, "height": 640}, device_scale_factor=1.5)
+            # Use compact initial viewport height so full_page tight-fits content without blank bottom whitespace
+            page = browser.new_page(viewport={"width": 820, "height": 200}, device_scale_factor=1.5)
             for k, html_doc in specs.items():
-                png_p = cache_dir / f"snap_{k}.png"
+                png_p = cache_dir / f"snap_v2_{k}.png"
                 if out[k]:
                     continue
                 page.set_content(html_doc, wait_until="load")
