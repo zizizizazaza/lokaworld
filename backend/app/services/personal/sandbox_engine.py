@@ -692,60 +692,289 @@ def _run_game_path(plan, complete_fn, *, prefix=(), intervention=None, progress=
     return history
 
 
-def _sandbox_record(spec, world_init=None, lang: str = "zh"):
+_KOL_ARCHETYPES_ZH = (
+    ("消费评测大V", "垂直品类深度测评博主，擅长拆解产品原料与品控细节"),
+    ("行业财经评论员", "聚焦消费品牌商业模式与公关应对的专栏作者"),
+    ("维权曝光博主", "高互动消费者权益监督账号，对售后与致歉诚意极度敏感"),
+    ("热点追踪自媒体", "泛娱乐与社会热点快讯大号，擅长二次剪辑与话题放大"),
+    ("生活方式达人", "中产家庭生活与好物分享博主，粉丝粘性高、口碑转化强"),
+    ("品质成分党KOL", "专注检测报告与成分科普的技术流博主，观点具强背书力"),
+    ("渠道供应链观察员", "熟悉线下经销与电商渠道动态的行业内部观察账号"),
+    ("社群团购主理人", "覆盖多个高活跃消费社群的团长型节点，直接影响复购"),
+    ("职场与商业观察者", "关注企业治理与危机公关复盘的知乎/公众号长文作者"),
+    ("短视频剧情博主", "以情景吐槽见长的泛流量创作者，易触发下沉市场二次裂变"),
+)
+
+_KOL_ARCHETYPES_EN = (
+    ("Consumer Reviewer", "Deep-dive product tester scrutinizing quality and supply-chain claims"),
+    ("Industry Columnist", "Covers brand strategy, crisis playbook execution, and market trust"),
+    ("Watchdog Creator", "High-engagement consumer advocate focused on accountability and remedies"),
+    ("Viral News Curator", "Fast-moving social aggregator driving cross-platform repost waves"),
+    ("Lifestyle Creator", "High-trust everyday creator whose audience responds to peer sentiment"),
+    ("Technical Analyst", "Fact-checks test reports and official statements with high credibility"),
+    ("Channel Insider", "Tracks retail, distributor, and marketplace reactions on the ground"),
+    ("Community Organizer", "Leads high-intent buyer groups where churn spreads rapidly"),
+    ("Brand Strategist", "Dissects corporate apologies and reputation recovery timelines"),
+    ("Short-Form Commentator", "Turns breaking brand news into high-share commentary clips"),
+)
+
+_USER_PERSONAS_ZH = (
+    ("高频社交活跃用户", "习惯第一时间转发热点并在评论区表态的活跃节点"),
+    ("品牌历史复购老客", "曾多次购买该品牌产品，对官方后续补偿方案高度关注"),
+    ("理性核实型读者", "会对比多方信源与官方公告，待事实明朗后再决定立场"),
+    ("价格敏感观望客", "更关注竞品替代与性价比，负面舆情易触发转向竞品"),
+    ("社群讨论转发者", "常把热门话题转发至微信群/朋友圈，推动圈层二次扩散"),
+    ("泛流量围观路人", "受头部 KOL 推送触达，情绪易随主流舆论风向波动"),
+)
+
+_USER_PERSONAS_EN = (
+    ("High-Frequency Sharer", "Quickly amplifies trending posts and shapes comment-section tone"),
+    ("Repeat Brand Customer", "Existing buyer watching official remedies and apology sincerity"),
+    ("Fact-Checking Reader", "Cross-checks official statements before committing to a stance"),
+    ("Price-Sensitive Switcher", "Open to switching to rivals if trust erodes further"),
+    ("Private-Group Forwarder", "Shares viral threads into peer chats, fueling second-wave reach"),
+    ("Casual Feed Bystander", "Exposed via KOL feeds; sentiment tracks prevailing consensus"),
+)
+
+_GAME_COHORTS_ZH = (
+    ("价格敏感型客群", "对补贴和券后价高度敏感，哪家到手价低即立刻切换平台", "高弹性 · 占比 ~28%"),
+    ("高频刚需通勤/上班族", "工作日稳定下单，看重配送履约时效与基础价格带平衡", "中弹性 · 占比 ~24%"),
+    ("平台会员忠诚老客", "已购年卡/省钱包，存在一定迁移门槛，除非价差持续扩大", "低弹性 · 占比 ~18%"),
+    ("补贴驱动薅羊毛群体", "仅在大幅补贴期活跃下单，停补后迅速流失回流", "极高弹性 · 占比 ~14%"),
+    ("品质与服务优先客群", "关注商家供给质量与售后体验，对小幅涨价容忍度较高", "低弹性 · 占比 ~10%"),
+    ("多平台比价摇摆客", "下单前必比价，对每轮调价与限时券动作反应最迅速", "高弹性 · 占比 ~6%"),
+)
+
+_GAME_COHORTS_EN = (
+    ("Price-Sensitive Switchers", "Immediately migrates to whichever competitor offers the lowest net price", "High elasticity · ~28%"),
+    ("High-Frequency Commuters", "Orders reliably each cycle; balances fulfillment speed with fair pricing", "Medium elasticity · ~24%"),
+    ("Loyalty-Pass Subscribers", "Anchored by existing memberships unless price gap persists across rounds", "Low elasticity · ~18%"),
+    ("Subsidy-Driven Hunters", "Spikes order volume during heavy promos and churns once subsidies end", "Very high elasticity · ~14%"),
+    ("Quality-First Customers", "Prioritizes selection and reliability; tolerates modest price increases", "Low elasticity · ~10%"),
+    ("Multi-App Comparison Shoppers", "Compares net checkout price every round and reacts fastest to cuts", "High elasticity · ~6%"),
+)
+
+
+def _fmt_reach_compact(n: int, zh: bool) -> str:
+    if zh:
+        return f"{n / 10000:.1f}万粉丝" if n >= 10000 else f"{n:,}粉丝"
+    return f"{n / 1000:.1f}K reach" if n >= 1000 else f"{n:,} reach"
+
+
+def _sandbox_record(spec, world_init=None, lang: str = "zh", history=None):
     zh = lang == "zh"
     record = ScenarioRecord()
     cur = spec["currency"]
     sub = spec["submode"]
-    for actor in spec["actors"]:
+    wi = world_init or {}
+    hist = history or []
+    final_metrics = (hist[-1].get("metrics") if hist else None) or {}
+    seed = int(wi.get("seed") or _seed_from(f"{spec.get('title', '')}|{sub}|{spec.get('rounds', 6)}"))
+    rng = random.Random(seed + 907)
+
+    core_group = ("核心博弈方" if sub == "game" else "核心策略阵营") if zh else (
+        "Strategic Competitors" if sub == "game" else "Strategic Factions"
+    )
+    for idx, actor in enumerate(spec["actors"]):
         fields = []
+        tags = []
         if sub == "game":
             money = lambda v: _fmt_num(v, cur, True)
-            fields = [["Starting price", money(actor["initial_price"])],
-                      ["Initial share", _pct(actor["initial_share"])],
-                      ["Cash reserve", money(actor["cash_reserve"])]]
-        record.participant(f"sandbox:{actor['id']}", actor["name"],
-                           "策略群体代表" if (zh and sub in ("market", "network")) else "Sandbox participant",
-                           actor["role"], profile={
-                               "fields": fields, "tags": [f"{label} {value}" for label, value in fields],
-                               "bioTitle": "Scenario role",
-                           })
-    wi = world_init or {}
-    if sub == "market":
+            fields = [
+                ["起始定价" if zh else "Starting price", money(actor["initial_price"])],
+                ["初始份额" if zh else "Initial share", _pct(actor["initial_share"])],
+                ["现金储备" if zh else "Cash reserve", money(actor["cash_reserve"])],
+            ]
+            tags = [f"{label} {value}" for label, value in fields]
+            actor_type = "战略竞争方" if zh else "Strategic Competitor"
+        elif sub == "network":
+            pop = int(wi.get("population") or spec.get("network_params", {}).get("population", 0))
+            kols = int(wi.get("kol_count") or spec.get("network_params", {}).get("kol_count", 0))
+            if idx == 0:
+                scope_val = "官方应对中枢" if zh else "Official response hub"
+            elif idx == 1 and kols > 0:
+                scope_val = f"代表 {kols} 个核心 KOL" if zh else f"Represents {kols} KOL hubs"
+            else:
+                scope_val = f"覆盖 {pop:,} 人网络" if (zh and pop) else (f"Covers {pop:,} nodes" if pop else ("决策阵营" if zh else "Faction"))
+            fields = [
+                ["阵营定位" if zh else "Faction scope", scope_val],
+                ["策略倾向" if zh else "Strategy bias", str(actor.get("strategy_bias") or "balanced")],
+            ]
+            tags = [scope_val, "AI 实时决策" if zh else "Live AI actor"]
+            actor_type = "核心决策方" if zh else "Strategic Actor"
+        else:  # market
+            supply = int(wi.get("supply_units") or spec.get("market_params", {}).get("supply_units", 0))
+            demand = int(wi.get("demand_agents") and len(wi["demand_agents"]) or spec.get("market_params", {}).get("demand_agents", 0))
+            scope_val = (
+                (f"供给池 {supply:,} 单位" if idx == 0 else f"需求池 {demand:,} 买家")
+                if zh else (f"Supply {supply:,} units" if idx == 0 else f"Demand {demand:,} buyers")
+            )
+            fields = [
+                ["市场角色" if zh else "Market scope", scope_val],
+                ["策略倾向" if zh else "Strategy bias", str(actor.get("strategy_bias") or "balanced")],
+            ]
+            tags = [scope_val, "AI 实时决策" if zh else "Live AI actor"]
+            actor_type = "核心决策方" if zh else "Strategic Actor"
+
+        record.participant(
+            f"sandbox:{actor['id']}",
+            actor["name"],
+            actor_type,
+            actor["role"],
+            group=core_group,
+            profile={
+                "is_core": True,
+                "fields": fields,
+                "tags": tags,
+                "bioTitle": "场景策略角色" if zh else "Scenario role",
+            },
+        )
+
+    if sub == "game":
+        cohorts = _GAME_COHORTS_ZH if zh else _GAME_COHORTS_EN
+        cohort_group = "市场消费分层" if zh else "Demand Cohorts"
+        vol = int(wi.get("market_volume") or 10000)
+        for i, (cname, cbio, celast) in enumerate(cohorts, start=1):
+            record.participant(
+                f"cohort:{i}",
+                cname,
+                "消费客群" if zh else "Demand Cohort",
+                cbio,
+                group=cohort_group,
+                profile={
+                    "fields": [
+                        ["价格弹性与占比" if zh else "Elasticity & weight", celast],
+                        ["所属需求池" if zh else "Demand pool", f"{vol:,}"],
+                    ],
+                    "tags": [celast, "需求响应层" if zh else "Demand response"],
+                    "bioTitle": "消费分层画像" if zh else "Demand cohort",
+                },
+            )
+
+    elif sub == "market":
         buyers = wi.get("demand_agents") or []
-        shown = buyers[:250]
+        final_clear = float(final_metrics.get("clearing_price") or wi.get("base_price") or spec.get("market_params", {}).get("base_price", 0))
+        shown = buyers[:120]
         for b in shown:
             urg = bool(b.get("urgent"))
+            wtp = float(b.get("wtp", 0))
+            matched = final_clear > 0 and wtp >= final_clear
             tier = ("高紧迫度买家" if urg else "价格敏感买家") if zh else ("High-urgency bidder" if urg else "Price-sensitive bidder")
-            wtp_s = _fmt_num(float(b.get("wtp", 0)), cur, True)
-            name = f"买家 #{b['id']:03d}" if zh else f"Bidder #{b['id']:03d}"
-            bio = (f"{tier}，最高心理保留价 {wtp_s}。" if zh else f"{tier} with reservation price {wtp_s}.")
-            fields = [["心理保留价 (WTP)" if zh else "Reservation price", wtp_s],
-                      ["买家梯队" if zh else "Tier", tier]]
-            record.participant(f"buyer:{b['id']}", name, tier, bio, profile={
-                "fields": fields, "tags": [f"WTP {wtp_s}", tier], "bioTitle": "Bidder profile",
-            })
+            status_tag = ("已出清成交" if matched else "高于预算观望") if zh else ("Cleared / Matched" if matched else "Priced out / Waiting")
+            wtp_s = _fmt_num(wtp, cur, True)
+            name = f"{'高急迫买家' if urg else '理性竞价买家'} #{b['id']:03d}" if zh else f"{'Urgent' if urg else 'Value'} Bidder #{b['id']:03d}"
+            bio = (
+                f"{tier}，最高心理保留价 {wtp_s}；面对末轮出清价 {_fmt_num(final_clear, cur, True)} 处于「{status_tag}」状态。"
+                if zh else
+                f"{tier} with reservation price {wtp_s}; {status_tag.lower()} at final clearing price {_fmt_num(final_clear, cur, True)}."
+            )
+            fields = [
+                ["心理保留价 (WTP)" if zh else "Reservation price", wtp_s],
+                ["买家梯队" if zh else "Bidder tier", tier],
+                ["末轮撮合状态" if zh else "Final status", status_tag],
+            ]
+            record.participant(
+                f"buyer:{b['id']}",
+                name,
+                "虚拟买家" if zh else "Virtual Bidder",
+                bio,
+                group=tier,
+                profile={
+                    "fields": fields,
+                    "tags": [f"保留价 {wtp_s}" if zh else f"WTP {wtp_s}", status_tag],
+                    "bioTitle": "虚拟买家画像" if zh else "Bidder profile",
+                },
+            )
+
     elif sub == "network":
         pop = int(wi.get("population") or spec.get("network_params", {}).get("population", 0))
         kols = int(wi.get("kol_count") or spec.get("network_params", {}).get("kol_count", 0))
-        init_exp = int(wi.get("initial_exposed") or 0)
+        init_exp = int(wi.get("initial_exposed") or spec.get("network_params", {}).get("initial_exposed", 0))
+        final_sent = float(final_metrics.get("sentiment", wi.get("initial_sentiment", -0.2)))
+        final_reach = float(final_metrics.get("reach_rate", 0.75))
+
+        kol_pool = _KOL_ARCHETYPES_ZH if zh else _KOL_ARCHETYPES_EN
+        kol_group = "核心 KOL 节点" if zh else "Core KOL Hubs"
         for i in range(1, min(kols, 30) + 1):
-            name = f"核心 KOL #{i:02d}" if zh else f"Core KOL #{i:02d}"
-            role = "高粉丝杠杆意见领袖，放大或缓和舆情扩散" if zh else "High-degree hub amplifying or cooling diffusion"
-            record.participant(f"kol:{i}", name, "核心 KOL" if zh else "Core KOL", role, profile={
-                "fields": [["节点角色" if zh else "Node type", "核心 KOL" if zh else "KOL hub"]],
-                "tags": ["核心 KOL" if zh else "KOL hub"], "bioTitle": "Network node",
-            })
+            arch_name, arch_desc = kol_pool[(i - 1) % len(kol_pool)]
+            # Power-law simulated follower/degree weight proportional to network scale
+            base_fans = int(round((380000 / (i ** 0.62)) * max(0.4, min(2.5, pop / 1000.0)) * rng.uniform(0.85, 1.18)))
+            reach_lbl = _fmt_reach_compact(max(5000, base_fans), zh)
+            tier_lbl = (
+                ("头部枢纽" if i <= max(3, kols // 5) else ("腰部放大节点" if i <= max(8, (kols * 3) // 5) else "垂类意见节点"))
+                if zh else
+                ("Top Hub" if i <= max(3, kols // 5) else ("Mid-Tier Amplifier" if i <= max(8, (kols * 3) // 5) else "Niche Voice"))
+            )
+            r_stance = rng.random()
+            if final_sent < -0.15:
+                stance = (
+                    ("质疑转发" if r_stance < 0.55 else ("要求官方整改" if r_stance < 0.85 else "理性观望"))
+                    if zh else
+                    ("Critical amplification" if r_stance < 0.55 else ("Demanding remedy" if r_stance < 0.85 else "Cautious watch"))
+                )
+            elif final_sent < 0.10:
+                stance = (
+                    ("审慎评估" if r_stance < 0.50 else ("追问细节" if r_stance < 0.80 else "认可诚意"))
+                    if zh else
+                    ("Cautious review" if r_stance < 0.50 else ("Probing details" if r_stance < 0.80 else "Accepting apology"))
+                )
+            else:
+                stance = (
+                    ("正向背书" if r_stance < 0.60 else ("二次口碑扩散" if r_stance < 0.88 else "理性点评"))
+                    if zh else
+                    ("Positive endorsement" if r_stance < 0.60 else ("Organic boost" if r_stance < 0.88 else "Balanced take"))
+                )
+            name = f"{arch_name} #{i:02d}"
+            bio = f"{arch_desc}（{tier_lbl}，影响半径约 {reach_lbl}）。" if zh else f"{arch_desc} ({tier_lbl}, ~{reach_lbl})."
+            record.participant(
+                f"kol:{i}",
+                name,
+                "核心 KOL" if zh else "KOL Hub",
+                bio,
+                group=kol_group,
+                profile={
+                    "fields": [
+                        ["枢纽层级" if zh else "Hub tier", tier_lbl],
+                        ["估算触达半径" if zh else "Estimated reach", reach_lbl],
+                        ["末轮舆论倾向" if zh else "Final stance", stance],
+                    ],
+                    "tags": [tier_lbl, reach_lbl, stance],
+                    "bioTitle": "核心 KOL 节点画像" if zh else "KOL hub profile",
+                },
+            )
+
         sample_users = min(max(0, pop - kols), 80)
+        user_pool = _USER_PERSONAS_ZH if zh else _USER_PERSONAS_EN
+        seed_sample = min(sample_users, max(3, int(round(sample_users * min(0.30, max(0.05, init_exp / max(1, pop)))))))
+        reached_sample = min(sample_users, max(seed_sample, int(round(sample_users * max(0.25, min(0.95, final_reach))))))
         for i in range(1, sample_users + 1):
-            seed_tag = ("首批触达节点" if i <= init_exp else "普通社交节点") if zh else ("Seed exposed" if i <= init_exp else "Network user")
-            name = f"受众节点 #{i:03d}" if zh else f"User Node #{i:03d}"
-            bio = (f"社交网络普通用户（{seed_tag}），受关注 KOL 与邻居情绪影响决定是否转发。"
-                   if zh else f"Regular network user ({seed_tag}) deciding whether to reshare.")
-            record.participant(f"node:{i}", name, seed_tag, bio, profile={
-                "fields": [["初始状态" if zh else "Initial state", seed_tag]],
-                "tags": [seed_tag], "bioTitle": "Network node",
-            })
+            pname, pdesc = user_pool[(i - 1) % len(user_pool)]
+            if i <= seed_sample:
+                wave_group = "首批触达节点" if zh else "Seed Exposed"
+                wave_tag = "第 1 波触达" if zh else "Wave 1 · Seed"
+            elif i <= reached_sample:
+                wave_group = "二次扩散受众" if zh else "Secondary Reach"
+                wave_tag = "KOL 联动触达" if zh else "KOL-driven reach"
+            else:
+                wave_group = "潜伏观望节点" if zh else "Unexposed / Quiet"
+                wave_tag = "未触达/静默" if zh else "Quiet / Unexposed"
+            name = f"{pname} #{i:03d}"
+            bio = f"{pdesc}；在 {pop:,} 人社交网络中属于「{wave_group}」。" if zh else f"{pdesc}; classified under {wave_group} in the {pop:,}-node graph."
+            record.participant(
+                f"node:{i}",
+                name,
+                "网络节点" if zh else "Network Node",
+                bio,
+                group=wave_group,
+                profile={
+                    "fields": [
+                        ["传播波次" if zh else "Diffusion wave", wave_group],
+                        ["触达标签" if zh else "Exposure state", wave_tag],
+                    ],
+                    "tags": [wave_tag, pname],
+                    "bioTitle": "社交网络受众节点" if zh else "Network audience node",
+                },
+            )
     return record
 
 
@@ -788,7 +1017,7 @@ def _run_game_scenarios(plan, complete_fn, *, emit, cancel_check):
     subsidy = _fmt_num(intervention["subsidy_per_order"], spec["currency"], True)
     label = (f"第 {first} 轮起 {name} 单笔补贴 {subsidy}" if zh
              else f"{name} subsidy {subsidy} from round {first}")
-    record = _sandbox_record(spec)
+    record = _sandbox_record(spec, world_init=plan.get("world_init"), lang=plan["lang"], history=history)
     record.storyline("baseline", "原策略" if zh else "Original strategy")
     record.storyline("subsidy", label, parent="baseline", fork_round=first, change=intervention)
     _record_sandbox_path(record, "baseline", history)
@@ -1028,7 +1257,7 @@ def run_sandbox_rounds(
             if emit:
                 emit("round_progress", {"round": r, "total": total_r})
 
-    record = _sandbox_record(spec, world_init=wi, lang=lang)
+    record = _sandbox_record(spec, world_init=wi, lang=lang, history=history)
     record.storyline("baseline", "基准轨迹" if zh else "Baseline trajectory")
     _record_sandbox_path(record, "baseline", history)
     return {

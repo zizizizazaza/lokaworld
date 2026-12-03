@@ -512,7 +512,7 @@ def _capture_live_studio_snapshots(project_id: str, cache_dir: Path) -> Tuple[Di
     if not project_id or not str(project_id).startswith("proj_"):
         return captured, skip_sparse_agents
 
-    # Return cached live screenshots if already captured (v5 tight-cropped + sparse-agents gate)
+    # Return cached live screenshots if already captured (v6 tight-cropped + enriched sandbox agents)
     tabs = ("agents", "discussion", "report")
     # Real Loka World Studio uses data-tab="population" for Agents and data-tab="record" for Discussion
     tab_selectors = {
@@ -520,13 +520,13 @@ def _capture_live_studio_snapshots(project_id: str, cache_dir: Path) -> Tuple[Di
         "discussion": '#st-work .st-tab[data-tab="record"], #st-work .st-tab[data-tab="discussion"]',
         "report": '#st-work .st-tab[data-tab="report"]',
     }
-    sparse_marker = cache_dir / "snap_live_v5_sparse_agents.flag"
+    sparse_marker = cache_dir / "snap_live_v6_sparse_agents.flag"
     if sparse_marker.exists():
         skip_sparse_agents = True
     for t in tabs:
         if t == "agents" and skip_sparse_agents:
             continue
-        p = cache_dir / f"snap_live_v5_{t}.png"
+        p = cache_dir / f"snap_live_v6_{t}.png"
         if p.exists() and p.stat().st_size > 8000:
             captured[t] = "data:image/png;base64," + base64.b64encode(p.read_bytes()).decode("ascii")
     expected_tabs = ("discussion", "report") if skip_sparse_agents else tabs
@@ -625,7 +625,7 @@ def _capture_live_studio_snapshots(project_id: str, cache_dir: Path) -> Tuple[Di
                 }""")
                 raw = page.screenshot(type="png", clip=clip) if clip else work.screenshot(type="png")
                 if raw and len(raw) > 8000:
-                    png_p = cache_dir / f"snap_live_v5_{tab}.png"
+                    png_p = cache_dir / f"snap_live_v6_{tab}.png"
                     png_p.write_bytes(raw)
                     captured[tab] = "data:image/png;base64," + base64.b64encode(raw).decode("ascii")
             browser.close()
