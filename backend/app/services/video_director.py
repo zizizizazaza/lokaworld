@@ -161,7 +161,7 @@ def _pick_scene_layout(idx: int, sc: Dict[str, Any]) -> Tuple[str, str]:
 
 def _scene_director_sys(lang: str, width: int = VIDEO_WIDTH, height: int = VIDEO_HEIGHT) -> str:
     is_vert = height > width
-    safe_pad = "padding: 104px 42px 320px 42px" if is_vert else "padding: 82px 80px 118px 80px"
+    safe_pad = "padding: 112px 42px 235px 42px" if is_vert else "padding: 82px 80px 118px 80px"
     head_sz = "60px–96px" if is_vert else "88px–148px"
     num_sz = "92px–136px" if is_vert else "128px–180px"
     return (
@@ -765,7 +765,7 @@ def assemble_director_html(
     pal = get_palette(storyboard.get("theme"))
     width, height = get_video_dimensions(storyboard.get("aspect"))
     is_vert = height > width
-    cap_bottom = 270 if is_vert else 26
+    cap_bottom = 155 if is_vert else 26
     cap_side = 36 if is_vert else 64
     cap_size = 28 if is_vert else 27
     chart_vars = [f"    --chart-{i}: {c};" for i, c in enumerate(pal["chart_colors"])]

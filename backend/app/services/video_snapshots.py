@@ -17,7 +17,9 @@ import base64
 import html
 import json
 import logging
+import os
 import re
+import secrets
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -202,17 +204,24 @@ def _extract_discussion_posts_for_snapshot(project_dir: Path, limit: int = 5) ->
             return posts
 
     # 4. Guaranteed non-empty fallback: extract real quoted statements & key bullet insights from 05c_report.md
+    # IMPORTANT: strip [[exhibit]] JSON blocks and code fences FIRST so raw JSON arrays NEVER leak as quotes!
     rep_p = project_dir / "05c_report.md"
     if rep_p.exists() and len(posts) < 3:
         md = rep_p.read_text(encoding="utf-8", errors="ignore")
-        # Direct Chinese/English quotes inside the report
-        for m in re.finditer(r'[“"]([^”"\n]{16,130})[”"]', md):
-            _push("模拟受访者", "原话摘录", m.group(1), "报告实证")
+        md_clean = re.sub(r"\[\[exhibit\]\][\s\S]*?\[\[/exhibit\]\]", " ", md)
+        md_clean = re.sub(r"```[\s\S]*?```", " ", md_clean)
+        for m in re.finditer(r'[“「]([^”」\n]{16,120})[”」]', md_clean):
+            cand = m.group(1).strip()
+            if any(bad in cand for bad in ("[", "]", "{", "}", '":', "http")):
+                continue
+            _push("模拟受访者", "原话摘录", cand, "报告实证")
             if len(posts) >= limit:
                 return posts
-        # Bold key findings / round highlights
-        for m in re.finditer(r"^[-*]\s+\*\*(.+?)\*\*[：:]\s*(.+)$", md, re.M):
-            _push(m.group(1)[:18], "推演记录", re.sub(r"[*_`]", "", m.group(2)), "沙盘日志")
+        for m in re.finditer(r"^[-*]\s+\*\*(.+?)\*\*[：:]\s*(.+)$", md_clean, re.M):
+            body = re.sub(r"[*_`]", "", m.group(2)).strip()
+            if any(bad in body for bad in ("[", "]", "{", "}", '":')):
+                continue
+            _push(m.group(1)[:18], "推演记录", body, "沙盘日志")
             if len(posts) >= limit:
                 return posts
 
@@ -448,35 +457,174 @@ def _build_discussion_snapshot_html(quotes: List[Dict[str, Any]]) -> str:
     </body></html>"""
 
 
+# ────────────────────────────────────────────── Live Studio Capture ──
+
+def _get_or_mint_share_url(project_id: str) -> Optional[str]:
+    """
+    Resolve a read-only share URL for `project_id` so Playwright can screenshot
+    the REAL Loka World Studio frontend (`#st-work`) without user cookies.
+    Reuses existing `share_token` when present; mints one if completed and unset.
+    """
+    if not project_id or not str(project_id).startswith("proj_"):
+        return None
+    token: Optional[str] = None
+    try:
+        from ..db import session_scope
+        from ..models_db import Project
+
+        with session_scope() as s:
+            p = s.get(Project, project_id)
+            if p is None or p.status != "completed":
+                return None
+            if not p.share_token:
+                p.share_token = secrets.token_urlsafe(32)
+            token = p.share_token
+    except Exception as e:
+        logger.debug(f"video_snapshots: share_token DB lookup skipped: {e}")
+        return None
+
+    if not token:
+        return None
+
+    base = (
+        os.environ.get("VIDEO_SNAPSHOT_BASE_URL")
+        or os.environ.get("APP_BASE_URL")
+        or ""
+    ).strip().rstrip("/")
+    # In production containers APP_BASE_URL is sometimes left as localhost; prefer live URL if unset/localhost
+    if not base or "localhost" in base or "127.0.0.1" in base:
+        base = os.environ.get("PUBLIC_FRONTEND_URL", "https://lokaworld.vercel.app").strip().rstrip("/")
+    return f"{base}/?share={token}#studio?project={project_id}"
+
+
+def _capture_live_studio_snapshots(project_id: str, cache_dir: Path) -> Dict[str, str]:
+    """
+    Open the REAL Loka World Studio frontend via its read-only share link in
+    headless Chromium, click the real `Agents`, `Discussion`, and `Report` tabs,
+    and capture pixel-identical screenshots of `#st-work` (matching the live UI
+    with cartoon avatars, role pills, threaded discussion, and real charts).
+    """
+    captured: Dict[str, str] = {}
+    if not project_id or not str(project_id).startswith("proj_"):
+        return captured
+
+    # Return cached live screenshots if all 3 already exist
+    tabs = ("agents", "discussion", "report")
+    for t in tabs:
+        p = cache_dir / f"snap_live_v3_{t}.png"
+        if p.exists() and p.stat().st_size > 8000:
+            captured[t] = "data:image/png;base64," + base64.b64encode(p.read_bytes()).decode("ascii")
+    if len(captured) == len(tabs):
+        return captured
+
+    share_url = _get_or_mint_share_url(project_id)
+    if not share_url:
+        return captured
+
+    try:
+        from playwright.sync_api import sync_playwright
+    except ImportError:
+        return captured
+
+    try:
+        with sync_playwright() as p:
+            browser = p.chromium.launch(headless=True, args=["--no-sandbox", "--disable-dev-shm-usage"])
+            page = browser.new_page(viewport={"width": 1160, "height": 880}, device_scale_factor=1.5)
+            page.goto(share_url, wait_until="domcontentloaded", timeout=20000)
+            # Wait for the real Studio workbench & tabs to hydrate from backend API
+            page.wait_for_selector("#st-work .st-tab", timeout=18000)
+            page.wait_for_timeout(1400)
+
+            # Hide floating chat buttons / share banners so the product screenshot is razor-clean
+            page.evaluate("""() => {
+                const hide = [
+                    '.st-share-bar', '.st-fab', '.loka-chat-fab', '.loka-video-modal-toast',
+                    '.st-work-actions', '[class*="floating"]', '[class*="toast"]'
+                ];
+                hide.forEach(sel => document.querySelectorAll(sel).forEach(el => { el.style.display = 'none'; }));
+            }""")
+
+            work = page.locator("#st-work").first
+            for tab in tabs:
+                if tab in captured:
+                    continue
+                tab_btn = page.locator(f'#st-work .st-tab[data-tab="{tab}"]').first
+                if tab_btn.count() == 0:
+                    continue
+                tab_btn.click(timeout=4000)
+                page.wait_for_timeout(1500)
+
+                # For Report tab, scroll gently to the first real visual chart / comparison exhibit
+                if tab == "report":
+                    page.evaluate("""() => {
+                        const w = document.querySelector('#st-work');
+                        if (!w) return;
+                        const chart = w.querySelector('canvas, .inline-chart, .st-rep-chart, .report-data-table, svg.echarts');
+                        if (chart) chart.scrollIntoView({ behavior: 'instant', block: 'center' });
+                    }""")
+                    page.wait_for_timeout(600)
+
+                raw = work.screenshot(type="png")
+                if raw and len(raw) > 8000:
+                    png_p = cache_dir / f"snap_live_v3_{tab}.png"
+                    png_p.write_bytes(raw)
+                    captured[tab] = "data:image/png;base64," + base64.b64encode(raw).decode("ascii")
+            browser.close()
+    except Exception as e:
+        logger.warning(f"video_snapshots: live Studio capture failed for {project_id} ({share_url[:50]}...): {e}")
+
+    return captured
+
+
 # ────────────────────────────────────────────── Public API ──
 
-def capture_product_snapshots(project_dir: Path) -> Dict[str, Any]:
+def capture_product_snapshots(project_dir: Path, project_id: Optional[str] = None) -> Dict[str, Any]:
     """
     Generate & cache 3 authentic Loka World product UI evidence PNGs
-    (`agents`, `report`, `discussion`) from the project's real data files.
-    Tight-crops to actual rendered content (never empty viewport padding).
-    Returns `{"agents": data_uri, "report": data_uri, "discussion": data_uri, "agent_count": int}`.
+    (`agents`, `report`, `discussion`).
+    1. FIRST captures the REAL live Loka World Studio UI (`#st-work`) via Playwright
+       using the project's read-only share URL — 100% pixel-identical to the live app!
+    2. Falls back cleanly per-tab to local data-driven HTML snapshots only if the
+       live frontend is unreachable (e.g. offline/unit tests).
+    Returns `{"agents": data_uri, "report": data_uri, "discussion": data_uri, "agent_count": int, "source": str}`.
     """
     cache_dir = project_dir / "_video_assets"
     cache_dir.mkdir(parents=True, exist_ok=True)
-    out: Dict[str, Any] = {"agents": "", "report": "", "discussion": "", "agent_count": 0}
+    pid = project_id or (project_dir.name if project_dir.name.startswith("proj_") else "")
+    out: Dict[str, Any] = {"agents": "", "report": "", "discussion": "", "agent_count": 0, "source": "local_fallback"}
 
     agents, total_count = _extract_agents_for_snapshot(project_dir, limit=6)
     out["agent_count"] = total_count
+
+    # Step 1: Try capturing the REAL live Loka World Studio UI tabs first!
+    if pid:
+        live = _capture_live_studio_snapshots(pid, cache_dir)
+        for k, uri in live.items():
+            if uri:
+                out[k] = uri
+        if live:
+            out["source"] = "live_studio"
+        if out["agents"] and out["report"] and out["discussion"]:
+            return out
+
+    # Step 2: Offline / missing-tab fallback using real local project artifacts
     title, exhibits, rows = _extract_report_exhibits_for_snapshot(project_dir)
     quotes = _extract_discussion_posts_for_snapshot(project_dir, limit=4)
 
     specs: Dict[str, str] = {}
-    if agents:
+    if not out["agents"] and agents:
         specs["agents"] = _build_agents_snapshot_html(agents, total_count)
-    specs["report"] = _build_report_snapshot_html(title, exhibits, rows)
-    if quotes:
+    if not out["report"]:
+        specs["report"] = _build_report_snapshot_html(title, exhibits, rows)
+    if not out["discussion"] and quotes:
         specs["discussion"] = _build_discussion_snapshot_html(quotes)
 
-    # Check if all available snapshots are already cached (v2 tight-cropped)
+    if not specs:
+        return out
+
     all_cached = True
     for k in specs:
-        p = cache_dir / f"snap_v2_{k}.png"
+        p = cache_dir / f"snap_v3_{k}.png"
         if p.exists() and p.stat().st_size > 4000:
             out[k] = "data:image/png;base64," + base64.b64encode(p.read_bytes()).decode("ascii")
         else:
@@ -493,10 +641,9 @@ def capture_product_snapshots(project_dir: Path) -> Dict[str, Any]:
     try:
         with sync_playwright() as p:
             browser = p.chromium.launch(headless=True, args=["--no-sandbox", "--disable-dev-shm-usage"])
-            # Use compact initial viewport height so full_page tight-fits content without blank bottom whitespace
             page = browser.new_page(viewport={"width": 820, "height": 200}, device_scale_factor=1.5)
             for k, html_doc in specs.items():
-                png_p = cache_dir / f"snap_v2_{k}.png"
+                png_p = cache_dir / f"snap_v3_{k}.png"
                 if out[k]:
                     continue
                 page.set_content(html_doc, wait_until="load")
@@ -506,6 +653,6 @@ def capture_product_snapshots(project_dir: Path) -> Dict[str, Any]:
                     out[k] = "data:image/png;base64," + base64.b64encode(raw).decode("ascii")
             browser.close()
     except Exception as e:
-        logger.warning(f"video_snapshots: capture failed: {e}")
+        logger.warning(f"video_snapshots: fallback capture failed: {e}")
 
     return out
