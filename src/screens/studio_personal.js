@@ -884,7 +884,7 @@ function hydrateSandboxParticipants(baseParticipants, spec, history, kpis, fallb
       });
     }
   } else if (submode === 'market' && demandN > 0) {
-    const shown = Math.min(demandN, 120);
+    const shown = Math.min(demandN, 1000);
     for (let i = 1; i <= shown; i += 1) {
       const urg = seededUnit(seed, i * 5) < 0.30;
       const uWtp = seededUnit(seed, i * 11 + 3);

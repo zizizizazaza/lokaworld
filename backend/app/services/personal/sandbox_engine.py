@@ -854,7 +854,7 @@ def _sandbox_record(spec, world_init=None, lang: str = "zh", history=None):
     elif sub == "market":
         buyers = wi.get("demand_agents") or []
         final_clear = float(final_metrics.get("clearing_price") or wi.get("base_price") or spec.get("market_params", {}).get("base_price", 0))
-        shown = buyers[:120]
+        shown = buyers[:1000]
         for b in shown:
             urg = bool(b.get("urgent"))
             wtp = float(b.get("wtp", 0))
@@ -1653,7 +1653,8 @@ def _run_network_abm(
                     elif did_share:
                         u_comment = f"转发了{k['name']}这条进度，看看官方后续到底怎么兑现承诺（情绪 {sent_val:+.2f}）。"
                     elif sent_val < -0.45:
-                        u_comment = f"本来还是{u['persona']}，看到{k['name']}拆解的细节后彻底失望，准备换竞品了（情绪 {sent_val:+.2f}）。"
+                        prefix = "本来还是老客，" if "老客" in u["persona"] else "一直关注这个品牌，"
+                        u_comment = f"{prefix}看到{k['name']}拆解的细节后彻底失望，准备换竞品了（情绪 {sent_val:+.2f}）。"
                     elif sent_val < -0.15:
                         u_comment = f"从{k['name']}这儿才刷到这事，官方不拿出第三方检测和明确赔付，很难服众（情绪 {sent_val:+.2f}）。"
                     elif sent_val < 0.10:
