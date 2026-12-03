@@ -1289,7 +1289,21 @@ def _run_network_abm(
 
     kols, users, scale = _build_network_abm(pop, kol_cnt, init_exp, init_sent, plan_seed, zh)
     sim_n = len(kols) + len(users)
-    brand_actor = spec["actors"][0]
+    # Pick a genuine brand/official actor if intake extracted one; otherwise synthesize a dedicated
+    # official actor so "核心KOL群体" or "普通用户" is never mislabeled as Brand Official!
+    _official_re = re.compile(r"(品牌|官方|企业|公关|涉事|主办|平台方|brand|official|company|pr\b)", re.I)
+    _crowd_re = re.compile(r"(kol|意见领袖|大v|普通用户|受众|网民|群体|audience|crowd|users?)", re.I)
+    brand_actor = next(
+        (a for a in spec["actors"] if _official_re.search(f"{a.get('name', '')} {a.get('role', '')}") and not _crowd_re.search(a.get("name", ""))),
+        None,
+    )
+    if brand_actor is None:
+        brand_actor = {
+            "id": "official",
+            "name": "涉事品牌官方" if zh else "Brand Official",
+            "role": "涉事品牌危机公关与官方应对中枢，负责声明、澄清与补偿落地" if zh else "Official brand PR hub managing statements, clarifications, and remedies",
+            "strategy_bias": "defensive",
+        }
     brand_id = f"sandbox:{brand_actor['id']}"
 
     def _agg_graph(r_now: int, reshares_now: int) -> Dict[str, Any]:
@@ -1589,7 +1603,7 @@ def _run_network_abm(
                     ["末轮情绪值" if zh else "Final sentiment", f"{u['sentiment']:+.2f}"],
                     ["转发行为" if zh else "Reshare status", reshare_lbl],
                 ],
-                "tags": [wave_tag, sent_lbl, reshare_lbl if u["shared_round"] is not None else (f"来源: {src_name}" if exp_r else ("未触达" if zh else "Quiet"))],
+                "tags": [wave_tag, sent_lbl, reshare_lbl if u["shared_round"] is not None else (f"来源: {src_name}" if exp_r is not None else ("未触达" if zh else "Quiet"))],
                 "bioTitle": "1,000 节点图谱个体实测状态" if zh else "Simulated network agent state",
             },
         )
@@ -1631,11 +1645,32 @@ def _run_network_abm(
                 u = users[u_idx]
                 if u["id"] not in persisted_user_ids:
                     continue
-                u_comment = (
-                    (f"刚刷到{k['name']}的分享，作为{u['persona']}我这边{'打算转发提醒身边人' if u['shared_round'] == r else '先继续观望官方后续动作'}（当前情绪 {u['sentiment']:+.2f}）。"
-                     if zh else
-                     f"Saw {k['name']}'s post — as a {u['persona']}, {'resharing with my circle' if u['shared_round'] == r else 'watching the brand response closely'} (sentiment {u['sentiment']:+.2f}).")
-                )
+                sent_val = u["sentiment"]
+                did_share = u["shared_round"] == r
+                if zh:
+                    if did_share and sent_val < -0.25:
+                        u_comment = f"刚看到{k['name']}的爆料，太离谱了！已转发到微信群提醒身边人避雷（情绪 {sent_val:+.2f}）。"
+                    elif did_share:
+                        u_comment = f"转发了{k['name']}这条进度，看看官方后续到底怎么兑现承诺（情绪 {sent_val:+.2f}）。"
+                    elif sent_val < -0.45:
+                        u_comment = f"本来还是{u['persona']}，看到{k['name']}拆解的细节后彻底失望，准备换竞品了（情绪 {sent_val:+.2f}）。"
+                    elif sent_val < -0.15:
+                        u_comment = f"从{k['name']}这儿才刷到这事，官方不拿出第三方检测和明确赔付，很难服众（情绪 {sent_val:+.2f}）。"
+                    elif sent_val < 0.10:
+                        u_comment = f"先蹲一下后续，对照{k['name']}的说法和官方公告再判断，不急着站队（情绪 {sent_val:+.2f}）。"
+                    else:
+                        u_comment = f"看了{k['name']}的解读觉得还算客观，愿意给品牌一次整改机会（情绪 {sent_val:+.2f}）。"
+                else:
+                    if did_share and sent_val < -0.25:
+                        u_comment = f"Just saw {k['name']}'s breakdown — resharing with friends to warn them (sentiment {sent_val:+.2f})."
+                    elif did_share:
+                        u_comment = f"Sharing {k['name']}'s update with my group to track how the brand responds (sentiment {sent_val:+.2f})."
+                    elif sent_val < -0.40:
+                        u_comment = f"After reading {k['name']}'s details, I'm seriously considering switching to a rival (sentiment {sent_val:+.2f})."
+                    elif sent_val < -0.10:
+                        u_comment = f"Need concrete remedies and third-party verification before trusting this brand again (sentiment {sent_val:+.2f})."
+                    else:
+                        u_comment = f"Holding off judgment after {k['name']}'s post — watching how execution plays out (sentiment {sent_val:+.2f})."
                 record.reply(kol_post, r, u["id"], u_comment, "rule", reference={"round": r, "actor_id": u["id"]})
                 replied += 1
                 if replied >= 2:
