@@ -548,12 +548,14 @@ if (dSegRail) {
 window.__sceneTls = [];
 window.__sceneErrors = {};
 
-function __renderHighlightedCaption(text, prog) {
-  if (!text) { dCaption.innerHTML = ''; return; }
+function __renderHighlightedCaption(text, prog, lineAlpha) {
+  if (!text) { dCaption.innerHTML = ''; dCaption.style.opacity = '0'; return; }
   const isLatin = /[A-Za-z]{2,}/.test(text) && text.includes(' ');
   const tokens = isLatin ? text.split(/(\s+)/) : Array.from(text);
-  const wordsCount = isLatin ? tokens.filter(t => t.trim().length > 0).length : tokens.length;
-  const hiIdx = Math.min(wordsCount - 1, Math.max(0, Math.floor(prog * wordsCount)));
+  const wordsCount = Math.max(1, isLatin ? tokens.filter(t => t.trim().length > 0).length : tokens.length);
+  // Continuous floating spotlight position (zero harsh snapping between characters)
+  const pos = prog * (wordsCount - 0.5);
+  const sigma = isLatin ? 1.35 : 2.6;
   let wPtr = 0;
   let htmlOut = '';
   for (let i = 0; i < tokens.length; i++) {
@@ -563,11 +565,22 @@ function __renderHighlightedCaption(text, prog) {
       htmlOut += esc;
       continue;
     }
-    const isHi = isLatin ? (wPtr === hiIdx || wPtr === hiIdx - 1) : (wPtr >= Math.max(0, hiIdx - 2) && wPtr <= hiIdx);
-    htmlOut += isHi ? `<span class="cw-hi">${esc}</span>` : esc;
+    const d = wPtr - pos;
+    // Smooth Gaussian fade-in / fade-out into warm amber gold (#EAB454)
+    const g = Math.exp(-(d * d) / (2 * sigma * sigma));
+    // Unspoken text ahead sits softly at 0.72 opacity and glides smoothly to 1.0 as spoken
+    const readRamp = d <= 0 ? 1.0 : Math.max(0.72, 1.0 - (d / (sigma * 1.8)) * 0.28);
+    const r = Math.round(255 + (234 - 255) * g);
+    const gr = Math.round(255 + (180 - 255) * g);
+    const b = Math.round(255 + (84 - 255) * g);
+    const glow = g > 0.22
+      ? `;text-shadow:0 2px 14px rgba(0,0,0,0.94),0 0 ${Math.round(g * 16)}px rgba(234,180,84,${(g * 0.45).toFixed(2)})`
+      : '';
+    htmlOut += `<span style="color:rgba(${r},${gr},${b},${readRamp.toFixed(2)})${glow}">${esc}</span>`;
     wPtr++;
   }
   dCaption.innerHTML = htmlOut;
+  dCaption.style.opacity = String(Math.max(0, Math.min(1, lineAlpha)).toFixed(3));
 }
 
 const __TRANS_DUR = 0.36;
@@ -669,11 +682,17 @@ window.__seek = function(tSec) {
     capObj = caps[caps.length - 1];
   }
   if (capObj) {
-    const cDur = Math.max(0.15, (capObj.end || 0) - (capObj.start || 0));
-    const cProg = Math.max(0, Math.min(1, (localT - (capObj.start || 0)) / cDur));
-    __renderHighlightedCaption(capObj.text || '', cProg);
+    const cStart = capObj.start || 0;
+    const cEnd = capObj.end || (cStart + 0.5);
+    const cDur = Math.max(0.15, cEnd - cStart);
+    const cElapsed = localT - cStart;
+    const cProg = Math.max(0, Math.min(1, cElapsed / cDur));
+    const fadeIn = Math.min(1, Math.max(0, cElapsed / 0.16));
+    const fadeOut = localT > cEnd ? Math.max(0, 1 - (localT - cEnd) / 0.18) : 1;
+    __renderHighlightedCaption(capObj.text || '', cProg, fadeIn * fadeOut);
   } else {
     dCaption.innerHTML = '';
+    dCaption.style.opacity = '0';
   }
 };
 
