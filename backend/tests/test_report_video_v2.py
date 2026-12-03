@@ -293,4 +293,76 @@ def test_keyframe_audio_cues_and_procedural_3d_prop(tmp_path: Path, monkeypatch)
     assert picked[-1] == "center_monolith"
 
 
+def test_v3_vertical_916_chrome_and_product_snapshots(tmp_path: Path):
+    from video_director import assemble_director_html, get_video_dimensions
+    from video_snapshots import (
+        _build_agents_snapshot_html,
+        _build_discussion_snapshot_html,
+        _build_report_snapshot_html,
+        _extract_agents_for_snapshot,
+    )
+
+    assert get_video_dimensions("16:9") == (1280, 720)
+    assert get_video_dimensions("9:16") == (720, 1280)
+
+    # 1. Product snapshot HTML renderers from real project artifacts
+    (tmp_path / "05a_agents.json").write_text(
+        json.dumps({
+            "agents": [
+                {"name": "决策者", "handle": "@本人", "category": "Protagonist", "bio": "年薪85k权衡读MBA", "actions": ["压缩开支", "评估回报"]},
+                {"name": "当前雇主", "handle": "@雇主", "category": "Organization", "bio": "提供稳定年薪增长", "actions": ["留任激励"]},
+            ]
+        }, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    agents, total_n = _extract_agents_for_snapshot(tmp_path)
+    assert total_n == 2 and agents[0]["name"] == "决策者"
+    ag_html = _build_agents_snapshot_html(agents, total_n)
+    assert "Agents · 2" in ag_html and "决策者" in ag_html
+
+    rep_html = _build_report_snapshot_html(
+        "MBA vs Keep Job",
+        [{"kind": "bar", "title": "满意度", "unit": "", "bars": [{"label": "读MBA", "value": 6.02}, {"label": "继续上班", "value": 6.1}]}],
+        [("读MBA", "47.8%"), ("继续上班", "52.2%")],
+    )
+    assert "How the options compare" in rep_html and "47.8%" in rep_html
+
+    disc_html = _build_discussion_snapshot_html([
+        {"speaker": "AI Coding Agent", "role": "Tool", "quote": "I can speed up v1, not get 200 customers.", "source": "Round 2"}
+    ])
+    assert "I can speed up v1" in disc_html
+
+    # 2. 9:16 vertical director HTML: 720x1280, bottom: 270px safe zone, 6-segment rail, frameless highlighted captions, snapshot & concept assets
+    sb = sanitize_storyboard({
+        "title": "$160K Job vs $19/mo AI App",
+        "mode": "director",
+        "aspect": "9:16",
+        "theme": "obsidian_gold",
+        "scenes": [
+            {"chapter": "Hook", "type": "hero_stat", "stat": "88.2%", "narration": "Eighty eight percent failed.", "concept_prompt": "glowing glass wall silhouette", "start_s": 0.0, "end_s": 5.0, "duration_s": 5.0},
+            {"chapter": "Agents", "type": "icon_card", "title": "200 Agents", "narration": "Two hundred agents simulated.", "snapshot_tab": "agents", "start_s": 5.0, "end_s": 10.0, "duration_s": 5.0},
+        ],
+    })
+    assert sb is not None and sb["aspect"] == "9:16"
+    assert sb["scenes"][0]["concept_prompt"] == "glowing glass wall silhouette"
+    assert sb["scenes"][1]["snapshot_tab"] == "agents"
+    sb["agent_count"] = 200
+    sb["scenes"][0]["_concept_uri"] = "data:image/jpeg;base64,AAA"
+    sb["scenes"][1]["_snapshot_uri"] = "data:image/png;base64,BBB"
+    sb["scenes"][1]["_snapshot_label"] = "LIVE LOKA WORLD · AGENTS"
+
+    html_916 = assemble_director_html(
+        sb,
+        10.0,
+        [("", "<div>S0</div>", "function buildScene_0(){}"), ("", "<div>S1</div>", "function buildScene_1(){}")],
+    )
+    assert "width: 720px;" in html_916 and "height: 1280px;" in html_916
+    assert "bottom: 270px;" in html_916
+    assert "d-seg-rail" in html_916
+    assert "__renderHighlightedCaption" in html_916
+    assert "LIVE LOKA WORLD · AGENTS" in html_916
+    assert "200 agents" in html_916
+
+
+
 

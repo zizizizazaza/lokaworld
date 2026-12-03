@@ -783,13 +783,21 @@ export function openVideoModal({ projectId, projectTitle = '', readonly = false,
 
     const th = _getTheme(currentScript.theme);
     const curMode = currentScript.mode === 'editorial' ? 'editorial' : 'director';
+    const curAspect = currentScript.aspect === '9:16' ? '9:16' : '16:9';
     const mfStyle = `--mf-bg:${th.bg};--mf-fg:${th.fg};--mf-accent:${th.accent};`;
     const modesHtml = [
-      { id: 'director', zh: 'AI 导演定制（专属动效 + BGM）', en: 'AI Director (Custom GSAP + BGM)' },
+      { id: 'director', zh: 'AI 导演 3.0（实证截图 + 专属动效）', en: 'AI Director 3.0 (Snapshots + GSAP)' },
       { id: 'editorial', zh: '极速杂志流（快速出片 + BGM）', en: 'Fast Editorial (Beat Flow + BGM)' },
     ].map((m) => `
       <button type="button" class="${NS}__tone ${curMode === m.id ? 'is-active' : ''}" data-mode="${m.id}" ${rewriting ? 'disabled' : ''}>
         ${_esc(zh ? m.zh : m.en)}
+      </button>`).join('');
+    const aspectsHtml = [
+      { id: '16:9', zh: '16:9 横屏（X / 电脑）', en: '16:9 Landscape (X / Web)' },
+      { id: '9:16', zh: '9:16 竖屏（Shorts / TikTok）', en: '9:16 Vertical (Shorts / TikTok)' },
+    ].map((a) => `
+      <button type="button" class="${NS}__tone ${curAspect === a.id ? 'is-active' : ''}" data-aspect="${a.id}" ${rewriting ? 'disabled' : ''}>
+        ${_esc(zh ? a.zh : a.en)}
       </button>`).join('');
     const themesHtml = THEMES.map((t) => `
       <button type="button" class="${NS}__theme-chip ${th.id === t.id ? 'is-active' : ''}" data-theme="${t.id}" ${rewriting ? 'disabled' : ''}>
@@ -840,6 +848,10 @@ export function openVideoModal({ projectId, projectTitle = '', readonly = false,
         ${modesHtml}
       </div>
       <div class="${NS}__tones" style="margin-bottom:8px">
+        <span class="${NS}__tone-lbl">${zh ? '画幅比例' : 'Aspect'}</span>
+        ${aspectsHtml}
+      </div>
+      <div class="${NS}__tones" style="margin-bottom:8px">
         <span class="${NS}__tone-lbl">${zh ? '画面风格' : 'Theme'}</span>
         ${themesHtml}
       </div>
@@ -882,6 +894,16 @@ export function openVideoModal({ projectId, projectTitle = '', readonly = false,
         const mode = btn.dataset.mode;
         if (!mode || rewriting) return;
         currentScript.mode = mode;
+        renderScriptEditor(currentScript);
+      });
+    });
+
+    // Aspect ratio chips (16:9 vs 9:16 Shorts/TikTok)
+    bodyEl.querySelectorAll('[data-aspect]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const aspect = btn.dataset.aspect;
+        if (!aspect || rewriting) return;
+        currentScript.aspect = aspect;
         renderScriptEditor(currentScript);
       });
     });
