@@ -48,7 +48,10 @@ def _extract_agents_for_snapshot(project_dir: Path, limit: int = 6) -> Tuple[Lis
     total_count = 0
 
     # Actual Loka World filenames (pipeline_runner / workflow_nodes / personal_v2)
+    # Note: personal_v2 / sandbox / survey / experiment save to 06_decision.json & 07_life_agents.json!
     for fname in (
+        "06_decision.json",
+        "07_life_agents.json",
         "03d_profiles.json",
         "02_entities.json",
         "05b_personal_v2.json",
@@ -64,21 +67,26 @@ def _extract_agents_for_snapshot(project_dir: Path, limit: int = 6) -> Tuple[Lis
         if isinstance(data, list):
             raw_list = data
         elif isinstance(data, dict):
-            # Support personal_v2 / sandbox / survey / experiment canonical bundle (05b_personal_v2.json)
-            ag_obj = data.get("agents")
-            res_obj = data.get("results") if isinstance(data.get("results"), dict) else {}
+            # Support personal_v2 / sandbox / survey / experiment artifacts:
+            # - 06_decision.json has top-level kpis / overall / totals / spec
+            # - 07_life_agents.json has top-level roster / graph_meta / stats
+            # - 05b_personal_v2.json nests results + agents
+            ag_obj = data.get("agents") if isinstance(data.get("agents"), dict) else data
+            res_obj = data.get("results") if isinstance(data.get("results"), dict) else data
             kpis_obj = res_obj.get("kpis") if isinstance(res_obj.get("kpis"), dict) else {}
             ov_obj = res_obj.get("overall") if isinstance(res_obj.get("overall"), dict) else {}
             tot_obj = res_obj.get("totals") if isinstance(res_obj.get("totals"), dict) else {}
-            if isinstance(ag_obj, dict) and isinstance(ag_obj.get("roster"), list) and ag_obj["roster"]:
+            gmeta_obj = data.get("graph_meta") if isinstance(data.get("graph_meta"), dict) else {}
+            if isinstance(ag_obj.get("roster"), list) and ag_obj["roster"]:
                 raw_list = ag_obj["roster"]
             for cand in (
                 kpis_obj.get("population"),
                 kpis_obj.get("demand_agents"),
+                gmeta_obj.get("simulated_nodes"),
                 ov_obj.get("n"),
                 tot_obj.get("subjects"),
                 tot_obj.get("evaluators"),
-                len(ag_obj["roster"]) if (isinstance(ag_obj, dict) and isinstance(ag_obj.get("roster"), list)) else 0,
+                len(ag_obj["roster"]) if isinstance(ag_obj.get("roster"), list) else 0,
             ):
                 if isinstance(cand, (int, float)) and cand > total_count:
                     total_count = int(cand)
