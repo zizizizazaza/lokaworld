@@ -510,8 +510,14 @@ def _capture_live_studio_snapshots(project_id: str, cache_dir: Path) -> Dict[str
 
     # Return cached live screenshots if all 3 already exist
     tabs = ("agents", "discussion", "report")
+    # Real Loka World Studio uses data-tab="population" for Agents and data-tab="record" for Discussion
+    tab_selectors = {
+        "agents": '#st-work .st-tab[data-tab="population"], #st-work .st-tab[data-tab="agents"]',
+        "discussion": '#st-work .st-tab[data-tab="record"], #st-work .st-tab[data-tab="discussion"]',
+        "report": '#st-work .st-tab[data-tab="report"]',
+    }
     for t in tabs:
-        p = cache_dir / f"snap_live_v3_{t}.png"
+        p = cache_dir / f"snap_live_v4_{t}.png"
         if p.exists() and p.stat().st_size > 8000:
             captured[t] = "data:image/png;base64," + base64.b64encode(p.read_bytes()).decode("ascii")
     if len(captured) == len(tabs):
@@ -548,11 +554,11 @@ def _capture_live_studio_snapshots(project_id: str, cache_dir: Path) -> Dict[str
             for tab in tabs:
                 if tab in captured:
                     continue
-                tab_btn = page.locator(f'#st-work .st-tab[data-tab="{tab}"]').first
+                tab_btn = page.locator(tab_selectors[tab]).first
                 if tab_btn.count() == 0:
                     continue
                 tab_btn.click(timeout=4000)
-                page.wait_for_timeout(1500)
+                page.wait_for_timeout(1600)
 
                 # For Report tab, scroll gently to the first real visual chart / comparison exhibit
                 if tab == "report":
@@ -566,7 +572,7 @@ def _capture_live_studio_snapshots(project_id: str, cache_dir: Path) -> Dict[str
 
                 raw = work.screenshot(type="png")
                 if raw and len(raw) > 8000:
-                    png_p = cache_dir / f"snap_live_v3_{tab}.png"
+                    png_p = cache_dir / f"snap_live_v4_{tab}.png"
                     png_p.write_bytes(raw)
                     captured[tab] = "data:image/png;base64," + base64.b64encode(raw).decode("ascii")
             browser.close()
