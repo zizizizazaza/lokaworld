@@ -6867,7 +6867,7 @@ export function createStudio(onExit, onProfile) {
       const empty = state.phase === 'report' ? 'No individual profiles were recorded for this run.'
         : view.record ? 'Profiles appear when the run record is saved.' : 'Agents appear once the decision model is built.';
       const shown = view.participantTotal > agents.length && state.agentFilter === 'all'
-        ? `${list.length.toLocaleString()} of ${view.participantTotal.toLocaleString()}`
+        ? `${list.length.toLocaleString()} shown of ${view.participantTotal.toLocaleString()} simulated`
         : list.length.toLocaleString();
       const pageLimit = state.agentPageLimit || 60;
       const visible = list.slice(0, pageLimit);
@@ -8507,14 +8507,15 @@ function _injectStyles() {
   .st-scard-grp-hd b{flex:1; min-width:0; font-size:.78rem; font-weight:600; color:var(--st-ink); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
   .st-scard-grp-hd em{flex:none; font-style:normal; font-family:'JetBrains Mono',monospace; font-size:.66rem; color:var(--st-mut);}
   /* Top-of-card metrics strip (Step 2 summary, Step 3 populate). */
-  /* Evenly-spread metric columns with hairline dividers — reads as a premium
-     stat bar rather than three left-clumped numbers. */
-  .st-mstats{display:flex; margin:.35rem 0 .9rem; padding:.1rem 0 .8rem; border-bottom:1px solid var(--st-line);}
-  .st-mstat{flex:1; min-width:0; text-align:center; padding:0 .4rem;}
+  /* Evenly-spread metric columns that gracefully wrap on narrow sidebars
+     instead of overlapping digits. */
+  .st-mstats{display:grid; grid-template-columns:repeat(auto-fit, minmax(84px, 1fr)); row-gap:.65rem;
+    margin:.35rem 0 .9rem; padding:.1rem 0 .8rem; border-bottom:1px solid var(--st-line);}
+  .st-mstat{min-width:0; text-align:center; padding:0 .45rem;}
   .st-mstat + .st-mstat{border-left:1px solid var(--st-line);}
-  .st-mstat b{display:block; font-family:'Source Serif 4',Georgia,serif; font-size:1.5rem; font-weight:500; line-height:1;
-    color:var(--st-ink); font-variant-numeric:tabular-nums;}
-  .st-mstat span{display:block; margin-top:.3rem; font-size:.64rem; letter-spacing:.02em; color:var(--st-mut);}
+  .st-mstat b{display:block; font-family:'Source Serif 4',Georgia,serif; font-size:clamp(1.12rem, 1.8vw, 1.5rem); font-weight:500; line-height:1.05;
+    color:var(--st-ink); font-variant-numeric:tabular-nums; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;}
+  .st-mstat span{display:block; margin-top:.3rem; font-size:.64rem; letter-spacing:.02em; color:var(--st-mut); line-height:1.25;}
   .st-scard-chips{display:flex; flex-wrap:wrap; gap:.3rem; padding-left:1rem;}
   .st-scard-chips span{font-size:.72rem; color:var(--st-ink); background:var(--st-paper); border:1px solid var(--st-line);
     border-radius:7px; padding:.16rem .5rem;}

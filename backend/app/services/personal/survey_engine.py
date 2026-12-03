@@ -97,7 +97,7 @@ _SURVEY_SPEC_SYS = """You are a quantitative market research designer. Convert t
 
 Rules:
 - Language: match the user's language (Chinese if Chinese, English if English).
-- sample_size: integer between 20 and 600 (respect the user's requested number clamped to [20, 600]; default 300).
+- sample_size: integer between 20 and 1000 (respect the user's requested number clamped to [20, 1000]; default 300).
 - currency: ISO code like "CNY" or "USD".
 - base_price: number if a product/subscription price is mentioned or implied, else null.
 - comparison_price: the other specific price the user wants to compare with base_price, if stated; otherwise null.
@@ -182,7 +182,7 @@ def _default_survey_spec(question: str, lang: str) -> Dict[str, Any]:
         question,
         [r"(\d+)\s*(?:个|名|位)?(?:虚拟)?(?:用户|消费者|受众|人群|居民|受访者|顾客|样本|买家)",
          r"(\d+)\s*(?:synthetic\s+)?(?:users?|consumers?|respondents?|customers?|people|participants?)"],
-        default=300, lo=20, hi=600,
+        default=300, lo=20, hi=1000,
     )
     prices, cur = _extract_prices(question)
     base_price = prices[0] if prices else None
@@ -250,7 +250,7 @@ def _clean_survey_spec(raw: Optional[Dict[str, Any]], question: str, lang: str) 
             spec[k] = raw[k].strip()[:240]
     try:
         n = int(round(float(raw.get("sample_size", fb["sample_size"]))))
-        spec["sample_size"] = int(_clamp(n, 20, 600))
+        spec["sample_size"] = int(_clamp(n, 20, 1000))
     except (TypeError, ValueError):
         pass
     if raw.get("base_price") is not None:
@@ -401,7 +401,7 @@ def normalize_survey_card(card: Dict[str, Any], question: str) -> Dict[str, Any]
         if not math.isfinite(fv):
             continue
         if iid == "sample_size" and fv >= 20:
-            spec["sample_size"] = int(_clamp(round(fv), 20, 600))
+            spec["sample_size"] = int(_clamp(round(fv), 20, 1000))
         elif iid == "base_price" and fv > 0:
             if abs(fv - (spec.get("base_price") or 0)) > 1e-6:
                 spec["base_price"] = fv
@@ -472,8 +472,8 @@ def build_survey_plan(question: str, intake: Dict[str, Any], world: Optional[Dic
 
     rng.shuffle(respondents)
 
-    # Batch into ~15–20 batches for fast parallel LLM execution
-    batch_size = max(10, min(25, math.ceil(len(respondents) / 16)))
+    # Batch into ~16–29 batches for fast parallel LLM execution (scales cleanly up to 1,000 respondents)
+    batch_size = max(10, min(35, math.ceil(len(respondents) / 16)))
     batches = [respondents[i:i + batch_size] for i in range(0, len(respondents), batch_size)]
 
     return {
