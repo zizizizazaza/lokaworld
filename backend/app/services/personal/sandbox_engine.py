@@ -805,9 +805,10 @@ def _sandbox_record(spec, world_init=None, lang: str = "zh", history=None):
         else:  # market
             supply = int(wi.get("supply_units") or spec.get("market_params", {}).get("supply_units", 0))
             demand = int(wi.get("demand_agents") and len(wi["demand_agents"]) or spec.get("market_params", {}).get("demand_agents", 0))
+            is_supply_actor = bool(re.search(r"(供给|卖方|开发商|平台|调度|主办|房东|运营商|supply|seller|platform|operator|host)", f"{actor.get('name', '')} {actor.get('role', '')}", re.I))
             scope_val = (
-                (f"供给池 {supply:,} 单位" if idx == 0 else f"需求池 {demand:,} 买家")
-                if zh else (f"Supply {supply:,} units" if idx == 0 else f"Demand {demand:,} buyers")
+                (f"供给池 {supply:,} 单位" if is_supply_actor else f"需求池 {demand:,} 买家")
+                if zh else (f"Supply {supply:,} units" if is_supply_actor else f"Demand {demand:,} buyers")
             )
             fields = [
                 ["市场角色" if zh else "Market scope", scope_val],
