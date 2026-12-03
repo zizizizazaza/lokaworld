@@ -464,6 +464,16 @@ __CSS_VARS__
     color: var(--accent);
     text-shadow: 0 1px 6px rgba(0, 0, 0, 0.85);
   }
+  .d-caption-scrim {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: __CAP_SCRIM_H__px;
+    z-index: 24;
+    pointer-events: none;
+    background: linear-gradient(to top, rgba(8, 10, 14, 0.90) 0%, rgba(8, 10, 14, 0.56) 56%, rgba(8, 10, 14, 0) 100%);
+  }
   .d-caption-bar {
     position: absolute;
     left: __CAP_SIDE__px;
@@ -513,6 +523,7 @@ __DIRECTOR_HTML__
     <div class="d-ambient-glow" id="dGlow"></div>
     <div class="d-vignette"></div>
     <div class="d-grain"></div>
+    <div class="d-caption-scrim"></div>
     <div class="d-caption-bar"><span class="d-caption-text" id="dCaption"></span></div>
   </div>
 <script>
@@ -748,6 +759,38 @@ for (let i = 0; i < DATA.scenes.length; i++) {
   } catch (e) {
     window.__sceneErrors[i] = String(e && e.message ? e.message : e);
   }
+  // Safety auto-binder: never allow an empty/placeholder/broken <img> icon to survive inside a scene
+  const __scEl = document.getElementById('sc-' + i);
+  if (__scEl) {
+    const __imgs = __scEl.querySelectorAll('img');
+    __imgs.forEach((im) => {
+      const rawSrc = (im.getAttribute('src') || '').trim();
+      const isBad = !rawSrc || /^(ASSETS|scAssets|assets|snapshot|concept|photo|prop|undefined|null|placeholder|#|https?:\/\/(?:example|placeholder))/i.test(rawSrc);
+      if (isBad) {
+        const hint = ((im.className || '') + ' ' + (im.id || '') + ' ' + (im.alt || '')).toLowerCase();
+        let best = '';
+        if (/snap|ui|screen|studio|live|card|discuss|agent|report/.test(hint)) {
+          best = scAssets.snapshot || scAssets.concept || scAssets.photo;
+        } else if (/concept|illust|art|metaphor/.test(hint)) {
+          best = scAssets.concept || scAssets.photo || scAssets.snapshot;
+        } else if (/prop|icon|3d/.test(hint)) {
+          best = scAssets.prop || scAssets.concept || scAssets.snapshot;
+        } else {
+          best = scAssets.snapshot || scAssets.concept || scAssets.photo || scAssets.prop;
+        }
+        if (best) {
+          im.src = best;
+        } else {
+          im.style.display = 'none';
+        }
+      }
+      im.addEventListener('error', () => {
+        const fb = scAssets.snapshot || scAssets.concept || scAssets.photo;
+        if (fb && im.src !== fb) im.src = fb;
+        else im.style.display = 'none';
+      }, { once: true });
+    });
+  }
   st.set({}, {}, Math.max(0.5, sc.duration_s || 1));
   window.__sceneTls.push(st);
 }
@@ -765,9 +808,10 @@ def assemble_director_html(
     pal = get_palette(storyboard.get("theme"))
     width, height = get_video_dimensions(storyboard.get("aspect"))
     is_vert = height > width
-    cap_bottom = 155 if is_vert else 26
+    cap_bottom = 155 if is_vert else 34
     cap_side = 36 if is_vert else 64
     cap_size = 28 if is_vert else 27
+    cap_scrim_h = 270 if is_vert else 148
     chart_vars = [f"    --chart-{i}: {c};" for i, c in enumerate(pal["chart_colors"])]
     css_vars = "\n".join([
         f"    --bg: {pal['bg']};",
@@ -824,7 +868,7 @@ def assemble_director_html(
     n_agents = int(storyboard.get("agent_count") or 0)
     lang = storyboard.get("lang") or "zh"
     if n_agents > 0:
-        brand_sub = f"{n_agents} agents · multi-agent simulation" if lang != "zh" else f"{n_agents} 位模拟主体 · 实证推演"
+        brand_sub = f"{n_agents:,} agents · multi-agent simulation" if lang != "zh" else f"{n_agents:,} 位模拟主体 · 实证推演"
     else:
         brand_sub = "Simulation, not a prediction." if lang != "zh" else "多智能体实证推演 · 非预测"
 
@@ -857,6 +901,7 @@ def assemble_director_html(
         .replace("__CAP_BOTTOM__", str(cap_bottom))
         .replace("__CAP_SIDE__", str(cap_side))
         .replace("__CAP_SIZE__", str(cap_size))
+        .replace("__CAP_SCRIM_H__", str(cap_scrim_h))
         .replace("__CSS_VARS__", css_vars)
         .replace("__DIRECTOR_CSS__", all_css.replace("</style>", ""))
         .replace("__DIRECTOR_HTML__", all_html)
@@ -978,8 +1023,20 @@ def validate_director_scenes(
                                 }
                             }
                         }
-                        return { visibleCount: els.length + svgs.length, overlap };
+                        let brokenImg = false;
+                        for (const im of root.querySelectorAll('img')) {
+                            const st = getComputedStyle(im);
+                            if (st.display === 'none' || st.visibility === 'hidden' || parseFloat(st.opacity) < 0.15) continue;
+                            if (!im.complete || im.naturalWidth === 0) {
+                                brokenImg = true;
+                                break;
+                            }
+                        }
+                        return { visibleCount: els.length + svgs.length, overlap, brokenImg };
                     }""", [idx, width, height])
+                    if dom_check.get("brokenImg"):
+                        results[idx] = f"Scene contains a broken/unloaded <img> element at {label} ({t_probe - t0:.2f}s) — must bind assets.snapshot/assets.concept/assets.photo via JS"
+                        break
                     if dom_check.get("overlap"):
                         results[idx] = dom_check["overlap"]
                         break

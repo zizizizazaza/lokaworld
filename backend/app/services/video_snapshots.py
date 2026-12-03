@@ -64,10 +64,30 @@ def _extract_agents_for_snapshot(project_dir: Path, limit: int = 6) -> Tuple[Lis
         if isinstance(data, list):
             raw_list = data
         elif isinstance(data, dict):
-            for key in ("profiles", "entities", "agents", "personas", "respondents", "participants", "characters", "data"):
-                if isinstance(data.get(key), list) and data[key]:
-                    raw_list = data[key]
-                    break
+            # Support personal_v2 / sandbox / survey / experiment canonical bundle (05b_personal_v2.json)
+            ag_obj = data.get("agents")
+            res_obj = data.get("results") if isinstance(data.get("results"), dict) else {}
+            kpis_obj = res_obj.get("kpis") if isinstance(res_obj.get("kpis"), dict) else {}
+            ov_obj = res_obj.get("overall") if isinstance(res_obj.get("overall"), dict) else {}
+            tot_obj = res_obj.get("totals") if isinstance(res_obj.get("totals"), dict) else {}
+            if isinstance(ag_obj, dict) and isinstance(ag_obj.get("roster"), list) and ag_obj["roster"]:
+                raw_list = ag_obj["roster"]
+            for cand in (
+                kpis_obj.get("population"),
+                kpis_obj.get("demand_agents"),
+                ov_obj.get("n"),
+                tot_obj.get("subjects"),
+                tot_obj.get("evaluators"),
+                len(ag_obj["roster"]) if (isinstance(ag_obj, dict) and isinstance(ag_obj.get("roster"), list)) else 0,
+            ):
+                if isinstance(cand, (int, float)) and cand > total_count:
+                    total_count = int(cand)
+
+            if raw_list is None:
+                for key in ("profiles", "entities", "agents", "personas", "respondents", "participants", "characters", "data"):
+                    if isinstance(data.get(key), list) and data[key]:
+                        raw_list = data[key]
+                        break
             if raw_list is None and isinstance(data.get("simulation"), dict):
                 sim = data["simulation"]
                 for key in ("profiles", "agents", "personas", "respondents"):

@@ -288,6 +288,10 @@ function _injectStyles() {
       width: 100%; aspect-ratio: 16 / 9;
       border-radius: 12px; background: #000; display: block;
     }
+    .${NS}__video.is-portrait {
+      width: auto; max-width: 100%; height: min(64vh, 580px);
+      aspect-ratio: 9 / 16; margin: 0 auto;
+    }
     .${NS}__err {
       background: #FEF2F2; color: #B91C1C;
       border: 1px solid #FECACA;
@@ -699,11 +703,12 @@ export function openVideoModal({ projectId, projectTitle = '', readonly = false,
 
   function renderProgress(pct, stage, note) {
     setDefaultHeader();
+    const asp = currentScript?.aspect === '9:16' ? '9:16' : '16:9';
     bodyEl.innerHTML = `
       <div class="${NS}__stage">
         <div style="font-size:15px;font-weight:600;">${_esc(stage || 'Preparing...')}</div>
         <div class="${NS}__bar"><div class="${NS}__fill" style="width:${Math.max(4, Math.min(100, pct || 5))}%"></div></div>
-        <div class="${NS}__meta">${Math.round(pct || 0)}% · ${_esc(note || '16:9 editorial 720p MP4 (~1:30)')}</div>
+        <div class="${NS}__meta">${Math.round(pct || 0)}% · ${_esc(note || `${asp} editorial 720p MP4 (~1:20)`)}</div>
       </div>
     `;
     footEl.innerHTML = `<span class="${NS}__meta">You can close this window — rendering continues in the background.</span>`;
@@ -1054,10 +1059,18 @@ export function openVideoModal({ projectId, projectTitle = '', readonly = false,
       if (blobUrl) URL.revokeObjectURL(blobUrl);
       blobUrl = URL.createObjectURL(blob);
       setDefaultHeader();
-      bodyEl.innerHTML = `<video class="${NS}__video" controls playsinline src="${blobUrl}"></video>`;
+      const isPortrait = meta?.aspect === '9:16' || currentScript?.aspect === '9:16';
+      bodyEl.innerHTML = `<video class="${NS}__video${isPortrait ? ' is-portrait' : ''}" controls playsinline src="${blobUrl}"></video>`;
+      const vidEl = bodyEl.querySelector('video');
+      if (vidEl) {
+        vidEl.addEventListener('loadedmetadata', () => {
+          vidEl.classList.toggle('is-portrait', vidEl.videoHeight > vidEl.videoWidth);
+        }, { once: true });
+      }
       const dur = meta?.duration_s ? _fmtMinSec(meta.duration_s) : '';
       const mb = meta?.size_bytes ? `${(meta.size_bytes / 1048576).toFixed(1)} MB` : '';
-      const metaText = [dur, mb, meta?.scenes ? `${meta.scenes} scenes` : ''].filter(Boolean).join(' · ');
+      const aspLbl = meta?.aspect || (isPortrait ? '9:16' : '16:9');
+      const metaText = [aspLbl, dur, mb, meta?.scenes ? `${meta.scenes} scenes` : ''].filter(Boolean).join(' · ');
       footEl.innerHTML = `
         <span class="${NS}__meta">${_esc(metaText)}</span>
         <div class="${NS}__btns">
