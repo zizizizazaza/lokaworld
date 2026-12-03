@@ -317,7 +317,18 @@ def test_sandbox_rosters_expose_rich_kol_buyer_and_cohort_nodes():
             assert any(m["id"].startswith(extra_prefix) for m in roster)
         if sub == "network":
             kol_names = [m["name"] for m in roster if m["id"].startswith("kol:")]
+            user_nodes = [m for m in roster if m["id"].startswith("node:")]
             assert len(kol_names) == intake["sandbox"]["network_params"]["kol_count"]
             assert len(set(kol_names)) == len(kol_names)
+            assert len(kol_names) + len(user_nodes) == intake["sandbox"]["network_params"]["population"]
+            assert rec["graph_meta"]["simulated_nodes"] == intake["sandbox"]["network_params"]["population"]
+            assert rec["graph_meta"]["total_edges"] > 2000
+            assert len(rec["kol_leaderboard"]) >= 5
+            assert any(a["agent_id"].startswith("kol:") and a["action_type"] == "CREATE_POST" for a in rec["actions"])
+            assert any(a["agent_id"].startswith("node:") and a["action_type"] == "CREATE_COMMENT" for a in rec["actions"])
+            res = p2.run_any_engine(intake, info, eval_rec=rec)
+            rep = rv.build_any_report(q, intake, {}, info, rec, res, complete_fn=None)
+            assert "核心 KOL 节点实测扩散贡献" in rep["markdown"]
+
 
 

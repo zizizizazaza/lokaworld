@@ -1031,6 +1031,651 @@ def _run_game_scenarios(plan, complete_fn, *, emit, cancel_check):
             **record.payload()}
 
 
+_KOL_BIASES = (
+    "critical", "analytical", "watchdog", "viral", "balanced",
+    "analytical", "insider", "community", "balanced", "viral",
+)
+
+
+def _build_network_abm(
+    pop: int,
+    kol_count: int,
+    init_exp: int,
+    init_sent: float,
+    seed: int,
+    zh: bool,
+) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]], float]:
+    """Build a real N-node power-law + small-world social graph for agent-based diffusion."""
+    rng = random.Random(seed + 409)
+    sim_n = min(max(pop, 20), 5000)
+    scale = pop / float(sim_n)
+    k_cnt = min(max(1, kol_count), max(1, sim_n - 5))
+    u_cnt = sim_n - k_cnt
+    kol_pool = _KOL_ARCHETYPES_ZH if zh else _KOL_ARCHETYPES_EN
+    user_pool = _USER_PERSONAS_ZH if zh else _USER_PERSONAS_EN
+
+    kols: List[Dict[str, Any]] = []
+    weights: List[float] = []
+    seed_kols = min(k_cnt, max(2, min(init_exp, max(2, k_cnt // 4))))
+    for i in range(1, k_cnt + 1):
+        arch_name, arch_desc = kol_pool[(i - 1) % len(kol_pool)]
+        bias = _KOL_BIASES[(i - 1) % len(_KOL_BIASES)]
+        w = 1.0 / (i ** 0.62)
+        weights.append(w)
+        est_ext_fans = max(5000, int(round((380000 * w) * max(0.4, min(2.5, pop / 1000.0)) * rng.uniform(0.86, 1.16))))
+        is_seed = i <= seed_kols
+        k_sent = _clamp(init_sent + rng.uniform(-0.22, 0.18) + (-0.10 if bias in ("watchdog", "critical") else 0.05), -0.95, 0.95)
+        kols.append({
+            "idx": i - 1,
+            "id": f"kol:{i}",
+            "name": f"{arch_name} #{i:02d}",
+            "archetype": arch_name,
+            "desc": arch_desc,
+            "bias": bias,
+            "credibility": round(rng.uniform(0.58, 0.94), 2),
+            "ext_fans": est_ext_fans,
+            "followers": [],
+            "exposed_round": 0 if is_seed else None,
+            "exposed_by": "seed" if is_seed else "",
+            "exposed_by_name": ("首发信源" if zh else "Initial seed") if is_seed else "",
+            "sentiment": round(k_sent, 3),
+            "last_action": "seed_post" if is_seed else "unexposed",
+            "last_rationale": "",
+            "direct_exposures_caused": 0,
+            "shared_round": 0 if is_seed else None,
+        })
+
+    # Precompute cumulative distribution for fast weighted KOL sampling
+    total_w = sum(weights)
+    cdf: List[float] = []
+    acc = 0.0
+    for w in weights:
+        acc += w / total_w
+        cdf.append(acc)
+
+    def _pick_kol_idx() -> int:
+        x = rng.random()
+        lo, hi = 0, len(cdf) - 1
+        while lo < hi:
+            mid = (lo + hi) // 2
+            if cdf[mid] < x:
+                lo = mid + 1
+            else:
+                hi = mid
+        return lo
+
+    sim_init_exp = max(seed_kols, min(sim_n, int(round(init_exp / scale))))
+    seed_users = max(0, sim_init_exp - seed_kols)
+    users: List[Dict[str, Any]] = []
+    for u in range(u_cnt):
+        pname, pdesc = user_pool[u % len(user_pool)]
+        is_seed = u < seed_users
+        # Each user follows 1-3 concrete KOL hubs (power-law preferential attachment)
+        n_follow = 1 + (1 if rng.random() < 0.68 else 0) + (1 if rng.random() < 0.28 else 0)
+        followed: List[int] = []
+        for _ in range(min(n_follow, k_cnt)):
+            ki = _pick_kol_idx()
+            if ki not in followed:
+                followed.append(ki)
+                kols[ki]["followers"].append(u)
+        u_sent = _clamp((init_sent * 0.72 if is_seed else init_sent * 0.35) + rng.uniform(-0.36, 0.44), -0.95, 0.95)
+        users.append({
+            "idx": u,
+            "id": f"node:{u + 1}",
+            "name": f"{pname} #{u + 1:03d}",
+            "persona": pname,
+            "desc": pdesc,
+            "follows_kols": followed,
+            "neighbors": [],
+            "sensitivity": round(rng.uniform(0.55, 1.30), 2),
+            "share_threshold": round(rng.uniform(0.28, 0.92), 2),
+            "exposed_round": 0 if is_seed else None,
+            "exposed_by": "seed" if is_seed else "",
+            "exposed_by_name": ("首发信源" if zh else "Initial seed") if is_seed else "",
+            "sentiment": round(u_sent, 3),
+            "shared_round": None,
+            "direct_exposures_caused": 0,
+        })
+
+    # Small-world peer network (local ring k=4 + 1-2 random long-range shortcuts)
+    if u_cnt > 4:
+        for u in range(u_cnt):
+            nbs = users[u]["neighbors"]
+            for step in (1, 2):
+                v = (u + step) % u_cnt
+                nbs.append(v)
+                users[v]["neighbors"].append(u)
+            if rng.random() < 0.75:
+                v = rng.randrange(u_cnt)
+                if v != u and v not in nbs:
+                    nbs.append(v)
+                    users[v]["neighbors"].append(u)
+
+    return kols, users, scale
+
+
+def _llm_network_abm_decisions(
+    r_idx: int,
+    total_r: int,
+    state_summary: str,
+    brand_actor: Dict[str, Any],
+    kols: List[Dict[str, Any]],
+    complete_fn: Optional[CompleteFn],
+    lang: str,
+) -> Tuple[Optional[Dict[str, Any]], Dict[str, Dict[str, Any]], bool]:
+    """Single batched LLM call per round driving Brand Official + up to 20 individual KOL agents."""
+    if complete_fn is None:
+        return None, {}, False
+    zh = lang == "zh"
+    llm_kols = kols[:20]
+    schema = (
+        '{"brand": {"action": "apologize|clarify|compensate|silent|boost_positive", '
+        '"sentiment_shift": -0.25到0.30, "virality_mult": 0.55到1.50, "rationale": "一句简短应对动作"}, '
+        '"kols": [{"id": "kol:1", "action": "amplify_negative|demand_remedy|clarify|neutral_watch|endorse_apology", '
+        '"sentiment_delta": -0.35到0.35, "amplify_strength": 0.4到1.5, '
+        '"rationale": "一句符合人设的独立点评", "reply_to_brand": "可选：针对官方表态的短评"}]}'
+    )
+    sys_p = (
+        f"你是 1,000 节点社交网络多主体沙盘引擎（第 {r_idx}/{total_r} 回合）。"
+        "请基于当前真实图谱统计，先为品牌官方制定本轮应对，再为**每一个列出的独立 KOL 节点**按各自人设与立场输出不同动作和短评。"
+        f"只返回合法 JSON：{schema}"
+        if zh else
+        f"You are a 1,000-node social network ABM decision engine (Round {r_idx}/{total_r}). "
+        "Decide the brand response and distinct persona-grounded actions for EVERY listed KOL hub. "
+        f"Return ONLY valid JSON: {schema}"
+    )
+    kol_lines = "\n".join(
+        f"- {k['id']} ({k['name']}): {k['archetype']}, bias={k['bias']}, graph_followers={len(k['followers'])}, sentiment={k['sentiment']:+.2f}, prev={k['last_action']}"
+        for k in llm_kols
+    )
+    user_p = (
+        f"Graph State:\n{state_summary}\n\n"
+        f"Brand Official: {brand_actor['name']} ({brand_actor['role']})\n\n"
+        f"KOL Hubs ({len(llm_kols)}):\n{kol_lines}\n\n"
+        f"Return Round {r_idx} JSON with `brand` and `kols` array."
+    )
+    try:
+        parsed = _parse_json(complete_fn(sys_p, user_p))
+        if isinstance(parsed, dict):
+            brand_mv = parsed.get("brand") if isinstance(parsed.get("brand"), dict) else None
+            kol_map: Dict[str, Dict[str, Any]] = {}
+            for km in (parsed.get("kols") or []):
+                if isinstance(km, dict) and km.get("id"):
+                    kol_map[str(km["id"])] = km
+            if brand_mv or kol_map:
+                return brand_mv, kol_map, True
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"network ABM round {r_idx} LLM failed: {e}")
+    return None, {}, False
+
+
+def _fallback_kol_move(
+    kol: Dict[str, Any],
+    brand_action: str,
+    graph_sent: float,
+    reach_rate: float,
+    r: int,
+    rng: random.Random,
+    zh: bool,
+) -> Dict[str, Any]:
+    bias = kol["bias"]
+    cur_s = kol["sentiment"]
+    if brand_action in ("apologize", "compensate") and r >= 2:
+        if bias in ("watchdog", "critical") and cur_s < -0.25:
+            return {
+                "action": "demand_remedy",
+                "sentiment_delta": rng.uniform(0.02, 0.10),
+                "amplify_strength": rng.uniform(0.85, 1.25),
+                "rationale": (f"致歉声明看到了，但针对 {len(kol['followers'])} 位关注粉丝关心的赔偿与溯源细节仍需明确落地时间表。"
+                              if zh else f"Noted the response, but my {len(kol['followers'])} followers need concrete remedy timelines."),
+                "reply_to_brand": "光发声明不够，请公开具体赔付细则与第三方检测时间。" if zh else "Publish concrete refund steps and third-party audit dates.",
+            }
+        if bias in ("analytical", "balanced", "insider"):
+            return {
+                "action": "clarify" if cur_s < 0.05 else "endorse_apology",
+                "sentiment_delta": rng.uniform(0.10, 0.22),
+                "amplify_strength": rng.uniform(0.65, 1.00),
+                "rationale": (f"官方已启动{('补偿' if brand_action == 'compensate' else '致歉')}机制，当前触达 {_pct(reach_rate)}，倾向引导粉丝理性观察落地效果。"
+                              if zh else f"Official {brand_action} move addresses core friction at {_pct(reach_rate)} reach; advising measured follow-up."),
+                "reply_to_brand": "这次回应节奏比预期快，关键看接下来 48 小时执行。" if zh else "Faster turnaround than expected; execution over the next 48h matters.",
+            }
+    if cur_s < -0.20 or bias in ("watchdog", "critical", "viral"):
+        return {
+            "action": "amplify_negative" if (graph_sent < -0.15 and r <= 3) else "demand_remedy",
+            "sentiment_delta": rng.uniform(-0.14, 0.04),
+            "amplify_strength": rng.uniform(0.95, 1.42),
+            "rationale": (f"结合当前全网情绪 {graph_sent:+.2f}，从{kol['archetype']}视角拆解争议焦点并向粉丝圈层同步进展。"
+                          if zh else f"Tracking sentiment at {graph_sent:+.2f}; breaking down key controversy points for followers."),
+            "reply_to_brand": "用户核心痛点尚未正面回应，评论区质疑仍在升温。" if zh else "Core customer pain points remain unaddressed as comments heat up.",
+        }
+    if graph_sent >= 0.05:
+        return {
+            "action": "endorse_apology",
+            "sentiment_delta": rng.uniform(0.06, 0.16),
+            "amplify_strength": rng.uniform(0.70, 1.10),
+            "rationale": (f"口碑已出现企稳信号（情绪 {graph_sent:+.2f}），结合实测体验向受众做正向客观补充。"
+                          if zh else f"Sentiment stabilizing ({graph_sent:+.2f}); sharing balanced update with audience."),
+            "reply_to_brand": "整改方向清晰，愿意同步给社群老客参考。" if zh else "Clear remediation plan; sharing update with repeat buyers.",
+        }
+    return {
+        "action": "neutral_watch",
+        "sentiment_delta": rng.uniform(-0.04, 0.08),
+        "amplify_strength": rng.uniform(0.55, 0.90),
+        "rationale": (f"当前累计触达 {_pct(reach_rate)}，暂保持审慎观察，等待官方进一步实证披露。"
+                      if zh else f"At {_pct(reach_rate)} reach; holding neutral pending hard evidence."),
+        "reply_to_brand": "",
+    }
+
+
+def _run_network_abm(
+    spec: Dict[str, Any],
+    wi: Dict[str, Any],
+    plan_seed: int,
+    lang: str,
+    complete_fn: Optional[CompleteFn],
+    emit=None,
+    cancel_check=None,
+) -> Dict[str, Any]:
+    """Run true N-node social graph ABM with batched live LLM decisions for Brand + all KOL hubs."""
+    zh = lang == "zh"
+    ru = spec.get("round_unit") or ("天" if zh else "day")
+    total_r = int(spec["rounds"])
+    pop = int(wi["population"])
+    kol_cnt = int(wi["kol_count"])
+    init_exp = int(wi["initial_exposed"])
+    init_sent = float(wi["initial_sentiment"])
+    virality = float(wi["topic_virality"])
+    rng = random.Random(plan_seed + 619)
+
+    kols, users, scale = _build_network_abm(pop, kol_cnt, init_exp, init_sent, plan_seed, zh)
+    sim_n = len(kols) + len(users)
+    brand_actor = spec["actors"][0]
+    brand_id = f"sandbox:{brand_actor['id']}"
+
+    def _agg_graph(r_now: int, reshares_now: int) -> Dict[str, Any]:
+        all_nodes = kols + users
+        exp_nodes = [n for n in all_nodes if n["exposed_round"] is not None]
+        new_nodes = [n for n in all_nodes if n["exposed_round"] == r_now]
+        exp_cnt = min(pop, int(round(len(exp_nodes) * scale)))
+        new_cnt = min(pop, int(round(len(new_nodes) * scale)))
+        reach_rate = round(len(exp_nodes) / max(1, sim_n), 4)
+        avg_sent = round(sum(n["sentiment"] for n in exp_nodes) / max(1, len(exp_nodes)), 3)
+        neg_cnt = sum(1 for n in exp_nodes if n["sentiment"] < -0.05)
+        neg_share = round(neg_cnt / max(1, len(exp_nodes)), 4)
+        return {
+            "exposed": exp_cnt,
+            "reach_rate": reach_rate,
+            "new_exposed": new_cnt,
+            "sentiment": avg_sent,
+            "negative_share": neg_share,
+            "reshares": int(round(reshares_now * scale)),
+            "active_kols": sum(1 for k in kols if k["exposed_round"] is not None),
+        }
+
+    history: List[Dict[str, Any]] = [{"round": 0, "metrics": _agg_graph(0, 0), "moves": []}]
+    llm_ok_rounds = 0
+    round_posts_log: List[Dict[str, Any]] = []
+
+    for r in range(1, total_r + 1):
+        if cancel_check:
+            cancel_check()
+        prev = history[-1]["metrics"]
+        state_txt = (
+            f"Population={pop} (simulated graph nodes={sim_n}, KOL hubs={len(kols)}), "
+            f"Cumulative Reach={prev['exposed']} ({_pct(prev['reach_rate'])}), "
+            f"New Last Round={prev['new_exposed']}, Reshares={prev.get('reshares', 0)}, "
+            f"Sentiment={prev['sentiment']:+.2f}, Negative Share={_pct(prev['negative_share'])}"
+        )
+        brand_mv, kol_llm_map, ok = _llm_network_abm_decisions(
+            r, total_r, state_txt, brand_actor, kols, complete_fn, lang,
+        )
+        if ok:
+            llm_ok_rounds += 1
+
+        if brand_mv:
+            b_act = str(brand_mv.get("action") or "clarify")
+            b_shift = _clamp(float(brand_mv.get("sentiment_shift", 0.0) or 0.0), -0.25, 0.30)
+            b_vmult = _clamp(float(brand_mv.get("virality_mult", 1.0) or 1.0), 0.55, 1.50)
+            b_rat = str(brand_mv.get("rationale") or b_act).strip()[:120]
+            b_src = "ai"
+        else:
+            if prev["sentiment"] < -0.25 and r <= 3:
+                b_act, b_shift, b_vmult = "apologize", 0.14, 0.85
+                b_rat = "快速发布诚恳致歉与整改方案，降低负面转发烈度" if zh else "Fast transparent apology to cool negative amplification"
+            elif prev["sentiment"] < 0:
+                b_act, b_shift, b_vmult = "compensate", 0.11, 0.78
+                b_rat = "推出用户补偿与核心 KOL 沟通，修复口碑" if zh else "Offer user compensation & engage KOLs"
+            else:
+                b_act, b_shift, b_vmult = "boost_positive", 0.05, 1.10
+                b_rat = "联动头部 KOL 放大正向口碑裂变" if zh else "Partner with KOLs to sustain positive viral loop"
+            b_src = "rule"
+
+        # 1. Brand broadcasts to currently exposed KOLs & audience nodes
+        for k in kols:
+            if k["exposed_round"] is not None:
+                k["sentiment"] = round(_clamp(k["sentiment"] + b_shift * 0.42 + rng.uniform(-0.03, 0.03), -0.98, 0.98), 3)
+        for u in users:
+            if u["exposed_round"] is not None:
+                u["sentiment"] = round(_clamp(u["sentiment"] + b_shift * u["sensitivity"] * 0.38, -0.98, 0.98), 3)
+
+        # 2. KOL Hub activation & individual KOL decisions + follower-edge propagation
+        decay = math.exp(-0.15 * (r - 1))
+        kol_round_records: List[Dict[str, Any]] = []
+        for k in kols:
+            # Unexposed KOLs activate progressively as story reaches their circle
+            if k["exposed_round"] is None:
+                act_p = _clamp(0.32 + 0.55 * prev["reach_rate"] + 0.18 * virality, 0.25, 0.92)
+                if rng.random() < act_p or r >= 2:
+                    k["exposed_round"] = r
+                    k["exposed_by"] = kols[0]["id"]
+                    k["exposed_by_name"] = kols[0]["name"]
+                    k["shared_round"] = r
+            if k["exposed_round"] is None:
+                continue
+
+            km = kol_llm_map.get(k["id"])
+            if km:
+                k_act = str(km.get("action") or "neutral_watch")
+                k_delta = _clamp(float(km.get("sentiment_delta", 0.0) or 0.0), -0.35, 0.35)
+                k_amp = _clamp(float(km.get("amplify_strength", 1.0) or 1.0), 0.40, 1.50)
+                k_rat = str(km.get("rationale") or k_act).strip()[:130]
+                k_reply = str(km.get("reply_to_brand") or "").strip()[:130]
+                k_src = "ai"
+            else:
+                fb = _fallback_kol_move(k, b_act, prev["sentiment"], prev["reach_rate"], r, rng, zh)
+                k_act = fb["action"]
+                k_delta = fb["sentiment_delta"]
+                k_amp = fb["amplify_strength"]
+                k_rat = fb["rationale"]
+                k_reply = fb["reply_to_brand"]
+                k_src = "rule"
+
+            k["sentiment"] = round(_clamp(k["sentiment"] + k_delta * 0.55, -0.98, 0.98), 3)
+            k["last_action"] = k_act
+            k["last_rationale"] = k_rat
+
+            # Real edge propagation from KOL to each concrete follower in the graph
+            p_follow = _clamp(virality * k_amp * b_vmult * decay * (0.20 + 0.22 * abs(k["sentiment"])), 0.04, 0.68)
+            newly_hit: List[int] = []
+            for u_idx in k["followers"]:
+                u = users[u_idx]
+                if u["exposed_round"] is None:
+                    if rng.random() < p_follow:
+                        u["exposed_round"] = r
+                        u["exposed_by"] = k["id"]
+                        u["exposed_by_name"] = k["name"]
+                        u["sentiment"] = round(
+                            _clamp(0.42 * u["sentiment"] + 0.58 * k["sentiment"] * u["sensitivity"] + rng.uniform(-0.08, 0.08), -0.98, 0.98),
+                            3,
+                        )
+                        k["direct_exposures_caused"] += 1
+                        newly_hit.append(u_idx)
+                else:
+                    # Subtle reinforcement from followed KOL
+                    u["sentiment"] = round(
+                        _clamp(u["sentiment"] + 0.14 * (k["sentiment"] - u["sentiment"]) * decay, -0.98, 0.98),
+                        3,
+                    )
+
+            kol_round_records.append({
+                "kol": k, "action": k_act, "rationale": k_rat, "reply_to_brand": k_reply,
+                "source": k_src, "newly_hit": newly_hit,
+            })
+
+        # 3. True peer-to-peer viral resharing along real small-world neighbor edges
+        reshares_now = 0
+        candidates = [u for u in users if u["exposed_round"] is not None and u["exposed_round"] < r and u["shared_round"] is None]
+        for u in candidates:
+            arousal = (0.42 + 0.78 * abs(u["sentiment"])) * (0.62 + 0.85 * virality) * b_vmult * decay
+            if arousal >= u["share_threshold"]:
+                u["shared_round"] = r
+                reshares_now += 1
+                p_peer = _clamp(0.22 * arousal, 0.06, 0.48)
+                for nb_idx in u["neighbors"]:
+                    nb = users[nb_idx]
+                    if nb["exposed_round"] is None and rng.random() < p_peer:
+                        nb["exposed_round"] = r
+                        nb["exposed_by"] = u["id"]
+                        nb["exposed_by_name"] = u["name"]
+                        nb["sentiment"] = round(
+                            _clamp(0.55 * nb["sentiment"] + 0.45 * u["sentiment"] * nb["sensitivity"] + rng.uniform(-0.10, 0.10), -0.98, 0.98),
+                            3,
+                        )
+                        u["direct_exposures_caused"] += 1
+
+        # 4. Exact bottom-up aggregation from ALL simulated nodes
+        round_metrics = _agg_graph(r, reshares_now)
+
+        # Keep top impactful moves in history[r]["moves"] (Brand + top 4 active KOLs)
+        kol_round_records.sort(key=lambda item: (len(item["newly_hit"]), len(item["kol"]["followers"])), reverse=True)
+        round_moves = [{
+            "id": brand_actor["id"],
+            "name": brand_actor["name"],
+            "action": b_act,
+            "sentiment": round_metrics["sentiment"],
+            "rationale": b_rat,
+            "source": b_src,
+        }]
+        for kr in kol_round_records[:4]:
+            k = kr["kol"]
+            round_moves.append({
+                "id": k["id"],
+                "name": k["name"],
+                "action": kr["action"],
+                "sentiment": k["sentiment"],
+                "rationale": kr["rationale"],
+                "source": kr["source"],
+            })
+
+        history.append({
+            "round": r,
+            "metrics": round_metrics,
+            "moves": round_moves,
+        })
+        round_posts_log.append({
+            "round": r,
+            "brand": {"action": b_act, "rationale": b_rat, "source": b_src, "metrics": round_metrics},
+            "kols": kol_round_records[:6],
+        })
+        if emit:
+            emit("round_progress", {"round": r, "total": total_r})
+
+    # ── Build full ScenarioRecord with ALL simulated nodes (up to 1,000) & rich Discussion ──
+    record = ScenarioRecord()
+    record.storyline("baseline", "基准轨迹" if zh else "Baseline trajectory")
+
+    # 1. Brand Official (CORE)
+    brand_group = "品牌与官方应对" if zh else "Brand & Official"
+    record.participant(
+        brand_id,
+        brand_actor["name"],
+        "核心决策方" if zh else "Strategic Actor",
+        brand_actor["role"],
+        group=brand_group,
+        profile={
+            "is_core": True,
+            "fields": [
+                ["阵营定位" if zh else "Role scope", "官方应对中枢" if zh else "Official response hub"],
+                ["模拟网络规模" if zh else "Network scale", f"{pop:,}"],
+            ],
+            "tags": ["官方应对中枢" if zh else "Official hub", "AI 实时决策" if zh else "Live AI actor"],
+            "bioTitle": "场景策略角色" if zh else "Scenario role",
+        },
+    )
+
+    # 2. All concrete KOL Hub agents with REAL simulated graph outcomes
+    kol_group = "核心 KOL 节点" if zh else "Core KOL Hubs"
+    for i, k in enumerate(kols, start=1):
+        reach_lbl = _fmt_reach_compact(k["ext_fans"], zh)
+        tier_lbl = (
+            ("头部枢纽" if i <= max(3, len(kols) // 5) else ("腰部放大节点" if i <= max(8, (len(kols) * 3) // 5) else "垂类意见节点"))
+            if zh else
+            ("Top Hub" if i <= max(3, len(kols) // 5) else ("Mid-Tier Amplifier" if i <= max(8, (len(kols) * 3) // 5) else "Niche Voice"))
+        )
+        direct_hit = int(round(k["direct_exposures_caused"] * scale))
+        f_cnt = int(round(len(k["followers"]) * scale))
+        sent_lbl = f"{'情绪' if zh else 'Sent.'} {k['sentiment']:+.2f}"
+        hit_lbl = f"直接触达 {direct_hit} 人" if zh else f"Exposed {direct_hit}"
+        bio = (
+            f"{k['desc']}；图谱内直连 {f_cnt} 位关注者，本轮推演实际触发 {direct_hit} 人首次触达，末轮情绪 {k['sentiment']:+.2f}。"
+            if zh else
+            f"{k['desc']}; {f_cnt} graph followers, directly exposed {direct_hit} nodes, final sentiment {k['sentiment']:+.2f}."
+        )
+        record.participant(
+            k["id"],
+            k["name"],
+            "核心 KOL" if zh else "KOL Hub",
+            bio,
+            group=kol_group,
+            profile={
+                "fields": [
+                    ["枢纽层级" if zh else "Hub tier", tier_lbl],
+                    ["图谱关注者 / 外部粉丝" if zh else "Graph followers / Reach", f"{f_cnt} / {reach_lbl}"],
+                    ["实测直接触达" if zh else "Direct exposures", str(direct_hit)],
+                    ["末轮情绪与动作" if zh else "Final sentiment / action", f"{k['sentiment']:+.2f} · {k['last_action']}"],
+                ],
+                "tags": [tier_lbl, hit_lbl, sent_lbl],
+                "bioTitle": "核心 KOL 节点实测档案" if zh else "Simulated KOL hub profile",
+                "detailTitle": "末轮独立点评" if zh else "Latest KOL stance",
+                "quote": k["last_rationale"] or None,
+            },
+        )
+
+    # 3. All simulated Audience Nodes (persist up to 1000 - len(kols) so pop=1000 persists ALL 1,000 nodes!)
+    roster_user_cap = max(0, 1000 - len(kols))
+    persisted_users = users[:roster_user_cap]
+    persisted_user_ids = {u["id"] for u in persisted_users}
+    for u in persisted_users:
+        exp_r = u["exposed_round"]
+        if exp_r == 0:
+            wave_group = "首批触达节点" if zh else "Seed Exposed"
+            wave_tag = "第 0 轮种子" if zh else "Seed (R0)"
+        elif exp_r is not None:
+            wave_group = "二次扩散受众" if zh else "Reached Audience"
+            wave_tag = f"第 {exp_r} {ru}触达" if zh else f"Reached R{exp_r}"
+        else:
+            wave_group = "未触达静默节点" if zh else "Unexposed Nodes"
+            wave_tag = "未触达" if zh else "Unexposed"
+
+        src_name = u["exposed_by_name"] or ("未触达" if zh else "None")
+        reshare_lbl = (
+            (f"第 {u['shared_round']} {ru}转发" if u["shared_round"] is not None else "仅围观")
+            if zh else
+            (f"Reshared R{u['shared_round']}" if u["shared_round"] is not None else "Observed")
+        )
+        sent_lbl = f"{'情绪' if zh else 'Sent.'} {u['sentiment']:+.2f}"
+        if exp_r is not None:
+            bio = (
+                f"{u['desc']}；第 {exp_r} {ru}经由「{src_name}」触达，末轮情绪 {u['sentiment']:+.2f}（{reshare_lbl}）。"
+                if zh else
+                f"{u['desc']}; exposed in round {exp_r} via {src_name}, final sentiment {u['sentiment']:+.2f} ({reshare_lbl})."
+            )
+        else:
+            bio = (
+                f"{u['desc']}；全周期未被触达，保持初始潜在情绪 {u['sentiment']:+.2f}。"
+                if zh else
+                f"{u['desc']}; remained unexposed throughout with latent sentiment {u['sentiment']:+.2f}."
+            )
+        record.participant(
+            u["id"],
+            u["name"],
+            "网络节点" if zh else "Network Node",
+            bio,
+            group=wave_group,
+            profile={
+                "fields": [
+                    ["触达轮次" if zh else "Exposed round", wave_tag],
+                    ["上游传播源" if zh else "Exposed via", src_name],
+                    ["末轮情绪值" if zh else "Final sentiment", f"{u['sentiment']:+.2f}"],
+                    ["转发行为" if zh else "Reshare status", reshare_lbl],
+                ],
+                "tags": [wave_tag, sent_lbl, reshare_lbl if u["shared_round"] is not None else (f"来源: {src_name}" if exp_r else ("未触达" if zh else "Quiet"))],
+                "bioTitle": "1,000 节点图谱个体实测状态" if zh else "Simulated network agent state",
+            },
+        )
+
+    # 4. Record authentic multi-actor Discussion posts & replies (Brand + KOLs + exposed regular users)
+    prev_brand_post = None
+    for rp in round_posts_log:
+        r = rp["round"]
+        bm = rp["brand"]
+        b_summary = (
+            f"行动: {bm['action']} · 累计触达 {_pct(bm['metrics']['reach_rate'])} · 情绪 {bm['metrics']['sentiment']:+.2f}"
+            if zh else
+            f"Action: {bm['action']} · Reach {_pct(bm['metrics']['reach_rate'])} · Sentiment {bm['metrics']['sentiment']:+.2f}"
+        )
+        brand_post = record.post(
+            "baseline", r, brand_id, bm["rationale"], bm["source"],
+            summary=b_summary, reference={"round": r, "actor_id": brand_actor["id"]},
+        )
+        for kr in rp["kols"]:
+            k = kr["kol"]
+            hit_n = int(round(len(kr["newly_hit"]) * scale))
+            k_summary = (
+                f"{kr['action']} · 本轮触达 {hit_n} 位粉丝 · 情绪 {k['sentiment']:+.2f}"
+                if zh else
+                f"{kr['action']} · Exposed {hit_n} followers · Sentiment {k['sentiment']:+.2f}"
+            )
+            kol_post = record.post(
+                "baseline", r, k["id"], kr["rationale"], kr["source"],
+                summary=k_summary, reference={"round": r, "actor_id": k["id"]},
+            )
+            if prev_brand_post and kr["reply_to_brand"]:
+                record.reply(
+                    prev_brand_post, r, k["id"], kr["reply_to_brand"], kr["source"],
+                    reference={"round": r, "actor_id": k["id"]},
+                )
+            # Up to 2 real audience nodes exposed by THIS KOL in THIS round reply directly to this KOL!
+            replied = 0
+            for u_idx in kr["newly_hit"]:
+                u = users[u_idx]
+                if u["id"] not in persisted_user_ids:
+                    continue
+                u_comment = (
+                    (f"刚刷到{k['name']}的分享，作为{u['persona']}我这边{'打算转发提醒身边人' if u['shared_round'] == r else '先继续观望官方后续动作'}（当前情绪 {u['sentiment']:+.2f}）。"
+                     if zh else
+                     f"Saw {k['name']}'s post — as a {u['persona']}, {'resharing with my circle' if u['shared_round'] == r else 'watching the brand response closely'} (sentiment {u['sentiment']:+.2f}).")
+                )
+                record.reply(kol_post, r, u["id"], u_comment, "rule", reference={"round": r, "actor_id": u["id"]})
+                replied += 1
+                if replied >= 2:
+                    break
+        prev_brand_post = brand_post
+
+    # Top KOL contribution leaderboard for report Section 3
+    kol_board = sorted(
+        [
+            {
+                "id": k["id"],
+                "name": k["name"],
+                "followers": int(round(len(k["followers"]) * scale)),
+                "direct_exposures": int(round(k["direct_exposures_caused"] * scale)),
+                "final_sentiment": k["sentiment"],
+                "last_action": k["last_action"],
+            }
+            for k in kols
+        ],
+        key=lambda x: (x["direct_exposures"], x["followers"]),
+        reverse=True,
+    )[:10]
+
+    return {
+        "template": "sandbox",
+        "submode": "network",
+        "history": history,
+        "kol_leaderboard": kol_board,
+        "graph_meta": {
+            "simulated_nodes": sim_n,
+            "kol_nodes": len(kols),
+            "user_nodes": len(users),
+            "total_edges": sum(len(k["followers"]) for k in kols) + sum(len(u["neighbors"]) for u in users) // 2,
+            "total_reshares": int(round(sum(1 for u in users if u["shared_round"] is not None) * scale)),
+        },
+        "stats": {"calls": total_r, "failed": total_r - llm_ok_rounds, "llm_ok": llm_ok_rounds, "rounds": total_r},
+        **record.payload(),
+    }
+
+
 def run_sandbox_rounds(
     question: str,
     intake: Dict[str, Any],
@@ -1158,104 +1803,11 @@ def run_sandbox_rounds(
             if emit:
                 emit("round_progress", {"round": r, "total": total_r})
 
-    else:  # network
-        pop = int(wi["population"])
-        exposed = int(wi["initial_exposed"])
-        sentiment = float(wi["initial_sentiment"])  # -1..+1
-        virality = float(wi["topic_virality"])
-        kol_factor = 1.0 + min(0.8, wi["kol_count"] / 35.0)
-        history.append({
-            "round": 0,
-            "metrics": {
-                "exposed": exposed, "reach_rate": round(exposed / pop, 4),
-                "new_exposed": exposed, "sentiment": round(sentiment, 3),
-                "negative_share": round(_clamp((1.0 - sentiment) / 2.0, 0.0, 1.0), 4),
-            },
-            "moves": [],
-        })
-        for r in range(1, total_r + 1):
-            if cancel_check:
-                cancel_check()
-            prev = history[-1]["metrics"]
-            state_txt = (
-                f"Population={pop}, Cumulative Reach={prev['exposed']} ({_pct(prev['reach_rate'])}), "
-                f"New Last Round={prev['new_exposed']}, Sentiment={prev['sentiment']:.2f} (-1=negative, +1=positive)"
-            )
-            llm_moves, ok = _llm_round_decisions(sub, r, total_r, state_txt, spec["actors"], complete_fn, lang)
-            if ok:
-                llm_ok_rounds += 1
-            pr_id = spec["actors"][0]["id"]
-            mv = llm_moves.get(pr_id)
-            if mv:
-                action = str(mv.get("action") or "clarify")
-                s_shift = _clamp(float(mv.get("sentiment_shift", 0.0) or 0.0), -0.25, 0.30)
-                v_mult = _clamp(float(mv.get("virality_mult", 1.0) or 1.0), 0.55, 1.55)
-                rat = str(mv.get("rationale") or action).strip()[:100]
-            else:
-                if sentiment < -0.25 and r <= 3:
-                    action, s_shift, v_mult = "apologize", 0.14, 0.85
-                    rat = "快速发布诚恳致歉与整改方案，降低负面转发烈度" if zh else "Fast transparent apology to cool negative amplification"
-                elif sentiment < 0:
-                    action, s_shift, v_mult = "compensate", 0.10, 0.78
-                    rat = "推出用户补偿与核心 KOL 沟通，修复口碑" if zh else "Offer user compensation & engage KOLs"
-                else:
-                    action, s_shift, v_mult = "boost_positive", 0.05, 1.12
-                    rat = "联动头部 KOL 放大正向口碑裂变" if zh else "Partner with KOLs to sustain positive viral loop"
-
-            # Exact SIR-like network diffusion with KOL hub multiplier and attention decay
-            susceptible = max(0, pop - exposed)
-            decay = math.exp(-0.18 * (r - 1))
-            # Negative/high-arousal topics spread slightly faster
-            arousal = 1.0 + 0.35 * abs(sentiment)
-            eff_beta = virality * kol_factor * v_mult * decay * arousal
-            new_exp = int(round(susceptible * (1.0 - math.exp(-eff_beta * (exposed / max(1, pop)) * 3.2))))
-            new_exp = int(_clamp(new_exp, 0, susceptible))
-            exposed = min(pop, exposed + new_exp)
-            sentiment = round(_clamp(sentiment + s_shift + rng.uniform(-0.04, 0.04), -1.0, 1.0), 3)
-            neg_share = round(_clamp((1.0 - sentiment) / 2.0, 0.0, 1.0), 4)
-
-            round_moves = []
-            for idx_a, act in enumerate(spec["actors"]):
-                aid = act["id"]
-                amv = llm_moves.get(aid)
-                if idx_a == 0:
-                    m_act, m_rat, m_src = action, rat, ("ai" if amv else "rule")
-                elif amv:
-                    m_act = str(amv.get("action") or "amplify")
-                    m_rat = str(amv.get("rationale") or m_act).strip()[:120]
-                    m_src = "ai"
-                else:
-                    if idx_a == 1:
-                        m_act = "amplify" if sentiment < 0 else "boost_positive"
-                        m_rat = (f"当前累计触达 {_pct(exposed / pop)}，结合情绪指数 {sentiment:+.2f} 决定是否二次点评放大。"
-                                 if zh else f"Reach at {_pct(exposed / pop)} with sentiment {sentiment:+.2f}; weighing further amplification.")
-                    else:
-                        m_act = "skeptical" if sentiment < 0 else "discuss"
-                        m_rat = (f"普通受众关注官方后续落地动作，当前负面情绪占比 {_pct(neg_share)}。"
-                                 if zh else f"General audience watching follow-through (negative share {_pct(neg_share)}).")
-                    m_src = "rule"
-                entry = {"id": aid, "name": act["name"], "action": m_act, "sentiment": sentiment, "rationale": m_rat, "source": m_src}
-                if r > 1 and amv and amv.get("reply") and amv.get("reply_to_actor_id") in {x["id"] for x in spec["actors"] if x["id"] != aid}:
-                    entry["reply_to_actor_id"] = str(amv["reply_to_actor_id"])
-                    entry["reply"] = str(amv["reply"]).strip()[:140]
-                elif r > 1 and idx_a > 0:
-                    entry["reply_to_actor_id"] = spec["actors"][0]["id"]
-                    entry["reply"] = (
-                        f"针对{spec['actors'][0]['name']}上一轮表态，本轮持续观察实际诚意与舆情走向。"
-                        if zh else f"Responding to {spec['actors'][0]['name']}'s prior statement as sentiment sits at {sentiment:+.2f}."
-                    )
-                round_moves.append(entry)
-
-            history.append({
-                "round": r,
-                "metrics": {
-                    "exposed": exposed, "reach_rate": round(exposed / pop, 4),
-                    "new_exposed": new_exp, "sentiment": sentiment, "negative_share": neg_share,
-                },
-                "moves": round_moves,
-            })
-            if emit:
-                emit("round_progress", {"round": r, "total": total_r})
+    if sub == "network":
+        return _run_network_abm(
+            spec, wi, int(plan["seed"]), lang, complete_fn,
+            emit=emit, cancel_check=cancel_check,
+        )
 
     record = _sandbox_record(spec, world_init=wi, lang=lang, history=history)
     record.storyline("baseline", "基准轨迹" if zh else "Baseline trajectory")
@@ -1363,6 +1915,7 @@ def aggregate_sandbox(intake: Dict[str, Any], plan: Dict[str, Any], eval_rec: Di
         rounds_only = [h["metrics"] for h in history[1:]] or [final["metrics"]]
         peak_new = max(rounds_only, key=lambda m: m.get("new_exposed", 0))
         peak_r = next((h["round"] for h in history[1:] if h["metrics"] is peak_new), 1)
+        gmeta = eval_rec.get("graph_meta") or {}
         summary_kpis["population"] = int(spec.get("network_params", {}).get("population", 0))
         summary_kpis["kol_count"] = int(spec.get("network_params", {}).get("kol_count", 0))
         summary_kpis["final_reach"] = final["metrics"].get("exposed", 0)
@@ -1371,6 +1924,10 @@ def aggregate_sandbox(intake: Dict[str, Any], plan: Dict[str, Any], eval_rec: Di
         summary_kpis["final_negative_share"] = final["metrics"].get("negative_share", 0.0)
         summary_kpis["peak_round"] = peak_r
         summary_kpis["peak_new_exposed"] = peak_new.get("new_exposed", 0)
+        if gmeta:
+            summary_kpis["simulated_nodes"] = gmeta.get("simulated_nodes", summary_kpis["population"])
+            summary_kpis["total_edges"] = gmeta.get("total_edges", 0)
+            summary_kpis["total_reshares"] = gmeta.get("total_reshares", 0)
 
     return {
         "template": "sandbox",
@@ -1380,6 +1937,7 @@ def aggregate_sandbox(intake: Dict[str, Any], plan: Dict[str, Any], eval_rec: Di
         "kpis": summary_kpis,
         "scorecard": scorecard,
         "history": history,
+        **({"kol_leaderboard": eval_rec.get("kol_leaderboard") or [], "graph_meta": eval_rec.get("graph_meta") or {}} if sub == "network" else {}),
         **(_game_scenario_results(plan, eval_rec, cancel_check=cancel_check) if sub == "game" else {}),
     }
 
@@ -1621,10 +2179,23 @@ def build_sandbox_report(
         lines.append("| 指标 | 数值 |" if zh else "| Metric | Value |")
         lines.append("|---|---:|")
         lines.append(f"| {'网络总节点数' if zh else 'Population'} | {spec['network_params']['population']:,} |")
+        if kpis.get("total_edges"):
+            lines.append(f"| {'实测图谱社交连边' if zh else 'Simulated social edges'} | {kpis['total_edges']:,} |")
         lines.append(f"| {'最终累计触达' if zh else 'Final reach'} | {kpis['final_reach']:,} ({_pct(kpis['final_reach_rate'])}) |")
+        if kpis.get("total_reshares"):
+            lines.append(f"| {'受众二次转发人次' if zh else 'Audience reshares'} | {kpis['total_reshares']:,} |")
         lines.append(f"| {'扩散峰值回合' if zh else 'Peak wave'} | 第 {kpis['peak_round']} {ru}（新增 {kpis['peak_new_exposed']}） |")
         lines.append(f"| {'末期情绪指数' if zh else 'Final sentiment'} | {kpis['final_sentiment']:+.2f} |")
         lines.append("")
+        kol_board = results.get("kol_leaderboard") or []
+        if kol_board:
+            lines.append("### 核心 KOL 节点实测扩散贡献（Top 5）" if zh else "### Top KOL Hub Diffusion Impact")
+            lines.append("")
+            lines.append("| 核心 KOL 节点 | 图谱关注粉丝 | 直接首次触达 | 末轮情绪 | 末轮策略动作 |" if zh else "| KOL Hub | Graph Followers | Direct Exposures | Final Sentiment | Final Action |")
+            lines.append("|---|---:|---:|---:|---|")
+            for kb in kol_board[:5]:
+                lines.append(f"| {kb['name']} | {kb['followers']:,} | {kb['direct_exposures']:,} | {kb['final_sentiment']:+.2f} | `{kb['last_action']}` |")
+            lines.append("")
 
     # ── 4. 现实里的摩擦与关键回合复盘 (matches Personal Decision Section 4) ──
     lines.append("## 4. 现实里的摩擦与关键回合复盘" if zh else "## 4. Real-world friction & turning points")
@@ -1724,11 +2295,11 @@ def build_sandbox_report(
             lines.append("- **Clearing rule**: Highest-WTP eligible bidders fill scarce supply; clearing price equals marginal winning WTP when oversubscribed.")
     else:
         if zh:
-            lines.append("- **KOL 放大扩散**：基于 SIR 接触衰减模型，结合 KOL 节点杠杆倍数、情绪唤醒系数（极端情绪传播更快）与注意力自然衰减计算每轮新增触达。")
-            lines.append("- **情绪演化**：当事方每轮公关/运营举措直接作用于情绪偏移量（`sentiment_shift`）与传播烈度乘子（`virality_mult`），实时更新整体情绪指数与负面情绪占比。")
+            lines.append("- **千人社交图谱 ABM 建模**：在 Python 中真实构建含幂律 KOL 关注边与小世界好友邻接边的个体网络（每节点独立持有情绪值、敏感度与转发阈值），逐轮沿真实连边结算触达、情绪偏移与二次转发。")
+            lines.append("- **分层混合 AI 决策**：每轮由品牌官方与全部核心 KOL 枢纽节点各自依据当前图谱统计实时决策并输出独立点评，最终触达率、负面占比与扩散峰值均由全部个体节点状态自下而上实时汇总。")
         else:
-            lines.append("- **Diffusion**: SIR-style susceptible-exposed transition scaled by KOL hub factor, emotional arousal, and attention decay.")
-            lines.append("- **Sentiment**: Actor PR/response moves shift sentiment and virality multiplier each round.")
+            lines.append("- **Graph-based ABM diffusion**: Builds an explicit N-node social graph (power-law KOL follow edges + small-world peer edges) where each node carries individual sentiment, sensitivity, and reshare thresholds.")
+            lines.append("- **Hybrid AI decisions**: Each round drives the brand actor and concrete KOL hubs via batched live LLM decisions, aggregating reach, sentiment, and reshares bottom-up across all simulated nodes.")
     lines.append("")
 
     # A4. Full round-by-round table

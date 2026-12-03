@@ -848,7 +848,7 @@ function hydrateSandboxParticipants(baseParticipants, spec, history, kpis, fallb
         },
       });
     }
-    const sampleUsers = Math.min(Math.max(0, pop - kols), 80);
+    const sampleUsers = Math.min(Math.max(0, pop - shownKols), Math.max(0, 1000 - shownKols));
     const userPool = zh ? SANDBOX_USER_PERSONAS_ZH : SANDBOX_USER_PERSONAS_EN;
     const seedSample = Math.min(sampleUsers, Math.max(3, Math.round(sampleUsers * Math.min(0.3, Math.max(0.05, initExp / Math.max(1, pop))))));
     const reachedSample = Math.min(sampleUsers, Math.max(seedSample, Math.round(sampleUsers * Math.max(0.25, Math.min(0.95, finalReach)))));
@@ -1499,5 +1499,8 @@ export const PERSONAL_CSS = `
   .b-ok{background:#16a34a;} .b-out{background:#e0a33a;} .b-fail{background:#c9cdd6;}
   .st-pr-legend{font-size:.72rem; color:var(--st-mut); display:flex; flex-wrap:wrap; align-items:center; gap:.3rem .6rem;}
   .st-pr-legend span{display:inline-block; width:9px; height:9px; border-radius:2px;}
+  .st-agents-more{display:flex; justify-content:center; padding:1rem 0 1.4rem;}
+  .st-agents-more-btn{appearance:none; border:1px solid #d6d3c9; background:var(--st-card,#fff); color:var(--st-ink,#1f2328); border-radius:999px; padding:.5rem 1.2rem; font:inherit; font-size:.8rem; font-weight:500; cursor:pointer; transition:all .15s ease;}
+  .st-agents-more-btn:hover{border-color:var(--st-accent,#2a5bd7); color:var(--st-accent,#2a5bd7); background:rgba(42,91,215,0.04);}
   @media (max-width:520px){ .st-pr-kv, .st-pr-kpis{grid-template-columns:1fr;} }
 `;

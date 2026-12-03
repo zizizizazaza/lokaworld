@@ -502,6 +502,7 @@ export function createStudio(onExit, onProfile) {
     agentCards: 0,                // Populate — agent-persona sample cards streamed in so far
     agentGen: 0,                  // Populate — agents generated so far (ramps 0..target for the progress bar)
     agentFilter: 'all',           // Populate — filter the profile grid by faction/group
+    agentPageLimit: 60,           // Populate — client-side pagination cap for 1,000-node rosters
     discView: 'all',              // Discussion tab — 'all' (overview) | round number (drill into one round's chat)
     reportOpened: false,          // Report becomes a tab only once opened from its card
     demo: false,                  // Live-demo session — composer is replaced by the demo control bar
@@ -3150,6 +3151,7 @@ export function createStudio(onExit, onProfile) {
     state.agentCards = 0;
     state.agentGen = 0;
     state.agentFilter = 'all';
+    state.agentPageLimit = 60;
     state.discView = 'all';
     state.reportOpened = false;
     state.feedStep = 0;
@@ -6864,24 +6866,43 @@ export function createStudio(onExit, onProfile) {
       const description = view.profileDescription || 'The person and the people and organisations around the decision, grouped by role. Each acts round by round; its choices — not its words — move the model\'s assumptions, and each role counts once however many agents it has.';
       const empty = state.phase === 'report' ? 'No individual profiles were recorded for this run.'
         : view.record ? 'Profiles appear when the run record is saved.' : 'Agents appear once the decision model is built.';
-      const shown = view.participantTotal > agents.length && state.agentFilter === 'all' ? `${list.length} of ${view.participantTotal}` : list.length;
+      const shown = view.participantTotal > agents.length && state.agentFilter === 'all'
+        ? `${list.length.toLocaleString()} of ${view.participantTotal.toLocaleString()}`
+        : list.length.toLocaleString();
+      const pageLimit = state.agentPageLimit || 60;
+      const visible = list.slice(0, pageLimit);
+      const remaining = Math.max(0, list.length - visible.length);
+      const moreBtn = remaining > 0 ? `
+        <div class="${NS}-agents-more">
+          <button type="button" class="${NS}-agents-more-btn" data-more-agents="1">
+            Show more (+${Math.min(60, remaining)}) · showing ${visible.length.toLocaleString()} of ${list.length.toLocaleString()}
+          </button>
+        </div>` : '';
       work.innerHTML = workHeaderHtml() + `
         <div class="${NS}-pane">
           <div class="${NS}-pane-hd"><h2>Agents</h2><p>${_esc(description)}</p></div>
           ${stats.length ? miniStatsHtml(stats) : ''}
           ${agents.length ? `<div class="${NS}-pane-sec ${NS}-pane-sec--row"><span>${_esc(view.participantLabel || 'Agents')} · ${shown}</span>${dropdown}</div>` : ''}
           ${agents.length
-            ? `<div class="${NS}-agents ${NS}-agents--pop">${list.map(agentProfileHtml).join('')}</div>`
+            ? `<div class="${NS}-agents ${NS}-agents--pop">${visible.map(agentProfileHtml).join('')}</div>${moreBtn}`
             : `<div class="${NS}-empty">${_esc(empty)}</div>`}
         </div>`;
       wireProgress();
       wireTabs();
+      const moreEl = work.querySelector('[data-more-agents]');
+      if (moreEl) {
+        moreEl.addEventListener('click', () => {
+          state.agentPageLimit = pageLimit + 60;
+          renderWork();
+        });
+      }
       const drop = work.querySelector(`.${NS}-fdrop`);
       if (drop) {
         const btn = drop.querySelector(`.${NS}-fdrop-btn`);
         if (btn) btn.addEventListener('click', (e) => { e.stopPropagation(); drop.classList.toggle('is-open'); });
         drop.querySelectorAll(`.${NS}-fdrop-opt`).forEach((o) => o.addEventListener('click', () => {
           state.agentFilter = o.dataset.val;
+          state.agentPageLimit = 60;
           renderWork();
         }));
       }
@@ -6895,6 +6916,7 @@ export function createStudio(onExit, onProfile) {
     // so the grid can't strand empty behind a stale filter label. (#I)
     if (state.agentFilter !== 'all' && !factions.includes(state.agentFilter)) {
       state.agentFilter = 'all';
+    state.agentPageLimit = 60;
     }
     const list = state.agentFilter === 'all' ? agents : agents.filter((a) => a.faction === state.agentFilter);
     const curLabel = state.agentFilter === 'all' ? 'All groups' : facShort(state.agentFilter);
