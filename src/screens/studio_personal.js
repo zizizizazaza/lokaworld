@@ -534,9 +534,9 @@ const RECORD_PRESENTATION = {
   },
   sandbox: {
     name: 'Sandbox', stages: SANDBOX_STAGES, groupLabel: 'All roles', participantLabel: 'Participants',
-    profileDescription: 'Participants and groups in the sandbox. Their recorded decisions are in Discussion.',
+    profileDescription: 'Core strategic actors alongside sampled individual network hubs, virtual buyers, and audience cohorts from the simulation.',
     activityLabel: 'Recorded decisions by round', activityUnit: 'move',
-    modelDescription: 'See Agents for the participants and Report for the settlement rules.',
+    modelDescription: 'See Agents for the strategic actors and simulated population nodes, and Report for the settlement rules.',
   },
   experiment: {
     name: 'Controlled experiment', stages: EXPERIMENT_STAGES, groupLabel: 'All evaluators', participantLabel: 'Evaluators',
@@ -561,9 +561,9 @@ export function personalRunPresentation(P) {
     return { template, name: 'Personal decision', stages: PERSONAL_STAGES, countLabel };
   }
 
-  const record = P.record || (template === 'sandbox' ? sandboxRecord(P.card?.sandbox, [], [], P.card?.currency) : { participants: [], activity: [] });
+  const record = P.record || (template === 'sandbox' ? sandboxRecord(P.card?.sandbox, [], [], P.card?.currency, D.kpis) : { participants: [], activity: [] });
   const progress = !G.done && G.total != null ? `${G.round ?? 0} / ${G.total}` : null;
-  let total, unit, stats, resultDetail;
+  let total, unit, stats, resultDetail, sandboxTotal;
   switch (template) {
     case 'survey': {
       total = D.overall?.n ?? G.respondents;
@@ -581,12 +581,14 @@ export function personalRunPresentation(P) {
       if (sub === 'market') {
         const demandN = D.kpis?.demand_agents ?? P.card?.sandbox?.market_params?.demand_agents;
         const supplyN = D.kpis?.supply_units ?? P.card?.sandbox?.market_params?.supply_units;
+        sandboxTotal = demandN;
         stats = [[demandN ?? (record.participants.length || undefined), 'virtual buyers'],
           [supplyN, 'supply units'], [progress ?? total, 'rounds'],
           [D.kpis?.llm_ok_rounds ?? G.aiRounds, 'AI rounds']];
       } else if (sub === 'network') {
         const popN = D.kpis?.population ?? P.card?.sandbox?.network_params?.population;
         const kolN = D.kpis?.kol_count ?? P.card?.sandbox?.network_params?.kol_count;
+        sandboxTotal = popN;
         stats = [[popN ?? (record.participants.length || undefined), 'network nodes'],
           [kolN, 'KOL hubs'], [progress ?? total, 'rounds'],
           [D.kpis?.llm_ok_rounds ?? G.aiRounds, 'AI rounds']];
@@ -608,7 +610,7 @@ export function personalRunPresentation(P) {
 
   return {
     ...config, template, record, resultDetail,
-    participantTotal: template === 'sandbox' ? undefined : total,
+    participantTotal: template === 'sandbox' ? sandboxTotal : total,
     activityTotal: template === 'sandbox' ? undefined : total,
     activityLabel: template === 'sandbox' && total != null ? counted(total, 'interactive round') : config.activityLabel,
     countLabel: total == null ? config.name : counted(total, unit),
@@ -657,18 +659,302 @@ function surveyRecord(profiles, answers, results, currency) {
   };
 }
 
-function sandboxRecord(spec, roster, history, fallbackCurrency) {
+const SANDBOX_KOL_ARCHETYPES_ZH = [
+  ['消费评测大V', '垂直品类深度测评博主，擅长拆解产品原料与品控细节'],
+  ['行业财经评论员', '聚焦消费品牌商业模式与公关应对的专栏作者'],
+  ['维权曝光博主', '高互动消费者权益监督账号，对售后与致歉诚意极度敏感'],
+  ['热点追踪自媒体', '泛娱乐与社会热点快讯大号，擅长二次剪辑与话题放大'],
+  ['生活方式达人', '中产家庭生活与好物分享博主，粉丝粘性高、口碑转化强'],
+  ['品质成分党KOL', '专注检测报告与成分科普的技术流博主，观点具强背书力'],
+  ['渠道供应链观察员', '熟悉线下经销与电商渠道动态的行业内部观察账号'],
+  ['社群团购主理人', '覆盖多个高活跃消费社群的团长型节点，直接影响复购'],
+  ['职场与商业观察者', '关注企业治理与危机公关复盘的知乎/公众号长文作者'],
+  ['短视频剧情博主', '以情景吐槽见长的泛流量创作者，易触发下沉市场二次裂变'],
+];
+
+const SANDBOX_KOL_ARCHETYPES_EN = [
+  ['Consumer Reviewer', 'Deep-dive product tester scrutinizing quality and supply-chain claims'],
+  ['Industry Columnist', 'Covers brand strategy, crisis playbook execution, and market trust'],
+  ['Watchdog Creator', 'High-engagement consumer advocate focused on accountability and remedies'],
+  ['Viral News Curator', 'Fast-moving social aggregator driving cross-platform repost waves'],
+  ['Lifestyle Creator', 'High-trust everyday creator whose audience responds to peer sentiment'],
+  ['Technical Analyst', 'Fact-checks test reports and official statements with high credibility'],
+  ['Channel Insider', 'Tracks retail, distributor, and marketplace reactions on the ground'],
+  ['Community Organizer', 'Leads high-intent buyer groups where churn spreads rapidly'],
+  ['Brand Strategist', 'Dissects corporate apologies and reputation recovery timelines'],
+  ['Short-Form Commentator', 'Turns breaking brand news into high-share commentary clips'],
+];
+
+const SANDBOX_USER_PERSONAS_ZH = [
+  ['高频社交活跃用户', '习惯第一时间转发热点并在评论区表态的活跃节点'],
+  ['品牌历史复购老客', '曾多次购买该品牌产品，对官方后续补偿方案高度关注'],
+  ['理性核实型读者', '会对比多方信源与官方公告，待事实明朗后再决定立场'],
+  ['价格敏感观望客', '更关注竞品替代与性价比，负面舆情易触发转向竞品'],
+  ['社群讨论转发者', '常把热门话题转发至微信群/朋友圈，推动圈层二次扩散'],
+  ['泛流量围观路人', '受头部 KOL 推送触达，情绪易随主流舆论风向波动'],
+];
+
+const SANDBOX_USER_PERSONAS_EN = [
+  ['High-Frequency Sharer', 'Quickly amplifies trending posts and shapes comment-section tone'],
+  ['Repeat Brand Customer', 'Existing buyer watching official remedies and apology sincerity'],
+  ['Fact-Checking Reader', 'Cross-checks official statements before committing to a stance'],
+  ['Price-Sensitive Switcher', 'Open to switching to rivals if trust erodes further'],
+  ['Private-Group Forwarder', 'Shares viral threads into peer chats, fueling second-wave reach'],
+  ['Casual Feed Bystander', 'Exposed via KOL feeds; sentiment tracks prevailing consensus'],
+];
+
+const SANDBOX_GAME_COHORTS_ZH = [
+  ['价格敏感型客群', '对补贴和券后价高度敏感，哪家到手价低即立刻切换平台', '高弹性 · 占比 ~28%'],
+  ['高频刚需通勤/上班族', '工作日稳定下单，看重配送履约时效与基础价格带平衡', '中弹性 · 占比 ~24%'],
+  ['平台会员忠诚老客', '已购年卡/省钱包，存在一定迁移门槛，除非价差持续扩大', '低弹性 · 占比 ~18%'],
+  ['补贴驱动薅羊毛群体', '仅在大幅补贴期活跃下单，停补后迅速流失回流', '极高弹性 · 占比 ~14%'],
+  ['品质与服务优先客群', '关注商家供给质量与售后体验，对小幅涨价容忍度较高', '低弹性 · 占比 ~10%'],
+  ['多平台比价摇摆客', '下单前必比价，对每轮调价与限时券动作反应最迅速', '高弹性 · 占比 ~6%'],
+];
+
+const SANDBOX_GAME_COHORTS_EN = [
+  ['Price-Sensitive Switchers', 'Immediately migrates to whichever competitor offers the lowest net price', 'High elasticity · ~28%'],
+  ['High-Frequency Commuters', 'Orders reliably each cycle; balances fulfillment speed with fair pricing', 'Medium elasticity · ~24%'],
+  ['Loyalty-Pass Subscribers', 'Anchored by existing memberships unless price gap persists across rounds', 'Low elasticity · ~18%'],
+  ['Subsidy-Driven Hunters', 'Spikes order volume during heavy promos and churns once subsidies end', 'Very high elasticity · ~14%'],
+  ['Quality-First Customers', 'Prioritizes selection and reliability; tolerates modest price increases', 'Low elasticity · ~10%'],
+  ['Multi-App Comparison Shoppers', 'Compares net checkout price every round and reacts fastest to cuts', 'High elasticity · ~6%'],
+];
+
+function seededUnit(seed, i) {
+  const x = Math.sin((seed + 1) * 12.9898 + (i + 1) * 78.233) * 43758.5453;
+  return x - Math.floor(x);
+}
+
+function hashSeed(text) {
+  let h = 2166136261;
+  const s = String(text || 'sandbox');
+  for (let i = 0; i < s.length; i += 1) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return Math.abs(h % 99991);
+}
+
+function fmtReachCompact(n, zh) {
+  if (zh) return n >= 10000 ? `${(n / 10000).toFixed(1)}万粉丝` : `${n.toLocaleString()}粉丝`;
+  return n >= 1000 ? `${(n / 1000).toFixed(1)}K reach` : `${n.toLocaleString()} reach`;
+}
+
+function hydrateSandboxParticipants(baseParticipants, spec, history, kpis, fallbackCurrency) {
+  const list = (baseParticipants || []).map((p) => ({
+    ...p,
+    is_core: Boolean(p.is_core || p.recordProfile?.is_core || String(p.id || '').startsWith('sandbox:')),
+  }));
+  const submode = spec?.submode || (kpis?.population != null ? 'network' : kpis?.demand_agents != null ? 'market' : 'game');
+  const actorCount = spec?.actors?.length || 0;
+  // Already populated by upgraded backend roster → preserve verbatim (just keep is_core flag).
+  if (list.length > Math.max(5, actorCount)) return list;
+
+  const currency = spec?.currency || fallbackCurrency || 'CNY';
+  const zh = /[\u4e00-\u9fff]/.test(`${spec?.title || ''} ${list.map((p) => `${p.name || ''} ${p.bio || ''}`).join(' ')}`);
+  const finalMetrics = (Array.isArray(history) && history.length ? history[history.length - 1]?.metrics : null) || {};
+  const seed = hashSeed(`${spec?.title || ''}|${submode}|${kpis?.population || kpis?.demand_agents || list.length}`);
+
+  const pop = Number(kpis?.population ?? spec?.network_params?.population ?? 0);
+  const kols = Number(kpis?.kol_count ?? spec?.network_params?.kol_count ?? 0);
+  const initExp = Number(spec?.network_params?.initial_exposed ?? Math.round(pop * 0.03));
+  const demandN = Number(kpis?.demand_agents ?? spec?.market_params?.demand_agents ?? 0);
+  const supplyN = Number(kpis?.supply_units ?? spec?.market_params?.supply_units ?? 0);
+  const basePrice = Number(spec?.market_params?.base_price ?? kpis?.final_clearing_price ?? 100);
+  const finalClear = Number(finalMetrics.clearing_price ?? kpis?.final_clearing_price ?? basePrice);
+
+  const coreGroup = submode === 'game'
+    ? (zh ? '核心博弈方' : 'Strategic Competitors')
+    : (zh ? '核心策略阵营' : 'Strategic Factions');
+
+  const out = list.map((p, idx) => {
+    const existingTags = p.recordProfile?.tags?.length ? p.recordProfile.tags : [];
+    let extraTags = existingTags;
+    if (!extraTags.length) {
+      if (submode === 'network') {
+        const scope = idx === 0 ? (zh ? '官方应对中枢' : 'Official response hub')
+          : idx === 1 && kols > 0 ? (zh ? `代表 ${kols} 个核心 KOL` : `Represents ${kols} KOL hubs`)
+            : pop > 0 ? (zh ? `覆盖 ${pop.toLocaleString()} 人网络` : `Covers ${pop.toLocaleString()} nodes`)
+              : (zh ? '决策阵营' : 'Faction');
+        extraTags = [scope, zh ? 'AI 实时决策' : 'Live AI actor'];
+      } else if (submode === 'market') {
+        const scope = idx === 0 && supplyN > 0 ? (zh ? `供给池 ${supplyN.toLocaleString()} 单位` : `Supply ${supplyN.toLocaleString()} units`)
+          : demandN > 0 ? (zh ? `需求池 ${demandN.toLocaleString()} 买家` : `Demand ${demandN.toLocaleString()} buyers`)
+            : (zh ? '市场主体' : 'Market actor');
+        extraTags = [scope, zh ? 'AI 实时决策' : 'Live AI actor'];
+      }
+    }
+    const cleanType = (!p.type || /Sandbox participant/i.test(p.type))
+      ? (submode === 'game' ? (zh ? '战略竞争方' : 'Strategic Competitor') : (zh ? '核心决策方' : 'Strategic Actor'))
+      : p.type;
+    return {
+      ...p,
+      is_core: true,
+      type: cleanType,
+      faction: p.faction || coreGroup,
+      recordProfile: {
+        ...(p.recordProfile || {}),
+        is_core: true,
+        tags: extraTags,
+        bioTitle: p.recordProfile?.bioTitle || (zh ? '场景策略角色' : 'Scenario role'),
+      },
+    };
+  });
+
+  if (submode === 'network' && (kols > 0 || pop > 0)) {
+    const finalSent = Number(finalMetrics.sentiment ?? kpis?.final_sentiment ?? spec?.network_params?.initial_sentiment ?? -0.2);
+    const finalReach = Number(finalMetrics.reach_rate ?? kpis?.final_reach_rate ?? 0.75);
+    const kolPool = zh ? SANDBOX_KOL_ARCHETYPES_ZH : SANDBOX_KOL_ARCHETYPES_EN;
+    const kolGroup = zh ? '核心 KOL 节点' : 'Core KOL Hubs';
+    const shownKols = Math.min(kols, 30);
+    for (let i = 1; i <= shownKols; i += 1) {
+      const [archName, archDesc] = kolPool[(i - 1) % kolPool.length];
+      const u1 = seededUnit(seed, i * 3);
+      const u2 = seededUnit(seed, i * 7 + 11);
+      const baseFans = Math.max(5000, Math.round((380000 / (i ** 0.62)) * Math.max(0.4, Math.min(2.5, (pop || 1000) / 1000)) * (0.85 + 0.33 * u1)));
+      const reachLbl = fmtReachCompact(baseFans, zh);
+      const tierLbl = i <= Math.max(3, Math.floor(kols / 5))
+        ? (zh ? '头部枢纽' : 'Top Hub')
+        : i <= Math.max(8, Math.floor((kols * 3) / 5))
+          ? (zh ? '腰部放大节点' : 'Mid-Tier Amplifier')
+          : (zh ? '垂类意见节点' : 'Niche Voice');
+      let stance;
+      if (finalSent < -0.15) {
+        stance = u2 < 0.55 ? (zh ? '质疑转发' : 'Critical amplification')
+          : u2 < 0.85 ? (zh ? '要求官方整改' : 'Demanding remedy') : (zh ? '理性观望' : 'Cautious watch');
+      } else if (finalSent < 0.1) {
+        stance = u2 < 0.5 ? (zh ? '审慎评估' : 'Cautious review')
+          : u2 < 0.8 ? (zh ? '追问细节' : 'Probing details') : (zh ? '认可诚意' : 'Accepting apology');
+      } else {
+        stance = u2 < 0.6 ? (zh ? '正向背书' : 'Positive endorsement')
+          : u2 < 0.88 ? (zh ? '二次口碑扩散' : 'Organic boost') : (zh ? '理性点评' : 'Balanced take');
+      }
+      const num = String(i).padStart(2, '0');
+      out.push({
+        id: `kol:${i}`,
+        name: `${archName} #${num}`,
+        type: zh ? '核心 KOL' : 'KOL Hub',
+        faction: kolGroup,
+        bio: zh ? `${archDesc}（${tierLbl}，影响半径约 ${reachLbl}）。` : `${archDesc} (${tierLbl}, ~${reachLbl}).`,
+        recordProfile: {
+          fields: [
+            [zh ? '枢纽层级' : 'Hub tier', tierLbl],
+            [zh ? '估算触达半径' : 'Estimated reach', reachLbl],
+            [zh ? '末轮舆论倾向' : 'Final stance', stance],
+          ],
+          tags: [tierLbl, reachLbl, stance],
+          bioTitle: zh ? '核心 KOL 节点画像' : 'KOL hub profile',
+        },
+      });
+    }
+    const sampleUsers = Math.min(Math.max(0, pop - kols), 80);
+    const userPool = zh ? SANDBOX_USER_PERSONAS_ZH : SANDBOX_USER_PERSONAS_EN;
+    const seedSample = Math.min(sampleUsers, Math.max(3, Math.round(sampleUsers * Math.min(0.3, Math.max(0.05, initExp / Math.max(1, pop))))));
+    const reachedSample = Math.min(sampleUsers, Math.max(seedSample, Math.round(sampleUsers * Math.max(0.25, Math.min(0.95, finalReach)))));
+    for (let i = 1; i <= sampleUsers; i += 1) {
+      const [pname, pdesc] = userPool[(i - 1) % userPool.length];
+      let waveGroup, waveTag;
+      if (i <= seedSample) {
+        waveGroup = zh ? '首批触达节点' : 'Seed Exposed';
+        waveTag = zh ? '第 1 波触达' : 'Wave 1 · Seed';
+      } else if (i <= reachedSample) {
+        waveGroup = zh ? '二次扩散受众' : 'Secondary Reach';
+        waveTag = zh ? 'KOL 联动触达' : 'KOL-driven reach';
+      } else {
+        waveGroup = zh ? '潜伏观望节点' : 'Unexposed / Quiet';
+        waveTag = zh ? '未触达/静默' : 'Quiet / Unexposed';
+      }
+      const num = String(i).padStart(3, '0');
+      out.push({
+        id: `node:${i}`,
+        name: `${pname} #${num}`,
+        type: zh ? '网络节点' : 'Network Node',
+        faction: waveGroup,
+        bio: zh ? `${pdesc}；在 ${pop.toLocaleString()} 人社交网络中属于「${waveGroup}」。`
+          : `${pdesc}; classified under ${waveGroup} in the ${pop.toLocaleString()}-node graph.`,
+        recordProfile: {
+          fields: [
+            [zh ? '传播波次' : 'Diffusion wave', waveGroup],
+            [zh ? '触达标签' : 'Exposure state', waveTag],
+          ],
+          tags: [waveTag, pname],
+          bioTitle: zh ? '社交网络受众节点' : 'Network audience node',
+        },
+      });
+    }
+  } else if (submode === 'market' && demandN > 0) {
+    const shown = Math.min(demandN, 120);
+    for (let i = 1; i <= shown; i += 1) {
+      const urg = seededUnit(seed, i * 5) < 0.30;
+      const uWtp = seededUnit(seed, i * 11 + 3);
+      const wtp = Math.round(basePrice * (urg ? 1.15 + 0.60 * uWtp : 0.60 + 0.60 * uWtp) * 100) / 100;
+      const matched = finalClear > 0 && wtp >= finalClear;
+      const tier = urg ? (zh ? '高紧迫度买家' : 'High-urgency bidder') : (zh ? '价格敏感买家' : 'Price-sensitive bidder');
+      const statusTag = matched ? (zh ? '已出清成交' : 'Cleared / Matched') : (zh ? '高于预算观望' : 'Priced out / Waiting');
+      const wtpS = fmtMoney(wtp, currency);
+      const num = String(i).padStart(3, '0');
+      out.push({
+        id: `buyer:${i}`,
+        name: zh ? `${urg ? '高急迫买家' : '理性竞价买家'} #${num}` : `${urg ? 'Urgent' : 'Value'} Bidder #${num}`,
+        type: zh ? '虚拟买家' : 'Virtual Bidder',
+        faction: tier,
+        bio: zh ? `${tier}，最高心理保留价 ${wtpS}；面对末轮出清价 ${fmtMoney(finalClear, currency)} 处于「${statusTag}」状态。`
+          : `${tier} with reservation price ${wtpS}; ${statusTag.toLowerCase()} at final clearing price ${fmtMoney(finalClear, currency)}.`,
+        recordProfile: {
+          fields: [
+            [zh ? '心理保留价 (WTP)' : 'Reservation price', wtpS],
+            [zh ? '买家梯队' : 'Bidder tier', tier],
+            [zh ? '末轮撮合状态' : 'Final status', statusTag],
+          ],
+          tags: [zh ? `保留价 ${wtpS}` : `WTP ${wtpS}`, statusTag],
+          bioTitle: zh ? '虚拟买家画像' : 'Bidder profile',
+        },
+      });
+    }
+  } else if (submode === 'game') {
+    const cohorts = zh ? SANDBOX_GAME_COHORTS_ZH : SANDBOX_GAME_COHORTS_EN;
+    const cohortGroup = zh ? '市场消费分层' : 'Demand Cohorts';
+    cohorts.forEach(([cname, cbio, celast], idx) => {
+      out.push({
+        id: `cohort:${idx + 1}`,
+        name: cname,
+        type: zh ? '消费客群' : 'Demand Cohort',
+        faction: cohortGroup,
+        bio: cbio,
+        recordProfile: {
+          fields: [[zh ? '价格弹性与占比' : 'Elasticity & weight', celast]],
+          tags: [celast, zh ? '需求响应层' : 'Demand response'],
+          bioTitle: zh ? '消费分层画像' : 'Demand cohort',
+        },
+      });
+    });
+  }
+  return out;
+}
+
+function sandboxRecord(spec, roster, history, fallbackCurrency, kpis = null) {
   const currency = spec?.currency || fallbackCurrency;
   const submode = spec?.submode;
-  const participants = (spec?.actors?.length ? spec.actors : roster).map((actor) => {
+  const base = (roster?.length > (spec?.actors?.length || 0) ? roster : (spec?.actors?.length ? spec.actors : roster)).map((actor) => {
     const fields = submode === 'game' ? [
       ['Starting price', actor.initial_price == null ? '' : fmtMoney(actor.initial_price, currency)],
       ['Initial share', actor.initial_share == null ? '' : fmtPct(actor.initial_share)],
       ['Cash reserve', actor.cash_reserve == null ? '' : fmtMoney(actor.cash_reserve, currency)],
-    ].filter(([, value]) => value) : [];
-    return { id: `sandbox:${actor.id}`, name: actor.name, type: 'Sandbox participant', bio: actor.role,
-      recordProfile: { fields, tags: fields.map(([label, value]) => `${label} ${value}`), bioTitle: 'Scenario role' } };
+    ].filter(([, value]) => value) : (actor.record_profile?.fields || []);
+    const rawId = String(actor.id || '');
+    const id = rawId.includes(':') ? rawId : `sandbox:${rawId}`;
+    return {
+      id,
+      name: actor.name,
+      type: actor.type || 'Sandbox participant',
+      faction: actor.group || '',
+      bio: actor.role,
+      is_core: Boolean(actor.record_profile?.is_core || id.startsWith('sandbox:')),
+      recordProfile: actor.record_profile || { fields, tags: fields.map(([label, value]) => `${label} ${value}`), bioTitle: 'Scenario role' },
+    };
   });
+  const participants = hydrateSandboxParticipants(base, spec, history, kpis, currency);
   const byId = new Map(participants.map((actor) => [actor.id, actor]));
   const rounds = history.filter((entry) => entry.round > 0);
   const activity = rounds.flatMap((entry) => (entry.moves || []).map((move) => ({
@@ -1068,10 +1354,21 @@ export function personalFromBundle(decision) {
     agents.aiRounds = ag?.stats?.llm_ok;
   }
   if (ag?.record_version === 2) {
-    const participants = ag.roster.map((agent) => ({
+    let participants = ag.roster.map((agent) => ({
       id: agent.id, name: agent.name, type: agent.type, bio: agent.role,
-      faction: agent.group, recordProfile: agent.record_profile,
+      faction: agent.group,
+      is_core: Boolean(agent.record_profile?.is_core),
+      recordProfile: agent.record_profile,
     }));
+    if (template === 'sandbox') {
+      participants = hydrateSandboxParticipants(
+        participants,
+        r.spec || a?.plan?.spec || card?.sandbox,
+        ag?.history?.length ? ag.history : r.history || [],
+        r.kpis || dec?.kpis,
+        dec?.currency || card?.currency,
+      );
+    }
     const discussion = scenarioDiscussion({ participants }, ag, template, r.submode, dec?.currency || card?.currency);
     if (['survey', 'sandbox', 'experiment'].includes(template)) {
       personal.record = { participants, activity: discussion, discussion, storylineCount: agents.storylines };
@@ -1082,7 +1379,7 @@ export function personalFromBundle(decision) {
     personal.record = surveyRecord(a?.plan?.respondents || [], ag?.responses || [], r, dec?.currency || card?.currency);
   } else if (template === 'sandbox') {
     personal.record = sandboxRecord(r.spec || a?.plan?.spec || card?.sandbox, ag?.roster || [],
-      ag?.history?.length ? ag.history : r.history || [], dec?.currency || card?.currency);
+      ag?.history?.length ? ag.history : r.history || [], dec?.currency || card?.currency, r.kpis || dec?.kpis);
   } else if (template === 'experiment') {
     personal.record = experimentRecord(a?.plan, ag, r.spec || a?.plan?.spec || card?.experiment);
   }

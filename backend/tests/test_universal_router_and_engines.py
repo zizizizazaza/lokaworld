@@ -294,3 +294,30 @@ def test_experiment_ranks_each_stage_separately_and_keeps_ties():
     assert ee._stage_ranking(rows, 1, True) == "白底图、场景图的比率均为 16.67%，并列。"
     assert ee._stage_ranking(rows, 2, True) == "最高组为 白底图（7.41%），最低组为 场景图（3.70%）。"
 
+
+def test_sandbox_rosters_expose_rich_kol_buyer_and_cohort_nodes():
+    cases = [
+        ("network", "模拟一条消费品公关危机在1000人社交网络里由20个核心KOL转发扩散，6天后触达率和负面情绪如何演化？", "kol:", "node:"),
+        ("market", "模拟100套房和200名买家竞价拍卖，跑6轮看出清价格和未满足需求", "buyer:", None),
+        ("game", "模拟两家外卖平台打补贴价格战，每轮各自决定降价或观望，6轮后份额和利润怎么变？", "cohort:", None),
+    ]
+    for sub, q, expected_prefix, extra_prefix in cases:
+        intake = p2.resolve_intake(q, card=None, complete_fn=None)
+        assert intake["sandbox"]["submode"] == sub
+        info = p2.build_inputs(q, intake, world={})
+        rec = p2.run_agent_layer(q, intake, {}, info, complete_fn=None)
+        roster = rec["roster"]
+        assert len(roster) >= 8, f"{sub} should expose rich nodes beyond bare strategic actors"
+        assert all(m.get("group") for m in roster), f"{sub} every participant needs a group for role filter"
+        assert all(m.get("type") != "Sandbox participant" for m in roster)
+        core = [m for m in roster if m["id"].startswith("sandbox:")]
+        assert core and all(m["record_profile"].get("is_core") is True for m in core)
+        assert any(m["id"].startswith(expected_prefix) for m in roster)
+        if extra_prefix:
+            assert any(m["id"].startswith(extra_prefix) for m in roster)
+        if sub == "network":
+            kol_names = [m["name"] for m in roster if m["id"].startswith("kol:")]
+            assert len(kol_names) == intake["sandbox"]["network_params"]["kol_count"]
+            assert len(set(kol_names)) == len(kol_names)
+
+
