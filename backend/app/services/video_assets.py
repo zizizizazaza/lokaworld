@@ -1139,6 +1139,7 @@ def hydrate_storyboard_assets(
 
     sb["_assets_summary"] = {
         "snapshots_loaded": snapshots_attached,
+        "snapshot_source": snapshots.get("source") or "none",
         "concepts_loaded": concepts_loaded,
         "photos_loaded": photos_loaded,
         "props_loaded": props_generated,

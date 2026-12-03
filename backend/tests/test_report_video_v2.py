@@ -357,11 +357,25 @@ def test_v3_vertical_916_chrome_and_product_snapshots(tmp_path: Path):
         [("", "<div>S0</div>", "function buildScene_0(){}"), ("", "<div>S1</div>", "function buildScene_1(){}")],
     )
     assert "width: 720px;" in html_916 and "height: 1280px;" in html_916
-    assert "bottom: 270px;" in html_916
+    assert "bottom: 155px;" in html_916
     assert "d-seg-rail" in html_916
     assert "__renderHighlightedCaption" in html_916
     assert "LIVE LOKA WORLD · AGENTS" in html_916
     assert "200 agents" in html_916
+
+    # 3. Regression: [[exhibit]] JSON arrays must NEVER leak into fallback discussion quotes
+    from video_snapshots import _extract_discussion_posts_for_snapshot
+
+    json_leak_dir = tmp_path / "leak_test"
+    json_leak_dir.mkdir()
+    (json_leak_dir / "05c_report.md").write_text(
+        '# Report\n[[exhibit]]\n{"title": "Trend", "values": [2.5, 7.8, 17.2, 37.2, 56.0, 75.0, 86.9]}\n[[/exhibit]]\n\n'
+        '受访者原话：“我觉得这个价格太高了，根本不会买单。”\n',
+        encoding="utf-8",
+    )
+    posts = _extract_discussion_posts_for_snapshot(json_leak_dir)
+    assert posts and all("[" not in p["quote"] for p in posts)
+    assert any("根本不会买单" in p["quote"] for p in posts)
 
 
 
