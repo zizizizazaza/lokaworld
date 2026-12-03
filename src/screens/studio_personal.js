@@ -779,7 +779,8 @@ function hydrateSandboxParticipants(baseParticipants, spec, history, kpis, fallb
               : (zh ? '决策阵营' : 'Faction');
         extraTags = [scope, zh ? 'AI 实时决策' : 'Live AI actor'];
       } else if (submode === 'market') {
-        const scope = idx === 0 && supplyN > 0 ? (zh ? `供给池 ${supplyN.toLocaleString()} 单位` : `Supply ${supplyN.toLocaleString()} units`)
+        const isSupply = /(供给|卖方|开发商|平台|调度|主办|房东|运营商|supply|seller|platform|operator|host)/i.test(`${p.name || ''} ${p.bio || ''}`);
+        const scope = isSupply && supplyN > 0 ? (zh ? `供给池 ${supplyN.toLocaleString()} 单位` : `Supply ${supplyN.toLocaleString()} units`)
           : demandN > 0 ? (zh ? `需求池 ${demandN.toLocaleString()} 买家` : `Demand ${demandN.toLocaleString()} buyers`)
             : (zh ? '市场主体' : 'Market actor');
         extraTags = [scope, zh ? 'AI 实时决策' : 'Live AI actor'];
