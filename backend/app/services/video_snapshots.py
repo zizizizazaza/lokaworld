@@ -497,18 +497,22 @@ def _get_or_mint_share_url(project_id: str) -> Optional[str]:
     return f"{base}/?share={token}#studio?project={project_id}"
 
 
-def _capture_live_studio_snapshots(project_id: str, cache_dir: Path) -> Dict[str, str]:
+def _capture_live_studio_snapshots(project_id: str, cache_dir: Path) -> Tuple[Dict[str, str], bool]:
     """
     Open the REAL Loka World Studio frontend via its read-only share link in
     headless Chromium, click the real `Agents`, `Discussion`, and `Report` tabs,
-    and capture pixel-identical screenshots of `#st-work` (matching the live UI
-    with cartoon avatars, role pills, threaded discussion, and real charts).
+    and capture tight-cropped, pixel-identical screenshots of `#st-work`.
+    Returns `(captured_dict, skip_sparse_agents)` where `skip_sparse_agents=True`
+    when the project is a Macro Sandbox with <=5 participant summary cards (so the
+    video uses a high-impact animated network/node visual instead of an awkward
+    "Participants · 3" card that contradicts "1,000 network nodes").
     """
     captured: Dict[str, str] = {}
+    skip_sparse_agents = False
     if not project_id or not str(project_id).startswith("proj_"):
-        return captured
+        return captured, skip_sparse_agents
 
-    # Return cached live screenshots if all 3 already exist
+    # Return cached live screenshots if already captured (v5 tight-cropped + sparse-agents gate)
     tabs = ("agents", "discussion", "report")
     # Real Loka World Studio uses data-tab="population" for Agents and data-tab="record" for Discussion
     tab_selectors = {
@@ -516,21 +520,27 @@ def _capture_live_studio_snapshots(project_id: str, cache_dir: Path) -> Dict[str
         "discussion": '#st-work .st-tab[data-tab="record"], #st-work .st-tab[data-tab="discussion"]',
         "report": '#st-work .st-tab[data-tab="report"]',
     }
+    sparse_marker = cache_dir / "snap_live_v5_sparse_agents.flag"
+    if sparse_marker.exists():
+        skip_sparse_agents = True
     for t in tabs:
-        p = cache_dir / f"snap_live_v4_{t}.png"
+        if t == "agents" and skip_sparse_agents:
+            continue
+        p = cache_dir / f"snap_live_v5_{t}.png"
         if p.exists() and p.stat().st_size > 8000:
             captured[t] = "data:image/png;base64," + base64.b64encode(p.read_bytes()).decode("ascii")
-    if len(captured) == len(tabs):
-        return captured
+    expected_tabs = ("discussion", "report") if skip_sparse_agents else tabs
+    if all(t in captured for t in expected_tabs):
+        return captured, skip_sparse_agents
 
     share_url = _get_or_mint_share_url(project_id)
     if not share_url:
-        return captured
+        return captured, skip_sparse_agents
 
     try:
         from playwright.sync_api import sync_playwright
     except ImportError:
-        return captured
+        return captured, skip_sparse_agents
 
     try:
         with sync_playwright() as p:
@@ -552,13 +562,33 @@ def _capture_live_studio_snapshots(project_id: str, cache_dir: Path) -> Dict[str
 
             work = page.locator("#st-work").first
             for tab in tabs:
-                if tab in captured:
+                if tab in captured or (tab == "agents" and skip_sparse_agents):
                     continue
                 tab_btn = page.locator(tab_selectors[tab]).first
                 if tab_btn.count() == 0:
                     continue
                 tab_btn.click(timeout=4000)
                 page.wait_for_timeout(1600)
+
+                # Guard: Macro Sandbox only shows 2-5 group cards ("Participants · 3" / "Sandbox participant").
+                # Never show a sparse 3-card screenshot when the narration talks about 1,000 nodes / 20 KOLs!
+                if tab == "agents":
+                    is_sparse = page.evaluate("""() => {
+                        const w = document.querySelector('#st-work');
+                        if (!w) return false;
+                        const txt = w.innerText || '';
+                        if (/Sandbox participant/i.test(txt)) return true;
+                        const m = txt.match(/(?:Participants|Agents)\\s*[·:：]\\s*(\\d+)/i);
+                        if (m && parseInt(m[1], 10) < 6) return true;
+                        return false;
+                    }""")
+                    if is_sparse:
+                        skip_sparse_agents = True
+                        try:
+                            sparse_marker.write_text("1", encoding="utf-8")
+                        except Exception:
+                            pass
+                        continue
 
                 # For Report tab, scroll gently to the first real visual chart / comparison exhibit
                 if tab == "report":
@@ -570,29 +600,53 @@ def _capture_live_studio_snapshots(project_id: str, cache_dir: Path) -> Dict[str
                     }""")
                     page.wait_for_timeout(600)
 
-                raw = work.screenshot(type="png")
+                # Tight-crop height to actual rendered content bottom inside #st-work (zero empty bottom void!)
+                clip = page.evaluate("""() => {
+                    const w = document.querySelector('#st-work');
+                    if (!w) return null;
+                    const wr = w.getBoundingClientRect();
+                    if (wr.width < 100 || wr.height < 100) return null;
+                    let maxBottom = wr.top + 280;
+                    const nodes = w.querySelectorAll('div, section, article, table, canvas, svg, li');
+                    for (const n of nodes) {
+                        if (n === w) continue;
+                        const st = getComputedStyle(n);
+                        if (st.display === 'none' || st.visibility === 'hidden' || parseFloat(st.opacity) < 0.1) continue;
+                        const r = n.getBoundingClientRect();
+                        if (r.height < 8 || r.width < 20) continue;
+                        // Ignore full-height empty scroll wrappers that simply match #st-work height
+                        if (r.height >= wr.height - 24 && n.scrollHeight <= n.clientHeight + 4) continue;
+                        if (r.bottom <= wr.bottom + 2 && r.bottom > maxBottom) {
+                            maxBottom = r.bottom;
+                        }
+                    }
+                    const h = Math.min(wr.height, Math.max(300, maxBottom - wr.top + 32));
+                    return { x: Math.max(0, wr.left), y: Math.max(0, wr.top), width: wr.width, height: h };
+                }""")
+                raw = page.screenshot(type="png", clip=clip) if clip else work.screenshot(type="png")
                 if raw and len(raw) > 8000:
-                    png_p = cache_dir / f"snap_live_v4_{tab}.png"
+                    png_p = cache_dir / f"snap_live_v5_{tab}.png"
                     png_p.write_bytes(raw)
                     captured[tab] = "data:image/png;base64," + base64.b64encode(raw).decode("ascii")
             browser.close()
     except Exception as e:
         logger.warning(f"video_snapshots: live Studio capture failed for {project_id} ({share_url[:50]}...): {e}")
 
-    return captured
+    return captured, skip_sparse_agents
 
 
 # ────────────────────────────────────────────── Public API ──
 
 def capture_product_snapshots(project_dir: Path, project_id: Optional[str] = None) -> Dict[str, Any]:
     """
-    Generate & cache 3 authentic Loka World product UI evidence PNGs
+    Generate & cache authentic Loka World product UI evidence PNGs
     (`agents`, `report`, `discussion`).
     1. FIRST captures the REAL live Loka World Studio UI (`#st-work`) via Playwright
-       using the project's read-only share URL — 100% pixel-identical to the live app!
+       using the project's read-only share URL — tight-cropped with zero bottom void!
+       Automatically omits `agents` screenshot for Macro Sandbox runs (<6 cards) so
+       the video renders a dynamic network/node animation instead of "Participants · 3".
     2. Falls back cleanly per-tab to local data-driven HTML snapshots only if the
        live frontend is unreachable (e.g. offline/unit tests).
-    Returns `{"agents": data_uri, "report": data_uri, "discussion": data_uri, "agent_count": int, "source": str}`.
     """
     cache_dir = project_dir / "_video_assets"
     cache_dir.mkdir(parents=True, exist_ok=True)
@@ -603,14 +657,15 @@ def capture_product_snapshots(project_dir: Path, project_id: Optional[str] = Non
     out["agent_count"] = total_count
 
     # Step 1: Try capturing the REAL live Loka World Studio UI tabs first!
+    skip_sparse_agents = False
     if pid:
-        live = _capture_live_studio_snapshots(pid, cache_dir)
+        live, skip_sparse_agents = _capture_live_studio_snapshots(pid, cache_dir)
         for k, uri in live.items():
             if uri:
                 out[k] = uri
-        if live:
+        if live or skip_sparse_agents:
             out["source"] = "live_studio"
-        if out["agents"] and out["report"] and out["discussion"]:
+        if (out["agents"] or skip_sparse_agents) and out["report"] and out["discussion"]:
             return out
 
     # Step 2: Offline / missing-tab fallback using real local project artifacts
@@ -618,7 +673,7 @@ def capture_product_snapshots(project_dir: Path, project_id: Optional[str] = Non
     quotes = _extract_discussion_posts_for_snapshot(project_dir, limit=4)
 
     specs: Dict[str, str] = {}
-    if not out["agents"] and agents:
+    if not out["agents"] and not skip_sparse_agents and len(agents) >= 6:
         specs["agents"] = _build_agents_snapshot_html(agents, total_count)
     if not out["report"]:
         specs["report"] = _build_report_snapshot_html(title, exhibits, rows)
