@@ -168,20 +168,38 @@ def init_logging_for_simulation(simulation_dir: str):
 
 from action_logger import SimulationLogManager, PlatformActionLogger
 
-# Compatibility shim: camel-ai 0.2.78 imports `from mcp.server import FastMCP`,
-# whereas newer `mcp` releases only expose `FastMCP` under `mcp.server.fastmcp`
-# (or omit it from `mcp.server.__init__`). Patch before importing camel/oasis.
+# Compatibility shim: camel-ai 0.2.78 expects mcp 1.x (`mcp.server.FastMCP` and
+# `mcp.server.fastmcp.FastMCP`), whereas mcp 2.x renamed `FastMCP` to
+# `mcp.server.mcpserver.MCPServer` and removed `mcp.server.fastmcp`. Alias both
+# before importing camel/oasis so OASIS works on both mcp 1.x and mcp 2.x.
 try:
+    import types as _types
     import mcp.server as _mcp_server
-    if not hasattr(_mcp_server, "FastMCP"):
+    _fastmcp_cls = getattr(_mcp_server, "FastMCP", None)
+    _ctx_cls = object
+    if _fastmcp_cls is None:
         try:
-            from mcp.server.fastmcp import FastMCP as _FastMCP
-            _mcp_server.FastMCP = _FastMCP
+            from mcp.server.fastmcp import FastMCP as _fastmcp_cls  # type: ignore
         except Exception:
-            class _FastMCPStub:
-                def __init__(self, *args, **kwargs):
-                    pass
-            _mcp_server.FastMCP = _FastMCPStub
+            try:
+                from mcp.server.mcpserver import MCPServer as _fastmcp_cls  # type: ignore
+                import mcp.server.mcpserver as _mcp_ms  # type: ignore
+                _ctx_cls = getattr(_mcp_ms, "Context", object)
+            except Exception:
+                class _FastMCPStub:
+                    def __init__(self, *args, **kwargs):
+                        pass
+                _fastmcp_cls = _FastMCPStub
+        _mcp_server.FastMCP = _fastmcp_cls
+    if "mcp.server.fastmcp" not in sys.modules:
+        try:
+            import mcp.server.fastmcp  # type: ignore  # noqa: F401
+        except Exception:
+            _fm_mod = _types.ModuleType("mcp.server.fastmcp")
+            _fm_mod.FastMCP = _fastmcp_cls
+            _fm_mod.Context = _ctx_cls
+            sys.modules["mcp.server.fastmcp"] = _fm_mod
+            setattr(_mcp_server, "fastmcp", _fm_mod)
 except Exception:
     pass
 
