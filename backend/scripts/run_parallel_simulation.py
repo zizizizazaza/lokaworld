@@ -168,6 +168,23 @@ def init_logging_for_simulation(simulation_dir: str):
 
 from action_logger import SimulationLogManager, PlatformActionLogger
 
+# Compatibility shim: camel-ai 0.2.78 imports `from mcp.server import FastMCP`,
+# whereas newer `mcp` releases only expose `FastMCP` under `mcp.server.fastmcp`
+# (or omit it from `mcp.server.__init__`). Patch before importing camel/oasis.
+try:
+    import mcp.server as _mcp_server
+    if not hasattr(_mcp_server, "FastMCP"):
+        try:
+            from mcp.server.fastmcp import FastMCP as _FastMCP
+            _mcp_server.FastMCP = _FastMCP
+        except Exception:
+            class _FastMCPStub:
+                def __init__(self, *args, **kwargs):
+                    pass
+            _mcp_server.FastMCP = _FastMCPStub
+except Exception:
+    pass
+
 try:
     from camel.models import ModelFactory
     from camel.types import ModelPlatformType
