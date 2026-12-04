@@ -197,6 +197,9 @@ def test_req1_and_req2b_winners_vs_losers_and_failure_timeline(lang):
     assert len(info["failure_drivers"]) >= 1
 
     o1_attr = attr["per_option"]["o1"]
+    succ_ids = {x["id"] for x in o1_attr["success_factors"]}
+    fail_ids = {x["id"] for x in o1_attr["failure_drivers"]}
+    assert succ_ids.isdisjoint(fail_ids), f"Success & failure factors overlap: {succ_ids & fail_ids}"
     ev_by_id = {e["id"]: e for e in o1_attr["events"]}
     assert ev_by_id["ev_pmf"]["rate_win"] > ev_by_id["ev_pmf"]["rate_lose"]
     assert ev_by_id["ev_cac"]["rate_lose"] > ev_by_id["ev_cac"]["rate_win"]
@@ -225,6 +228,23 @@ def test_req1_and_req2b_winners_vs_losers_and_failure_timeline(lang):
         assert "M1–3" in md and "M4–6" in md and "M7–12" in md
     issues = rl.lint_report(md, model=model, lang=lang, render=False)
     assert issues == [], f"report_lint failed for lang={lang}: {issues}"
+
+
+def test_positive_event_only_model_still_produces_failure_timeline():
+    model = _make_startup_like_generic_model(lang="zh", horizon_months=12, n_options=2)
+    # Keep ONLY positive breakout event (no adverse event, no switch, savings > 12*burn)
+    model["events"] = [e for e in model["events"] if e["id"] == "ev_pmf"]
+    res = ge.run_model(model, sims=1000, seed=123, with_flips=False)
+    ft = res.get("failure_timeline")
+    assert ft is not None
+    o1_ft = ft["per_option"]["o1"]
+    assert o1_ft["total_fail_rate"] > 0.1
+    assert any(p["top_causes"] for p in o1_ft["phases"])
+    intake = {"lang": "zh", "template": "generic", "summary": model["summary"]}
+    rep = rv2.build_generic_report("test", intake, {"summary": "w", "nodes": []}, {"model": model}, None, res, use_llm=False)
+    assert "死亡谷时间线" in rep["markdown"]
+    assert "窗口期内未达成" in rep["markdown"]
+    assert rl.lint_report(rep["markdown"], model=model, lang="zh", render=False) == []
 
 
 def test_req1_and_req2b_startup_repeat_attempt_template():

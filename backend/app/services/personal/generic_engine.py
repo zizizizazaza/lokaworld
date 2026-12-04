@@ -1098,35 +1098,35 @@ def _compute_attribution(model: Dict[str, Any], sim: Dict[str, Any],
 
         watersheds.sort(key=lambda w: -w["jump"])
 
-        # Top 3 Success Factors (positive events + favorable params)
+        # Top 3 Success Factors (strictly disjoint from Failure Drivers)
         succ_events = [e for e in ev_items if e["diff_pp"] >= 0.02]
         fail_events = [e for e in ev_items if e["diff_pp"] <= -0.02]
-        succ_params = [
-            {**p, "direction": "higher" if p["effect_size"] > 0 else "lower"}
-            for p in param_items if abs(p["effect_size"]) >= 0.12 or abs(p["jump"]) >= 0.05
+        pos_params = [
+            {**p, "direction": "higher"}
+            for p in param_items if p["effect_size"] >= 0.12 or p["jump"] >= 0.05
         ]
-        # Events are clearest for success/failure; pad with strongest params up to 3 each
+        neg_params = [
+            {**p, "direction": "higher"}
+            for p in param_items if p["effect_size"] <= -0.12 or p["jump"] <= -0.05
+        ]
+
         success_factors = sorted(succ_events, key=lambda x: -x["strength"])[:3]
+        used_succ_ids = {x["id"] for x in success_factors}
         if len(success_factors) < 3:
-            used_p = set()
-            for p in sorted(succ_params, key=lambda x: -x["strength"]):
-                if p["id"] not in used_p:
-                    used_p.add(p["id"])
+            for p in sorted(pos_params, key=lambda x: -x["strength"]):
+                if p["id"] not in used_succ_ids:
+                    used_succ_ids.add(p["id"])
                     success_factors.append(p)
                 if len(success_factors) >= 3:
                     break
 
         failure_drivers = sorted(fail_events, key=lambda x: -x["strength"])[:3]
+        used_fail_ids = {x["id"] for x in failure_drivers}
         if len(failure_drivers) < 3:
-            # Adverse side of strong parameters (opposite of winner mean)
-            used_p = {f["id"] for f in failure_drivers if f["kind"] == "param"}
-            for p in sorted(succ_params, key=lambda x: -x["strength"]):
-                if p["id"] not in used_p:
-                    used_p.add(p["id"])
-                    failure_drivers.append({
-                        **p,
-                        "direction": "lower" if p["effect_size"] > 0 else "higher",
-                    })
+            for p in sorted(neg_params, key=lambda x: -x["strength"]):
+                if p["id"] not in used_fail_ids and p["id"] not in used_succ_ids:
+                    used_fail_ids.add(p["id"])
+                    failure_drivers.append(p)
                 if len(failure_drivers) >= 3:
                     break
 
@@ -1175,12 +1175,24 @@ def _compute_failure_timeline(model: Dict[str, Any], sim: Dict[str, Any],
 
     per_option: Dict[str, Any] = {}
     for oid in opts:
-        # Identify statistically adverse events for this option
+        # Identify statistically adverse events & positive milestone events for this option
         adverse_eids = set()
+        positive_milestones: List[Tuple[str, float]] = []
         if attribution and oid in (attribution.get("per_option") or {}):
             for ev in attribution["per_option"][oid].get("events") or []:
                 if ev.get("diff_pp", 0.0) <= -0.02:
                     adverse_eids.add(ev["id"])
+                elif ev.get("diff_pp", 0.0) >= 0.03:
+                    # Estimate milestone window deadline from winners' hit months
+                    hit_months = [
+                        t for t in (_option_event_month(model, l, oid, ev["id"]) for l in lives[:2000])
+                        if t is not None and 0 <= t <= h
+                    ]
+                    if hit_months:
+                        hit_months.sort()
+                        # 75th percentile of when winners hit this milestone = natural deadline
+                        deadline_m = hit_months[min(len(hit_months) - 1, int(len(hit_months) * 0.75))]
+                        positive_milestones.append((ev["id"], float(deadline_m)))
 
         u_own = utils_by_opt[oid]
         if len(opts) >= 2:
@@ -1228,6 +1240,18 @@ def _compute_failure_timeline(model: Dict[str, Any], sim: Dict[str, Any],
                         lbl = ev_labels.get(eid)
                         if lbl:
                             triggers.append((t_ev, lbl, lbl))
+                # 4. Fallback: when a losing path had no explicit shock/shortfall,
+                # record missed critical positive milestones at their natural window deadline.
+                if not triggers and positive_milestones:
+                    for eid, deadline_m in positive_milestones:
+                        if _option_event_month(model, life, oid, eid) is None:
+                            lbl = ev_labels.get(eid)
+                            if lbl:
+                                triggers.append((
+                                    deadline_m,
+                                    f"窗口期内未达成「{lbl}」",
+                                    f'Missed "{lbl}" within window',
+                                ))
 
             if not triggers:
                 continue
