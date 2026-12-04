@@ -428,6 +428,104 @@ def _pick_representatives(lives: List[Dict[str, Any]]) -> List[Tuple[str, int]]:
     return picks
 
 
+def _startup_attribution_and_timeline(
+    profile: Profile, lives: List[Dict[str, Any]]
+) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    """Compute Winners vs. Losers attribution and phase-by-phase failure timeline
+    for the repeat_attempt startup simulation."""
+    n = len(lives)
+    winners = [l for l in lives if l["outcome"] == "success"]
+    losers = [l for l in lives if l["outcome"] != "success"]
+    n_win, n_lose = len(winners), len(losers)
+
+    regime_stats = []
+    for reg in ("hot", "normal", "cold"):
+        in_reg = [l for l in lives if l["regime"] == reg]
+        if not in_reg:
+            continue
+        reg_succ = sum(1 for l in in_reg if l["outcome"] == "success") / len(in_reg)
+        w_share = sum(1 for l in winners if l["regime"] == reg) / n_win if n_win else 0.0
+        l_share = sum(1 for l in losers if l["regime"] == reg) / n_lose if n_lose else 0.0
+        regime_stats.append({
+            "regime": reg,
+            "success_rate": round(reg_succ, 4),
+            "winner_share": round(w_share, 4),
+            "loser_share": round(l_share, 4),
+        })
+
+    theta_win = sum(l["theta"] for l in winners) / n_win if n_win else 0.0
+    theta_lose = sum(l["theta"] for l in losers) / n_lose if n_lose else 0.0
+    ran_out_share = sum(1 for l in losers if l["outcome"] == "ran_out") / n_lose if n_lose else 0.0
+
+    attribution = {
+        "n_total": n,
+        "n_winners": n_win,
+        "n_losers": n_lose,
+        "winner_share": round(n_win / n, 4) if n else 0.0,
+        "loser_share": round(n_lose / n, 4) if n else 0.0,
+        "theta_win_mean": round(theta_win, 4),
+        "theta_lose_mean": round(theta_lose, 4),
+        "ran_out_share_of_losers": round(ran_out_share, 4),
+        "regimes": regime_stats,
+    }
+
+    L = max(int(profile.attempt_months), 1)
+    if L <= 12:
+        buckets = [(1, 3, "M1–3", "M1–3"), (4, 6, "M4–6", "M4–6"), (7, L, f"M7–{L}", f"M7–{L}")]
+    else:
+        buckets = [
+            (1, 3, "M1–3", "M1–3"),
+            (4, 6, "M4–6", "M4–6"),
+            (7, 12, "M7–12", "M7–12"),
+            (13, L, f"M13–{L}", f"M13–{L}"),
+        ]
+    phase_counts = [0] * len(buckets)
+    phase_causes: List[Dict[Tuple[str, str], int]] = [{} for _ in buckets]
+    for l in losers:
+        m_fail = max(1, min(L, int(l["months_in_attempt"] or 1)))
+        cause = (
+            ("存款耗尽被迫中止", "Runway depleted (forced stop)")
+            if l["outcome"] == "ran_out"
+            else ("窗口期满仍未跑出 PMF", "Attempt window ended without breakout")
+        )
+        for idx, (lo, hi, _, _) in enumerate(buckets):
+            if lo <= m_fail <= hi:
+                phase_counts[idx] += 1
+                phase_causes[idx][cause] = phase_causes[idx].get(cause, 0) + 1
+                break
+
+    phases = []
+    for idx, (lo, hi, l_zh, l_en) in enumerate(buckets):
+        cnt = phase_counts[idx]
+        ranked = sorted(phase_causes[idx].items(), key=lambda kv: -kv[1])[:2]
+        phases.append({
+            "start_month": lo,
+            "end_month": hi,
+            "label_zh": l_zh,
+            "label_en": l_en,
+            "count": cnt,
+            "share_of_all": round(cnt / n, 4) if n else 0.0,
+            "share_of_fails": round(cnt / n_lose, 4) if n_lose else 0.0,
+            "top_causes": [
+                {
+                    "label_zh": c_zh,
+                    "label_en": c_en,
+                    "share_in_phase": round(c_cnt / cnt, 4) if cnt else 0.0,
+                    "share_of_all": round(c_cnt / n, 4) if n else 0.0,
+                }
+                for (c_zh, c_en), c_cnt in ranked
+            ],
+        })
+    timeline = {
+        "attempt_months": L,
+        "n_total": n,
+        "n_failed": n_lose,
+        "total_fail_rate": round(n_lose / n, 4) if n else 0.0,
+        "phases": phases,
+    }
+    return attribution, timeline
+
+
 # ───────────────────────────────────────────────────────────── run all ──
 
 def run_decision(profile: Profile, assm: Assumptions, *,
@@ -443,6 +541,7 @@ def run_decision(profile: Profile, assm: Assumptions, *,
                             cancel_check=cancel_check)
     lives = head.pop("_lives")
     ws = head.pop("_wealth_sorted")
+    attribution, failure_timeline = _startup_attribution_and_timeline(profile, lives)
     ledger = attempt_ledger(profile, assm, max_attempt=max_attempt, sims=sims,
                             seed=seed, cancel_check=cancel_check)
     stop = stop_after(ledger)
@@ -492,6 +591,8 @@ def run_decision(profile: Profile, assm: Assumptions, *,
         "runway_months": runway_months(profile),
         "headline": head,
         "outcome_mix": outcome_mix,
+        "attribution": attribution,
+        "failure_timeline": failure_timeline,
         "ledger": ledger,
         "stop_after": stop,
         "ledger_max_attempt": ledger[-1]["attempt"] if ledger else None,

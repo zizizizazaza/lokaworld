@@ -499,15 +499,29 @@ class SimulationRunner:
             # 设置工作目录为模拟目录（数据库等文件会生成在此）
             # 使用 start_new_session=True 创建新的进程组，确保可以通过 os.killpg 终止所有子进程
             # 全局并发上限（按机器算，不是按账号）。每个模拟子进程常驻
-            # ~1.5-2GB（torch + 推荐系统 BERT + 双平台环境）；曾观察到 8
-            # 个进程并存把 15GB 机器吃满，内核 OOM killer 杀掉正在启动的
-            # 新 run，其状态永远卡在 running。SIM_MAX_CONCURRENT 可调，
-            # 默认 5。满员时抛 "Server busy"——workflow 的模拟节点检测到
-            # 这个前缀会进入排队重试而不是失败（见 handle_simulation_run）。
-            try:
-                max_concurrent = int(os.environ.get("SIM_MAX_CONCURRENT", "5"))
-            except ValueError:
-                max_concurrent = 5
+            # ~1.5-5GB（torch + 推荐系统 BERT + 双平台环境）；曾观察到多进程
+            # 并存把 15GB 机器吃满，内核 OOM killer 杀掉正在运行的模拟。
+            # SIM_MAX_CONCURRENT 可手动覆写；未设置时按物理内存自动限流
+            # （15GB 机器默认 2，24GB+ 默认 3），满员时抛 "Server busy" 进入
+            # FIFO 排队重试（见 handle_simulation_run）。
+            raw_max = os.environ.get("SIM_MAX_CONCURRENT", "").strip()
+            if raw_max:
+                try:
+                    max_concurrent = max(1, int(raw_max))
+                except ValueError:
+                    max_concurrent = 2
+            else:
+                max_concurrent = 2
+                try:
+                    if os.path.exists("/proc/meminfo"):
+                        with open("/proc/meminfo", "r", encoding="utf-8") as mf:
+                            for line in mf:
+                                if line.startswith("MemTotal:"):
+                                    total_gb = int(line.split()[1]) / (1024 * 1024)
+                                    max_concurrent = max(1, min(3, int(total_gb // 6)))
+                                    break
+                except Exception:  # noqa: BLE001
+                    max_concurrent = 2
             with cls._spawn_lock:
                 now = time.time()
                 cls._fifo_prune(now)              # drop abandoned tickets
@@ -636,7 +650,8 @@ class SimulationRunner:
                             error_info = f.read()[-2000:]  # 取最后2000字符
                 except Exception:
                     pass
-                state.error = f"进程退出码: {exit_code}, 错误: {error_info}"
+                oom_tag = " [OOM_KILLED / SIGKILL]" if exit_code in (-9, 137) else ""
+                state.error = f"进程退出码: {exit_code}{oom_tag}, 错误: {error_info}"
                 logger.error(f"模拟失败: {simulation_id}, error={state.error}")
             
             state.twitter_running = False

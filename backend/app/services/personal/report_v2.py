@@ -859,6 +859,326 @@ def _dim_exhibit(d, res, f):
                    for k, n_zh, n_en in order]})
 
 
+def _g_multi_strategy_matrix(res, model, f) -> str:
+    """Side-by-side ranking matrix when comparing 3-4 execution strategies from a shared starting point."""
+    opts = res.get("options") or []
+    if len(opts) < 3 or res.get("fixed_cash_schedule"):
+        return ""
+    invalid = (res.get("comparison") or {}).get("invalid_dimensions") or []
+    dims = [d for d in model.get("dimensions") or [] if d["id"] not in invalid]
+    if not dims:
+        return ""
+    primary = (
+        next((d for d in dims if d["kind"] == "money"), None)
+        or next((d for d in dims if d["kind"] == "measure"), None)
+        or dims[0]
+    )
+    ranking = res.get("ranking") or [o["id"] for o in opts]
+    opt_by_id = {o["id"]: o for o in opts}
+    ft_per = (res.get("failure_timeline") or {}).get("per_option") or {}
+    missed_vals = ((res.get("cash_overview") or {}).get("cash_first_missed") or {}).get("values") or {}
+
+    lines = [
+        f"### {f.t('多策略横向对比矩阵', 'Multi-Strategy Comparison Matrix')}",
+        "",
+        f.t(
+            f"在同一起点与同一批模拟情景下，横向对比全部 {len(opts)} 套执行策略的胜率、核心收益区间与淘汰/缺口风险：",
+            f"All {len(opts)} strategies are evaluated from the same starting point across the exact same simulated scenarios:",
+        ),
+        "",
+        f"| {f.t('排名', 'Rank')} | {f.t('策略方案', 'Strategy')} | {f.t('综合胜率', 'Win Share')} | "
+        f"{dlabel(primary, f)} ({f.t('中位数 / P10–P90', 'Median / P10–P90')}) | {f.t('风险 / 缺口率', 'Failure / Shortfall')} |",
+        "|---|---|---|---|---|",
+    ]
+    for rank_idx, oid in enumerate(ranking, 1):
+        o = opt_by_id.get(oid)
+        if not o:
+            continue
+        po = res["per_option"][oid]
+        win_s = f.pct(po["p_best"])
+        st = po["dims"][primary["id"]]
+        mid_s = fmt_dim(primary, st["p50"], f)
+        if st.get("p10") != st.get("p90"):
+            rng_s = f"{fmt_dim(primary, st['p10'], f)} – {fmt_dim(primary, st['p90'], f)}"
+            val_cell = f.t(f"{mid_s}（{rng_s}）", f"{mid_s} ({rng_s})")
+        else:
+            val_cell = mid_s
+        risk_rate = None
+        if oid in ft_per:
+            risk_rate = ft_per[oid].get("total_fail_rate")
+        elif oid in missed_vals and missed_vals[oid].get("share") is not None:
+            risk_rate = missed_vals[oid]["share"]
+        elif po.get("switch_rate", 0) > 0:
+            risk_rate = po["switch_rate"]
+        risk_cell = f.pct(risk_rate) if risk_rate is not None else "—"
+        rank_badge = f"#{rank_idx}"
+        lines.append(f"| {rank_badge} | {_inline(o['label'])} | {win_s} | {val_cell} | {risk_cell} |")
+
+    if not res.get("comparison"):
+        lines += [
+            "",
+            _exhibit({
+                "type": "comparison",
+                "title": f.t("多策略综合胜率横向对比", "Win Share Across All Strategies"),
+                "unit": "%",
+                "series": [
+                    {
+                        "label": short_label(opt_by_id[oid]["label"], 11),
+                        "value": round(res["per_option"][oid]["p_best"] * 100, 1),
+                        "primary": oid == res["best"],
+                    }
+                    for oid in ranking if oid in opt_by_id
+                ],
+            }),
+        ]
+    return "\n".join(lines)
+
+
+def _fmt_attr_param(item: Dict[str, Any], val: float, f: Fmt) -> str:
+    return fmt_val(item.get("param_kind") or "number", val, f, item.get("currency"))
+
+
+def _g_attribution(res, model, f) -> str:
+    """Section: Winners vs. Losers attribution (Top 3 success factors, Top 3 failure drivers, watersheds)."""
+    attr = res.get("attribution")
+    if not attr or res.get("fixed_cash_schedule"):
+        return ""
+    focus = attr.get("focus_option")
+    info = (attr.get("per_option") or {}).get(focus)
+    if not info:
+        return ""
+    succ = info.get("success_factors") or []
+    fail = info.get("failure_drivers") or []
+    watersheds = info.get("watersheds") or []
+    if not succ and not fail and not watersheds:
+        return ""
+
+    ol = _olbl(res)
+    opt_lbl = _inline(ol.get(focus, focus))
+    n_total = info.get("n_total", res.get("sims", 0))
+    win_pct = f.pct(info.get("winner_share", 0.0))
+    lose_pct = f.pct(info.get("loser_share", 0.0))
+    if info.get("split_basis") == "beats_alternatives":
+        split_desc = f.t(
+            f"在「{opt_lbl}」的 {n_total:,} 条模拟路径中，将胜出路径（占 {win_pct}）与落后路径（占 {lose_pct}）分层对照，量化拉开成败差距的核心变量：",
+            f'Across {n_total:,} simulated paths for "{opt_lbl}", splitting winning paths ({win_pct}) from losing paths ({lose_pct}) reveals what separates winners from losers:',
+        )
+    else:
+        split_desc = f.t(
+            f"在「{opt_lbl}」的 {n_total:,} 条模拟路径中，将表现最好的前 {win_pct}（胜出组）与最差的后 {lose_pct}（淘汰组）分层对照，量化拉开成败差距的核心变量：",
+            f'Across {n_total:,} simulated paths for "{opt_lbl}", comparing the top {win_pct} (Winners) against the bottom {lose_pct} (Losers) shows what drives the gap:',
+        )
+
+    lines = [
+        f"## 3. {f.t('成败分层归因（Winners vs. Losers）', 'Winners vs. Losers Attribution')}",
+        "",
+        split_desc,
+    ]
+
+    def _factor_row(item: Dict[str, Any], is_success: bool) -> str:
+        lbl = _inline(item.get("label") or "")
+        if item.get("kind") == "event":
+            w_s = f.pct(item["rate_win"])
+            l_s = f.pct(item["rate_lose"])
+            delta_pp = (item["rate_win"] - item["rate_lose"]) * 100.0
+            sign = "+" if delta_pp >= 0 else ""
+            impact = f"{sign}{delta_pp:.1f} pp"
+            return f"| {lbl} | {w_s} | {l_s} | {impact} |"
+        w_s = _fmt_attr_param(item, item["mean_win"], f)
+        l_s = _fmt_attr_param(item, item["mean_lose"], f)
+        jump_pp = abs(item.get("jump", 0.0)) * 100.0
+        dir_txt = (
+            f.t("越高越有利", "higher helps") if item.get("effect_size", 0) > 0
+            else f.t("越低越有利", "lower helps")
+        )
+        if not is_success:
+            dir_txt = (
+                f.t("偏低拖累表现", "lower drags outcome") if item.get("effect_size", 0) > 0
+                else f.t("偏高拖累表现", "higher drags outcome")
+            )
+        impact = f.t(f"{dir_txt}（胜率差 {jump_pp:.1f} pp）", f"{dir_txt} ({jump_pp:.1f} pp swing)") if jump_pp >= 1.0 else dir_txt
+        return f"| {lbl} | {w_s} | {l_s} | {impact} |"
+
+    if succ:
+        lines += [
+            "",
+            f"### {f.t('Top 3 成功关键要素', 'Top 3 Success Factors')}",
+            "",
+            f"| {f.t('关键要素', 'Factor')} | {f.t('胜出路径', 'Winners')} | {f.t('落后路径', 'Losers')} | {f.t('差距 / 影响', 'Gap / Lift')} |",
+            "|---|---|---|---|",
+        ]
+        for item in succ[:3]:
+            lines.append(_factor_row(item, True))
+
+    if fail:
+        lines += [
+            "",
+            f"### {f.t('Top 3 失败主导原因', 'Top 3 Failure Drivers')}",
+            "",
+            f"| {f.t('失败主因', 'Driver')} | {f.t('胜出路径', 'Winners')} | {f.t('落后路径', 'Losers')} | {f.t('差距 / 影响', 'Gap / Drag')} |",
+            "|---|---|---|---|",
+        ]
+        for item in fail[:3]:
+            lines.append(_factor_row(item, False))
+
+    if watersheds:
+        lines += ["", f"### {f.t('关键分水岭变量', 'Key Watershed Variables')}", ""]
+        for ws in watersheds[:2]:
+            lbl = _inline(ws.get("label") or "")
+            r_from = f.pct(ws["win_rate_from"])
+            r_to = f.pct(ws["win_rate_to"])
+            if ws.get("kind") == "event":
+                if ws.get("favorable_direction") == "occurs":
+                    lines.append(f.t(
+                        f"- **{lbl}**：该事件发生时胜出率为 {r_to}，未发生时仅为 {r_from}（相差 {ws['jump'] * 100:.1f} 个百分点）。",
+                        f"- **{lbl}**: Win rate jumps from {r_from} (absent) to {r_to} (occurs), a {ws['jump'] * 100:.1f} pp shift.",
+                    ))
+                else:
+                    lines.append(f.t(
+                        f"- **{lbl}**：若能规避该风险，胜出率可从 {r_from} 提升至 {r_to}（相差 {ws['jump'] * 100:.1f} 个百分点）。",
+                        f"- **{lbl}**: Avoiding this risk lifts win rate from {r_from} to {r_to} ({ws['jump'] * 100:.1f} pp shift).",
+                    ))
+            else:
+                v_from = _fmt_attr_param(ws, ws["from_val"], f)
+                v_to = _fmt_attr_param(ws, ws["to_val"], f)
+                lines.append(f.t(
+                    f"- **{lbl}**：当该条件从 {v_from} 改善至 {v_to} 时，胜出率从 {r_from} 跃升至 {r_to}（相差 {ws['jump'] * 100:.1f} 个百分点）。",
+                    f"- **{lbl}**: Moving from {v_from} to {v_to} lifts the win rate from {r_from} to {r_to} ({ws['jump'] * 100:.1f} pp shift).",
+                ))
+
+    ev_chart = [e for e in (info.get("events") or []) if abs(e.get("diff_pp", 0.0)) >= 0.04][:5]
+    if len(ev_chart) >= 2:
+        lines += [
+            "",
+            _exhibit({
+                "type": "grouped_bars",
+                "title": f.t(f"「{short_label(ol.get(focus, focus), 10)}」胜出 vs 落后路径事件发生率", f'Event Rates: Winners vs. Losers ({short_label(ol.get(focus, focus), 10)})'),
+                "unit": "%",
+                "categories": [short_label(e["label"], 10) for e in ev_chart],
+                "series": [
+                    {"name": f.t("胜出路径", "Winners"), "data": [round(e["rate_win"] * 100, 1) for e in ev_chart]},
+                    {"name": f.t("落后路径", "Losers"), "data": [round(e["rate_lose"] * 100, 1) for e in ev_chart]},
+                ],
+            }),
+        ]
+    return "\n".join(lines)
+
+
+def _g_failure_timeline(res, model, f) -> str:
+    """Section: Phase-by-phase breakdown of when and why paths fail (Death Valley Timeline)."""
+    ft = res.get("failure_timeline")
+    if not ft or res.get("fixed_cash_schedule"):
+        return ""
+    focus = ft.get("focus_option")
+    info = (ft.get("per_option") or {}).get(focus)
+    if not info:
+        return ""
+    phases = info.get("phases") or []
+    active_phases = [p for p in phases if p.get("count", 0) > 0]
+    if not active_phases:
+        return ""
+    ol = _olbl(res)
+    opt_lbl = _inline(ol.get(focus, focus))
+    tot_pct = f.pct(info.get("total_fail_rate", 0.0))
+
+    lines = [
+        f"## 4. {f.t('死亡谷时间线：各阶段淘汰原因拆解', 'Failure Timeline: When and Why Paths Fail')}",
+        "",
+        f.t(
+            f"在「{opt_lbl}」的 {info.get('n_total', 0):,} 条模拟路径中，共有 {tot_pct} 的路径在推演期内触发现金缺口、提前止损或关键风险事件。按时间阶段拆解各阶段淘汰占比及主导诱因如下：",
+            f'Across {info.get("n_total", 0):,} simulated paths for "{opt_lbl}", {tot_pct} hit a cash shortfall, early exit, or major adverse shock. Breaking down when and why those failures happen:',
+        ),
+        "",
+        f"| {f.t('时间阶段', 'Phase')} | {f.t('占总路径比例', 'Share of All Paths')} | {f.t('占全部失败比例', 'Share of Failures')} | {f.t('主导淘汰诱因', 'Dominant Failure Drivers')} |",
+        "|---|---|---|---|",
+    ]
+    sep = "；" if f.zh else "; "
+    for ph in phases:
+        p_lbl = ph["label_zh"] if f.zh else ph["label_en"]
+        causes = ph.get("top_causes") or []
+        if causes:
+            cause_txt = sep.join(
+                f"{_inline(c['label_zh'] if f.zh else c['label_en'])} ({f.pct(c['share_in_phase'])})"
+                for c in causes[:2]
+            )
+        else:
+            cause_txt = "—"
+        lines.append(
+            f"| {p_lbl} | {f.pct(ph['share_of_all'])} | {f.pct(ph['share_of_fails'])} | {cause_txt} |"
+        )
+
+    lines += [
+        "",
+        _exhibit({
+            "type": "comparison",
+            "title": f.t("各阶段失败/淘汰路径占比（死亡谷分布）", "Failure Distribution Across Time Phases"),
+            "unit": "%",
+            "series": [
+                {
+                    "label": short_label(ph["label_zh"] if f.zh else ph["label_en"], 11),
+                    "value": round(ph["share_of_all"] * 100, 1),
+                    "primary": ph["count"] == max(x["count"] for x in phases),
+                }
+                for ph in phases
+            ],
+        }),
+    ]
+    return "\n".join(lines)
+
+
+def _startup_attribution_section(res: Dict[str, Any], f: Fmt) -> str:
+    """Winners vs. Losers + Death Valley Timeline for the repeat_attempt startup template."""
+    attr = res.get("attribution")
+    ft = res.get("failure_timeline")
+    if not attr and not ft:
+        return ""
+    lines = []
+    if attr:
+        lines += [
+            f"## 8. {f.t('成败分层归因（Winners vs. Losers）', 'Winners vs. Losers Attribution')}",
+            "",
+            f.t(
+                f"在 {attr['n_total']:,} 条模拟人生中，成功跑出的路径占 {f.pct(attr['winner_share'])}，未达标路径占 {f.pct(attr['loser_share'])}。"
+                f"成功组的后验单次成功潜力均值 θ 为 {f.pct(attr['theta_win_mean'])}，而未达标组为 {f.pct(attr['theta_lose_mean'])}；"
+                f"未达标路径中，有 {f.pct(attr['ran_out_share_of_losers'])} 是因存款提前耗尽而被迫中止。",
+                f"Across {attr['n_total']:,} simulated lives, {f.pct(attr['winner_share'])} succeeded and {f.pct(attr['loser_share'])} failed. "
+                f"Winners averaged a posterior success rate θ of {f.pct(attr['theta_win_mean'])} vs {f.pct(attr['theta_lose_mean'])} for losers; "
+                f"{f.pct(attr['ran_out_share_of_losers'])} of failures ran out of cash before the attempt window ended.",
+            ),
+        ]
+        regimes = attr.get("regimes") or []
+        if regimes:
+            reg_zh = {"hot": "市场热潮", "normal": "常态市场", "cold": "市场寒冬"}
+            reg_en = {"hot": "Hot market", "normal": "Normal market", "cold": "Cold market"}
+            lines += [
+                "",
+                f"| {f.t('市场环境', 'Market Regime')} | {f.t('该环境下成功率', 'Success Rate')} | {f.t('占成功路径', 'Share of Winners')} | {f.t('占失败路径', 'Share of Losers')} |",
+                "|---|---|---|---|",
+            ]
+            for r in regimes:
+                nm = reg_zh.get(r["regime"], r["regime"]) if f.zh else reg_en.get(r["regime"], r["regime"])
+                lines.append(f"| {nm} | {f.pct(r['success_rate'])} | {f.pct(r['winner_share'])} | {f.pct(r['loser_share'])} |")
+    if ft and any(p.get("count", 0) > 0 for p in ft.get("phases") or []):
+        phases = ft["phases"]
+        lines += [
+            "",
+            f"## 9. {f.t('死亡谷时间线：各阶段淘汰原因拆解', 'Failure Timeline: When and Why Attempts Fail')}",
+            "",
+            f"| {f.t('时间阶段', 'Phase')} | {f.t('占总路径比例', 'Share of All Lives')} | {f.t('占全部失败比例', 'Share of Failures')} | {f.t('主导淘汰诱因', 'Dominant Failure Drivers')} |",
+            "|---|---|---|---|",
+        ]
+        sep = "；" if f.zh else "; "
+        for ph in phases:
+            p_lbl = ph["label_zh"] if f.zh else ph["label_en"]
+            causes = ph.get("top_causes") or []
+            cause_txt = sep.join(
+                f"{_inline(c['label_zh'] if f.zh else c['label_en'])} ({f.pct(c['share_in_phase'])})"
+                for c in causes[:2]
+            ) if causes else "—"
+            lines.append(f"| {p_lbl} | {f.pct(ph['share_of_all'])} | {f.pct(ph['share_of_fails'])} | {cause_txt} |")
+    return "\n".join(lines)
+
+
 def _g_outcomes(res, model, f, *, details=True, include_chart=False) -> str:
     lines = [f"## 2. {f.t('各方案差在哪', 'How the options compare')}", ""]
     H = res["horizon_months"]
@@ -1406,14 +1726,17 @@ def _g_variants(res, model, f) -> str:
                           "（金额和时长改 30%，概率改 15 个百分点）。",
                           "The question named no what-if, so the two numbers that move the result most were each "
                           "changed one step against the current conclusion (amounts and durations by 30%, odds by 15 points).")]
+    ranking = res.get("ranking") or [o["id"] for o in res["options"]]
+    shown_ids = ranking[:3] if len(res["options"]) > 3 else [o["id"] for o in res["options"]]
+    shown_opts = [o for o in res["options"] if o["id"] in shown_ids]
     lines += ["", f"| {f.t('情形', 'Case')} | {f.t('改了什么', 'Change')} | {f.t('综合更好', 'Comes out ahead')} | "
-                  + " | ".join(f"{f.t('综合最优比例', 'Best in')}·{o['label']}" for o in res["options"]) + " |",
-              "|---|---|---|" + "---|" * len(res["options"])]
+                  + " | ".join(f"{f.t('综合最优比例', 'Best in')}·{o['label']}" for o in shown_opts) + " |",
+              "|---|---|---|" + "---|" * len(shown_opts)]
     base = {o: res["per_option"][o]["p_best"] for o in ol}
     total = (res.get("ensemble") or {}).get("n", 1)
     if not paired:
         lines.append(f"| {f.t('原始情形', 'As given')} | — | {ol[res['best']]} | "
-                     + " | ".join(f.pct(base[o]) for o in ol) + " |")
+                     + " | ".join(f.pct(base[o["id"]]) for o in shown_opts) + " |")
     reversals = []
     for v in vs:
         params = v.get("change_params") or model["params"]
@@ -1424,9 +1747,9 @@ def _g_variants(res, model, f) -> str:
         if paired and n and n < total:
             label += f.t(f"（{n}/{total} 个模型）", f" ({n}/{total} models)")
         before = v.get("base_shares") or base
-        cells = [f.pct(v["per_option"][o]["p_best"]) for o in ol]
+        cells = [f.pct(v["per_option"][o["id"]]["p_best"]) for o in shown_opts]
         if paired:
-            cells = [f"{f.pct(before[o])} → {cell}" for o, cell in zip(ol, cells)]
+            cells = [f"{f.pct(before[o['id']])} → {cell}" for o, cell in zip(shown_opts, cells)]
         lines.append(f"| {label} | {ch or '—'} | {ol[v['best']]} | " + " | ".join(cells) + " |")
         if v["best"] != v.get("base_best", res["best"]):
             reversals += ["", f.t(f"「{v['label']}」情形下，「{ol[v['best']]}」变成更好的选择。",
@@ -1740,13 +2063,21 @@ def build_generic_report(question: str, intake: Dict[str, Any], world: Dict[str,
         sec2 = _g_input_basis(model, f)
     else:
         sec2 = _g_outcomes(res, model, f, details=False, include_chart=True)
+        if not focused and len(res.get("options") or []) >= 3:
+            matrix_md = _g_multi_strategy_matrix(res, model, f)
+            if matrix_md:
+                sec2 += "\n\n" + matrix_md
         if focused:
             basis_items = _g_input_basis_lines(model, f)
             if basis_items:
                 sec2 += "\n\n" + f.t("**本次比较使用的条件：**", "**Inputs used:**") + "\n\n" + "\n".join(basis_items)
+    attr_sec = "" if (focused or unverified) else _g_attribution(res, model, f)
+    ft_sec = "" if (focused or unverified) else _g_failure_timeline(res, model, f)
     parts = [
         _g_conclusion(res, model, f, answers=answers, headline=concl, focused=focused, framing=nar["framing"]),
         sec2,
+        attr_sec,
+        ft_sec,
         _g_readable_conditions(res, model, f, answers, focused),
         _g_agent_insights(agents_rec, model, f, world_note=nar["world_note"]),
         _g_before_deciding(checks, nar["checks"], f),
@@ -1763,22 +2094,27 @@ def build_startup_report(question: str, intake: Dict[str, Any], world: Dict[str,
     prof = intake["profile_info"]
     rep = dr.build_report(question, prof, world, assm_info, res, complete_fn=_llm(complete_fn, use_llm),
                           use_llm=use_llm)
-    if not agents_rec:
-        rep["markdown"] = fix_md(rep["markdown"])
-        return rep
     f = Fmt(prof.get("lang") or "en", res["profile"].get("currency") or "USD")
-    if use_llm:
-        facts = {"decision": prof.get("summary"), "conclusion": rep["summary"],
-                 "storylines": _story_digest(agents_rec)}
-        nar = _narrative(facts, prof.get("lang") or "en", _llm(complete_fn, use_llm))
-        for s in agents_rec.get("storylines") or []:
-            s["narrative"] = nar["stories"].get(s["key"]) or ""
-        rep["narrative_audit"]["agents"] = nar["audit"]
-    sec = agents_section(agents_rec, f, lambda pid, v: dr._fmt_param(pid, v, f))
     md = rep["markdown"]
+    extra_sections = []
+    attr_block = _startup_attribution_section(res, f)
+    if attr_block:
+        extra_sections.append(attr_block)
+    if agents_rec:
+        if use_llm:
+            facts = {"decision": prof.get("summary"), "conclusion": rep["summary"],
+                     "storylines": _story_digest(agents_rec)}
+            nar = _narrative(facts, prof.get("lang") or "en", _llm(complete_fn, use_llm))
+            for s in agents_rec.get("storylines") or []:
+                s["narrative"] = nar["stories"].get(s["key"]) or ""
+            rep["narrative_audit"]["agents"] = nar["audit"]
+        extra_sections.append(agents_section(agents_rec, f, lambda pid, v: dr._fmt_param(pid, v, f)))
+    if not extra_sections:
+        rep["markdown"] = fix_md(md)
+        return rep
+    insert = "\n\n".join(extra_sections)
     anchor = re.search(r"^## 7\. ", md, flags=re.M)
-    md = (md[:anchor.start()] + sec + "\n\n" + md[anchor.start():]) if anchor else (md + "\n\n" + sec)
-    md = md.replace("假设见第 8 节", "假设见第 9 节").replace("in\nsection 8", "in\nsection 9").replace("section 8 and", "section 9 and")
+    md = (md[:anchor.start()] + insert + "\n\n" + md[anchor.start():]) if anchor else (md + "\n\n" + insert)
     rep["markdown"] = fix_md(dr.protect_cjk_quotes(_renumber(md)))
     return rep
 

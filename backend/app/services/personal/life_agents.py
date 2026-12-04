@@ -131,6 +131,12 @@ def _cast_sys(lang: str, explore: bool = False) -> str:
         "- 2-4 choices per role, things this role would actually do in a few months "
         "(invest / pass / ask for more traction; support / push back; renew the offer / "
         "withdraw it …). Include a neutral choice.\n"
+        "- REALISM & MARKET FRICTION: choices must reflect realistic staged human and market "
+        "reactions with switching costs and inertia — NOT cartoonish instant extremes. For "
+        "example, in a tight job market dissatisfied employees more often quiet-quit, cut "
+        "discretionary effort, push back on scope, or job-hunt passively before resigning; "
+        "customers churn gradually or downgrade rather than vanishing overnight; investors "
+        "and counterparties hedge or delay before pulling out completely.\n"
         + action_rules +
         "- Protagonist choices: in each storyline the person is ALREADY on one of the "
         "options; the choices are how they act on that path each round (push harder, "
@@ -327,6 +333,13 @@ def _group_sys(lang: str) -> str:
         "Each member acts the way THAT individual realistically would — with their own "
         "interests and background, not as an advisor and not to be nice. Members of a "
         "group may disagree. They only know what has happened so far.\n"
+        "REALISM & MARKET FRICTION: Real people and markets face switching costs, income "
+        "anxiety, contract lock-in, and behavioral inertia. In a tight/cold job market, "
+        "dissatisfied employees typically respond first with quiet quitting, lower quality "
+        "or discretionary effort, scope pushback, or passive job searching rather than "
+        "instant mass resignation; customers churn gradually when switching has friction. "
+        "Weight your probabilities and choices toward realistic staged reactions unless "
+        "the round facts explicitly show an extreme breaking point.\n"
         "Return ONLY this JSON object:\n"
         '{"members": [ {"id": "<member id>", "choice": "<one choice id>", '
         '"probs": {"<choice id>": probability, ...}, "say": "one sentence, first person"} ]}\n'
@@ -343,6 +356,11 @@ def _agent_sys(lang: str) -> str:
         "You play ONE role in a simulation of a person's decision. Act the way this "
         "role realistically would — with its own interests, not as an advisor and "
         "not to be nice. You only know what has happened so far.\n"
+        "REALISM & MARKET FRICTION: Account for real-world switching costs, budget/income "
+        "constraints, and gradual adaptation. Avoid cartoonish instant extremes (such as "
+        "immediate mass walkouts in a weak job market or overnight 100% customer defection); "
+        "prefer realistic staged responses (quiet disengagement, hedging, renegotiation, "
+        "gradual attrition) unless the round facts show a severe tipping point.\n"
         "Return ONLY this JSON object:\n"
         '{"choice": "<one choice id>", "probs": {"<choice id>": probability, ...}, '
         '"say": "one or two sentences, first person, what you say or do"}\n'
