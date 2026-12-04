@@ -903,6 +903,387 @@ def _run_variants(models, runs, res, consts, answers, variants, with_flips, canc
     return out
 
 
+def _option_event_month(model: Dict[str, Any], life: Dict[str, Any], oid: str, eid: str) -> Optional[float]:
+    if model.get("code"):
+        t = (life[oid].get("_hits") or {}).get(eid)
+        return float(t) if t is not None else None
+    if eid in life[oid].get("events", ()):
+        hit_t = (life.get("_ev") or {}).get(eid)
+        if hit_t and hit_t[0]:
+            return float(hit_t[1])
+    return None
+
+
+def _phase_buckets(horizon_months: int) -> List[Tuple[int, int, str, str]]:
+    h = max(3, int(horizon_months))
+    if h <= 12:
+        return [
+            (1, 3, "M1–3", "M1–3"),
+            (4, 6, "M4–6", "M4–6"),
+            (7, h, f"M7–{h}", f"M7–{h}"),
+        ]
+    if h <= 24:
+        return [
+            (1, 3, "M1–3", "M1–3"),
+            (4, 6, "M4–6", "M4–6"),
+            (7, 12, "M7–12", "M7–12"),
+            (13, h, f"M13–{h}", f"M13–{h}"),
+        ]
+    if h <= 48:
+        return [
+            (1, 6, "M1–6", "M1–6"),
+            (7, 12, "M7–12", "M7–12"),
+            (13, 24, "M13–24", "M13–24"),
+            (25, h, f"M25–{h}", f"M25–{h}"),
+        ]
+    return [
+        (1, 12, "第 1 年 (M1–12)", "Year 1 (M1–12)"),
+        (13, 24, "第 2 年 (M13–24)", "Year 2 (M13–24)"),
+        (25, 36, "第 3 年 (M25–36)", "Year 3 (M25–36)"),
+        (37, h, f"第 4 年+ (M37–{h})", f"Year 4+ (M37–{h})"),
+    ]
+
+
+def _compute_attribution(model: Dict[str, Any], sim: Dict[str, Any],
+                         consts: Dict[str, Tuple[float, float]],
+                         summ: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """Winners vs. Losers path attribution directly from the simulated lives.
+
+    Zero extra LLM calls: partitions the N simulated lives per option into
+    Winners vs. Losers and quantifies Top 3 success factors, Top 3 failure
+    drivers, and 1-2 key watershed variables (quartile win-rate jumps).
+    """
+    lives = sim.get("lives") or []
+    if model.get("fixed_cash_schedule") or len(lives) < 20:
+        return None
+    opts = sim["options"]
+    n = len(lives)
+    utils_by_opt = {o: [_utility(model, l[o], consts) for l in lives] for o in opts}
+
+    ev_labels: Dict[str, str] = {}
+    for e in model.get("events") or []:
+        lbl = event_display_label(e["id"], e.get("label"))
+        if lbl:
+            ev_labels[e["id"]] = lbl
+
+    uncertain_params = [
+        (pid, p) for pid, p in (model.get("params") or {}).items()
+        if p.get("used") is not False and not p.get("no_effect")
+        and p.get("high", 0) > p.get("low", 0)
+        and any("_draws" in l and pid in l["_draws"] for l in lives[:20])
+    ]
+
+    per_option: Dict[str, Any] = {}
+    for oid in opts:
+        u_own = utils_by_opt[oid]
+        if len(opts) >= 2:
+            other_opts = [o for o in opts if o != oid]
+            win_flags = [u_own[i] >= max(utils_by_opt[o][i] for o in other_opts) for i in range(n)]
+            win_share = sum(win_flags) / n
+        else:
+            win_flags = [False] * n
+            win_share = 0.0
+
+        if len(opts) >= 2 and 0.08 <= win_share <= 0.92:
+            split_basis = "beats_alternatives"
+            win_idx = [i for i, w in enumerate(win_flags) if w]
+            lose_idx = [i for i, w in enumerate(win_flags) if not w]
+            target_flags = win_flags
+        else:
+            split_basis = "quartile"
+            order = sorted(range(n), key=lambda i: u_own[i])
+            q = max(5, n // 4)
+            lose_idx = order[:q]
+            win_idx = order[-q:]
+            win_set = set(win_idx)
+            target_flags = [i in win_set for i in range(n)]
+
+        if not win_idx or not lose_idx:
+            continue
+
+        # ── Event attribution ──
+        ev_items = []
+        event_rates_opt = (summ.get("per_option") or {}).get(oid, {}).get("event_rates") or {}
+        candidate_eids = [eid for eid in ev_labels if eid in event_rates_opt or not model.get("code")]
+        for eid in candidate_eids:
+            hits = [_option_event_month(model, lives[i], oid, eid) is not None for i in range(n)]
+            n_hit = sum(hits)
+            if n_hit < 5 or n_hit > n - 5:
+                continue
+            rate_win = sum(hits[i] for i in win_idx) / len(win_idx)
+            rate_lose = sum(hits[i] for i in lose_idx) / len(lose_idx)
+            diff_pp = rate_win - rate_lose
+            win_if_hit = sum(target_flags[i] for i in range(n) if hits[i]) / n_hit
+            win_if_miss = sum(target_flags[i] for i in range(n) if not hits[i]) / (n - n_hit)
+            win_lift = win_if_hit - win_if_miss
+            ev_items.append({
+                "kind": "event",
+                "id": eid,
+                "label": ev_labels[eid],
+                "rate_win": round(rate_win, 4),
+                "rate_lose": round(rate_lose, 4),
+                "diff_pp": round(diff_pp, 4),
+                "win_if_hit": round(win_if_hit, 4),
+                "win_if_miss": round(win_if_miss, 4),
+                "win_lift": round(win_lift, 4),
+                "strength": abs(diff_pp) + abs(win_lift) * 0.5,
+            })
+
+        # ── Parameter attribution & quartile watershed ──
+        param_items = []
+        watersheds = []
+        for pid, p in uncertain_params:
+            vals = [lives[i]["_draws"][pid] for i in range(n) if "_draws" in lives[i] and pid in lives[i]["_draws"]]
+            if len(vals) != n:
+                continue
+            mean_all = sum(vals) / n
+            var_all = sum((v - mean_all) ** 2 for v in vals) / n
+            sd_all = math.sqrt(var_all)
+            if sd_all <= 1e-12:
+                continue
+            mean_win = sum(vals[i] for i in win_idx) / len(win_idx)
+            mean_lose = sum(vals[i] for i in lose_idx) / len(lose_idx)
+            effect_size = (mean_win - mean_lose) / sd_all
+            order_p = sorted(range(n), key=lambda i: vals[i])
+            q = max(5, n // 4)
+            bot_q, top_q = order_p[:q], order_p[-q:]
+            wr_low = sum(target_flags[i] for i in bot_q) / q
+            wr_high = sum(target_flags[i] for i in top_q) / q
+            jump = wr_high - wr_low
+            q25_val = vals[order_p[q - 1]]
+            q75_val = vals[order_p[-q]]
+            param_items.append({
+                "kind": "param",
+                "id": pid,
+                "label": p.get("label") or pid,
+                "param_kind": p.get("kind") or "number",
+                "currency": p.get("currency"),
+                "mean_win": round(mean_win, 6),
+                "mean_lose": round(mean_lose, 6),
+                "effect_size": round(effect_size, 4),
+                "win_rate_low": round(wr_low, 4),
+                "win_rate_high": round(wr_high, 4),
+                "jump": round(jump, 4),
+                "q25": round(q25_val, 6),
+                "q75": round(q75_val, 6),
+                "strength": abs(effect_size) * 0.35 + abs(jump),
+            })
+            if abs(jump) >= 0.05:
+                watersheds.append({
+                    "kind": "param",
+                    "id": pid,
+                    "label": p.get("label") or pid,
+                    "param_kind": p.get("kind") or "number",
+                    "currency": p.get("currency"),
+                    "favorable_direction": "higher" if jump > 0 else "lower",
+                    "from_val": round(q25_val if jump > 0 else q75_val, 6),
+                    "to_val": round(q75_val if jump > 0 else q25_val, 6),
+                    "win_rate_from": round(wr_low if jump > 0 else wr_high, 4),
+                    "win_rate_to": round(wr_high if jump > 0 else wr_low, 4),
+                    "jump": round(abs(jump), 4),
+                })
+
+        for ev in ev_items:
+            if abs(ev["win_lift"]) >= 0.08:
+                favorable = ev["win_lift"] > 0
+                watersheds.append({
+                    "kind": "event",
+                    "id": ev["id"],
+                    "label": ev["label"],
+                    "favorable_direction": "occurs" if favorable else "avoided",
+                    "win_rate_from": ev["win_if_miss"] if favorable else ev["win_if_hit"],
+                    "win_rate_to": ev["win_if_hit"] if favorable else ev["win_if_miss"],
+                    "jump": round(abs(ev["win_lift"]), 4),
+                })
+
+        watersheds.sort(key=lambda w: -w["jump"])
+
+        # Top 3 Success Factors (positive events + favorable params)
+        succ_events = [e for e in ev_items if e["diff_pp"] >= 0.02]
+        fail_events = [e for e in ev_items if e["diff_pp"] <= -0.02]
+        succ_params = [
+            {**p, "direction": "higher" if p["effect_size"] > 0 else "lower"}
+            for p in param_items if abs(p["effect_size"]) >= 0.12 or abs(p["jump"]) >= 0.05
+        ]
+        # Events are clearest for success/failure; pad with strongest params up to 3 each
+        success_factors = sorted(succ_events, key=lambda x: -x["strength"])[:3]
+        if len(success_factors) < 3:
+            used_p = set()
+            for p in sorted(succ_params, key=lambda x: -x["strength"]):
+                if p["id"] not in used_p:
+                    used_p.add(p["id"])
+                    success_factors.append(p)
+                if len(success_factors) >= 3:
+                    break
+
+        failure_drivers = sorted(fail_events, key=lambda x: -x["strength"])[:3]
+        if len(failure_drivers) < 3:
+            # Adverse side of strong parameters (opposite of winner mean)
+            used_p = {f["id"] for f in failure_drivers if f["kind"] == "param"}
+            for p in sorted(succ_params, key=lambda x: -x["strength"]):
+                if p["id"] not in used_p:
+                    used_p.add(p["id"])
+                    failure_drivers.append({
+                        **p,
+                        "direction": "lower" if p["effect_size"] > 0 else "higher",
+                    })
+                if len(failure_drivers) >= 3:
+                    break
+
+        per_option[oid] = {
+            "split_basis": split_basis,
+            "n_total": n,
+            "n_winners": len(win_idx),
+            "n_losers": len(lose_idx),
+            "winner_share": round(len(win_idx) / n, 4),
+            "loser_share": round(len(lose_idx) / n, 4),
+            "success_factors": success_factors[:3],
+            "failure_drivers": failure_drivers[:3],
+            "watersheds": watersheds[:2],
+            "events": sorted(ev_items, key=lambda x: -x["strength"])[:6],
+        }
+
+    if not per_option:
+        return None
+    # Focus on the most informative option (prefer beats_alternatives split, then best)
+    focus = next(
+        (o for o in [summ["best"], summ.get("runner_up"), *opts]
+         if o and o in per_option and per_option[o]["split_basis"] == "beats_alternatives"),
+        summ["best"] if summ["best"] in per_option else next(iter(per_option)),
+    )
+    return {"focus_option": focus, "per_option": per_option}
+
+
+def _compute_failure_timeline(model: Dict[str, Any], sim: Dict[str, Any],
+                              consts: Dict[str, Tuple[float, float]],
+                              summ: Dict[str, Any],
+                              attribution: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """Decompose failure / cash-shortfall / early-exit timing by phase (Death Valley Timeline)."""
+    lives = sim.get("lives") or []
+    if model.get("fixed_cash_schedule") or len(lives) < 20:
+        return None
+    opts = sim["options"]
+    n = len(lives)
+    h = int(model.get("horizon_months") or 12)
+    h_key = str(h)
+    buckets = _phase_buckets(h)
+    ev_labels = {
+        e["id"]: event_display_label(e["id"], e.get("label"))
+        for e in model.get("events") or []
+    }
+    utils_by_opt = {o: [_utility(model, l[o], consts) for l in lives] for o in opts}
+
+    per_option: Dict[str, Any] = {}
+    for oid in opts:
+        # Identify statistically adverse events for this option
+        adverse_eids = set()
+        if attribution and oid in (attribution.get("per_option") or {}):
+            for ev in attribution["per_option"][oid].get("events") or []:
+                if ev.get("diff_pp", 0.0) <= -0.02:
+                    adverse_eids.add(ev["id"])
+
+        u_own = utils_by_opt[oid]
+        if len(opts) >= 2:
+            other_opts = [o for o in opts if o != oid]
+            loser_flags = [u_own[i] < max(utils_by_opt[o][i] for o in other_opts) for i in range(n)]
+            if sum(loser_flags) < max(5, int(n * 0.05)):
+                q_cut = sorted(u_own)[max(0, n // 4)]
+                loser_flags = [u <= q_cut for u in u_own]
+        else:
+            q_cut = sorted(u_own)[max(0, n // 4)]
+            loser_flags = [u <= q_cut for u in u_own]
+
+        phase_counts = [0] * len(buckets)
+        phase_causes: List[Dict[Tuple[str, str], int]] = [{} for _ in buckets]
+        total_failed = 0
+
+        for i, life in enumerate(lives):
+            out = life[oid]
+            triggers: List[Tuple[float, str, str]] = []
+
+            # 1. Cash shortfall / depletion month from ledger
+            cash_row = (out.get("_cash") or {}).get(h_key) or {}
+            t_cash = cash_row.get("cash_first_missed")
+            if t_cash is None:
+                t_cash = cash_row.get("cash_zero_month")
+            if t_cash is not None and 0 <= float(t_cash) <= h:
+                triggers.append((float(t_cash), "现金断流/付款缺口", "Cash shortfall / depletion"))
+
+            # 2. Mid-way abandonment / switch
+            t_sw = out.get("t_switch")
+            if t_sw is not None and 0 <= float(t_sw) <= h:
+                sw_id = out.get("switched") or ""
+                sw_lbl = ev_labels.get(sw_id)
+                triggers.append((
+                    float(t_sw),
+                    sw_lbl or "中途放弃/转向备选方案",
+                    sw_lbl or "Early exit / switch to fallback",
+                ))
+
+            # 3. Adverse events on losing paths
+            if loser_flags[i]:
+                for eid in adverse_eids:
+                    t_ev = _option_event_month(model, life, oid, eid)
+                    if t_ev is not None and 0 <= t_ev <= h:
+                        lbl = ev_labels.get(eid)
+                        if lbl:
+                            triggers.append((t_ev, lbl, lbl))
+
+            if not triggers:
+                continue
+            triggers.sort(key=lambda item: item[0])
+            t_fail, c_zh, c_en = triggers[0]
+            m_fail = max(1, min(h, int(math.ceil(t_fail)) if t_fail > 0 else 1))
+            for b_idx, (lo, hi, _, _) in enumerate(buckets):
+                if lo <= m_fail <= hi:
+                    phase_counts[b_idx] += 1
+                    phase_causes[b_idx][(c_zh, c_en)] = phase_causes[b_idx].get((c_zh, c_en), 0) + 1
+                    total_failed += 1
+                    break
+
+        if total_failed < max(5, int(n * 0.02)):
+            continue
+
+        phases = []
+        for b_idx, (lo, hi, l_zh, l_en) in enumerate(buckets):
+            cnt = phase_counts[b_idx]
+            ranked_causes = sorted(phase_causes[b_idx].items(), key=lambda kv: -kv[1])[:3]
+            phases.append({
+                "start_month": lo,
+                "end_month": hi,
+                "label_zh": l_zh,
+                "label_en": l_en,
+                "count": cnt,
+                "share_of_all": round(cnt / n, 4),
+                "share_of_fails": round(cnt / total_failed, 4) if total_failed else 0.0,
+                "top_causes": [
+                    {
+                        "label_zh": c_zh,
+                        "label_en": c_en,
+                        "share_in_phase": round(c_cnt / cnt, 4) if cnt else 0.0,
+                        "share_of_all": round(c_cnt / n, 4),
+                    }
+                    for (c_zh, c_en), c_cnt in ranked_causes
+                ],
+            })
+        per_option[oid] = {
+            "horizon_months": h,
+            "n_total": n,
+            "n_failed": total_failed,
+            "total_fail_rate": round(total_failed / n, 4),
+            "phases": phases,
+        }
+
+    if not per_option:
+        return None
+    focus_attr = (attribution or {}).get("focus_option")
+    if focus_attr in per_option:
+        focus = focus_attr
+    else:
+        focus = max(per_option, key=lambda o: per_option[o]["total_fail_rate"])
+    return {"focus_option": focus, "per_option": per_option}
+
+
 def run_model(model: Dict[str, Any], *, sims: int = DEFAULT_SIMS, seed: int = DEFAULT_SEED,
               variants: Optional[List[Dict[str, Any]]] = None, with_flips: bool = True,
               cancel_check=None) -> Dict[str, Any]:
@@ -912,7 +1293,10 @@ def run_model(model: Dict[str, Any], *, sims: int = DEFAULT_SIMS, seed: int = DE
     if model.get("fixed_cash_schedule"):
         sims = 1
     models = [model] + list(model.get("members") or [])
-    runs = [_simulate(m, sims, seed, cancel_check=cancel_check, collect_funding=True) for m in models]
+    runs = [
+        _simulate(m, sims, seed, keep=(idx == 0), cancel_check=cancel_check, collect_funding=True)
+        for idx, m in enumerate(models)
+    ]
     base = runs[0]
     consts = _norm_consts(model, [l for r in runs for l in r["lives"]])
     summ = _pooled(model, runs, consts) if len(models) > 1 else _summarise(model, base, consts)
@@ -928,6 +1312,12 @@ def run_model(model: Dict[str, Any], *, sims: int = DEFAULT_SIMS, seed: int = DE
         res["ensemble"] = _ensemble_record(models, [_summarise(m, r, consts) for m, r in zip(models, runs)], summ)
     res["comparison"] = _comparison(model, summ)
     res["cash_overview"] = _cash_overview(model, runs)
+    attribution = _compute_attribution(model, base, consts, summ)
+    if attribution:
+        res["attribution"] = attribution
+    failure_timeline = _compute_failure_timeline(model, base, consts, summ, attribution)
+    if failure_timeline:
+        res["failure_timeline"] = failure_timeline
     mid = next((d["id"] for d in model["dimensions"] if d["kind"] == "money"), None)
     res["check"] = {o["id"]: {"money_mean_mc": (summ["per_option"][o["id"]]["dims"].get(mid) or {}).get("mean"),
                               "money_mean_analytic": analytic_money(model, o["id"])}

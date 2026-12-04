@@ -68,6 +68,12 @@ export const PERSONAL_EXAMPLES = [
     + 'I care most about long-term income and career ceiling, but two years without pay worries me.',
   "My partner got a job offer in another city. We've been together 6 years and I like my own job a lot. "
     + "Do I move with them, stay and try long distance for a year, or ask them to turn it down?",
+  "I have ¥300k savings and 12 months of runway to build an indie AI productivity app solo. "
+    + "From this same starting point, compare 4 monetization & GTM strategies: "
+    + "(1) One-time purchase via Product Hunt / social launch, "
+    + "(2) Freemium + monthly SaaS subscription via SEO/content, "
+    + "(3) High-ticket niche B2B workflow tool via cold outreach, "
+    + "(4) Keep day job & validate nights/weekends first before quitting.",
 ];
 
 export const PERSONAL_EXAMPLE_CARDS = [
@@ -76,6 +82,12 @@ export const PERSONAL_EXAMPLE_CARDS = [
     title: '5th product or $150k offer?',
     summary: '38yo · 4 past misses · $40k saved · 18-month runway vs stable $150k/yr salary.',
     prompt: PERSONAL_EXAMPLES[0],
+  },
+  {
+    tag: 'Multi-Strategy · 4 Paths',
+    title: 'Indie AI App: 4 Monetization Paths',
+    summary: 'Same ¥300k runway · compare One-time vs SaaS vs Niche B2B vs Validate part-time.',
+    prompt: PERSONAL_EXAMPLES[3],
   },
   {
     tag: 'MBA vs Promotion',

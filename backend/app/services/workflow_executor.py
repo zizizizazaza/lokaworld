@@ -613,7 +613,7 @@ def reconcile_orphan_runs(clear_heartbeats: bool = False) -> int:
         # run is alive inside ANOTHER worker process — this worker just
         # (re)started and must not mark it interrupted.
         hb = signals().last_heartbeat(run_id)
-        if hb is not None and (time.time() - hb) < 120:
+        if hb is not None and (time.time() - hb) < 180:
             continue
         # Age floor — see _MIN_ORPHAN_AGE_SEC. reserve_run() writes one of these
         # files before the worker exists, so this pass races the planner too.
@@ -1031,17 +1031,26 @@ def start_run(dag: WorkflowDAG, *,
     # a long LLM call (which has no abort path of its own).
     def _heartbeat_loop() -> None:
         terminal = ("completed", "failed", "cancelled", "interrupted")
-        signals().heartbeat(run_id)
-        while state.status not in terminal:
-            time.sleep(30)
+        try:
             signals().heartbeat(run_id)
-            if signals().cancel_requested(run_id) and not state.cancel_requested:
-                state.cancel_requested = True
-                with _RUNS_LOCK:
-                    ev = _RESUME_EVENTS.get(run_id)
-                if ev is not None:
-                    ev.set()
-        signals().clear(run_id)
+        except Exception as hb_err:  # noqa: BLE001
+            logger.warning(f"heartbeat init failed for {run_id}: {hb_err}")
+        while state.status not in terminal:
+            time.sleep(15)
+            try:
+                signals().heartbeat(run_id)
+                if signals().cancel_requested(run_id) and not state.cancel_requested:
+                    state.cancel_requested = True
+                    with _RUNS_LOCK:
+                        ev = _RESUME_EVENTS.get(run_id)
+                    if ev is not None:
+                        ev.set()
+            except Exception as hb_err:  # noqa: BLE001
+                logger.warning(f"heartbeat tick failed for {run_id}: {hb_err}")
+        try:
+            signals().clear(run_id)
+        except Exception:  # noqa: BLE001
+            pass
 
     threading.Thread(target=_heartbeat_loop, daemon=True).start()
 

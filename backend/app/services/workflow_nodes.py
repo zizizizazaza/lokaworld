@@ -1603,6 +1603,67 @@ def _run_baseline_sim(ctx: "NodeContext", node) -> None:
                 pass
 
 
+def _host_memory_gb() -> tuple[Optional[float], Optional[float]]:
+    """Return (mem_total_gb, mem_available_gb) on Linux via /proc/meminfo, else (None, None)."""
+    try:
+        if not os.path.exists("/proc/meminfo"):
+            return None, None
+        total_kb = avail_kb = None
+        with open("/proc/meminfo", "r", encoding="utf-8") as fh:
+            for line in fh:
+                if line.startswith("MemTotal:"):
+                    total_kb = int(line.split()[1])
+                elif line.startswith("MemAvailable:"):
+                    avail_kb = int(line.split()[1])
+                if total_kb is not None and avail_kb is not None:
+                    break
+        return (
+            (total_kb / (1024 * 1024)) if total_kb else None,
+            (avail_kb / (1024 * 1024)) if avail_kb else None,
+        )
+    except Exception:  # noqa: BLE001
+        return None, None
+
+
+def _resolve_sim_platform(ctx: NodeContext) -> str:
+    """Choose OASIS platform mode safely for host RAM & agent scale.
+
+    "parallel" runs Twitter + Reddit + TWO twhin-bert recsys models in one
+    process (~10 GB peak RAM on 100-200 agents -> OOM kill on 15 GB hosts).
+    When SIM_PLATFORM is unset or "auto", automatically downgrade to single-
+    platform "twitter" (--twitter-only) if host memory is constrained or
+    agent_count >= 100 on <= 20 GB RAM hosts. Explicit SIM_PLATFORM=twitter|
+    reddit|parallel is always honoured.
+    """
+    raw = os.environ.get("SIM_PLATFORM", "auto").strip().lower()
+    if raw in ("twitter", "reddit", "parallel"):
+        return raw
+    agent_count = int(getattr(ctx, "agent_count", 0) or 0)
+    if agent_count <= 0:
+        try:
+            pf = ctx.run_dir / "03d_profiles.json"
+            if pf.exists():
+                loaded = json.loads(pf.read_text(encoding="utf-8"))
+                agent_count = len(loaded) if isinstance(loaded, list) else len(loaded.get("profiles") or [])
+        except Exception:  # noqa: BLE001
+            agent_count = 0
+    total_gb, avail_gb = _host_memory_gb()
+    if avail_gb is not None and avail_gb < 8.0:
+        logger.warning(
+            f"SIM_PLATFORM=auto: MemAvailable={avail_gb:.1f}GB < 8GB — using "
+            f"single-platform 'twitter' to prevent OOM (agents={agent_count})"
+        )
+        return "twitter"
+    if agent_count >= 100 and (total_gb is None or total_gb <= 20.0):
+        logger.warning(
+            f"SIM_PLATFORM=auto: agents={agent_count} >= 100 on "
+            f"{f'{total_gb:.1f}GB' if total_gb else 'unknown-RAM'} host — using "
+            f"single-platform 'twitter' to prevent OOM"
+        )
+        return "twitter"
+    return "parallel"
+
+
 def handle_simulation_run(ctx: NodeContext, node: WorkflowNode) -> None:
     """Start the OASIS simulation and poll until it finishes."""
     if not ctx.simulation_id:
@@ -1611,6 +1672,10 @@ def handle_simulation_run(ctx: NodeContext, node: WorkflowNode) -> None:
     # sets ctx.baseline_* for the report to express deviations; on the default
     # path (gate off) it returns immediately and nothing below changes.
     _run_baseline_sim(ctx, node)
+    # Reclaim memory from world-building / profile generation before spawning
+    # the memory-heavy OASIS + torch/twhin-bert subprocess.
+    import gc as _gc
+    _gc.collect()
     ctx.emit(node.id, 0, f"Running {ctx.max_rounds} rounds...")
 
     # Queue mode at the global concurrency cap: when the runner answers
@@ -1625,57 +1690,47 @@ def handle_simulation_run(ctx: NodeContext, node: WorkflowNode) -> None:
     except ValueError:
         max_queue_wait = 7200
     queue_poll = 20
-    queued_for = 0
-    # Platform selection. "parallel" runs Twitter + Reddit concurrently in ONE
-    # process, holding both environments + agent graphs + recsys (twhin-bert)
-    # models at once — the heaviest memory mode (observed ~10GB peak, enough to
-    # OOM a 15GB host with the ~5.7GB baseline stack). Set SIM_PLATFORM=twitter
-    # (or reddit) to run a single platform: skips the other platform's env,
-    # agent graph and model entirely, roughly halving peak RAM — at the cost of
-    # that platform's discourse in the simulation. Defaults to parallel so
-    # behavior is unchanged unless the env var is set.
-    sim_platform = os.environ.get("SIM_PLATFORM", "parallel").strip().lower()
-    if sim_platform not in ("twitter", "reddit", "parallel"):
-        sim_platform = "parallel"
-    while True:
-        start = ctx.post_json("/api/simulation/start", {
-            "simulation_id": ctx.simulation_id,
-            "platform": sim_platform,
-            "max_rounds": ctx.max_rounds,
-        })
-        if start.get("success"):
-            break
-        err = str(start.get("error") or "")
-        if "Server busy" not in err:
-            raise RuntimeError(f"sim start failed: {err}")
-        if queued_for >= max_queue_wait:
-            raise RuntimeError(
-                f"sim start failed: waited {queued_for // 60} min in the "
-                f"queue without a simulation slot opening — {err}")
-        if queued_for == 0:
-            logger.info(f"{node.id} queued for a simulation slot: {err}")
-        # Pull our place in line out of the runner's "you are #N in the queue"
-        # message (strict FIFO — see SimulationRunner._fifo_*). 0 = unknown.
-        import re as _re
-        _pm = _re.search(r"#(\d+)", err)
-        position = int(_pm.group(1)) if _pm else 0
-        pos_txt = f", position #{position}" if position else ""
-        ctx.emit(node.id, 0,
-                 f"Queued — waiting for a simulation slot{pos_txt} "
-                 f"({queued_for // 60} min in queue)")
-        # Structured event so the frontend can render a distinct "Queued" badge
-        # on the simulation step (not just the plain progress-message text).
-        ctx.emit_event("sim_queued", {
-            "seconds": queued_for,
-            "minutes": queued_for // 60,
-            "position": position,
-        })
-        ctx.check_cancel()
-        time.sleep(queue_poll)
-        queued_for += queue_poll
-    # Slot acquired — clear the queued badge before the rounds start streaming.
-    if queued_for > 0:
-        ctx.emit_event("sim_queued", {"cleared": True})
+    sim_platform = _resolve_sim_platform(ctx)
+    retried_single_platform = False
+
+    def _start_with_queue(platform_name: str) -> Dict[str, Any]:
+        queued_for = 0
+        while True:
+            start_resp = ctx.post_json("/api/simulation/start", {
+                "simulation_id": ctx.simulation_id,
+                "platform": platform_name,
+                "max_rounds": ctx.max_rounds,
+            })
+            if start_resp.get("success"):
+                if queued_for > 0:
+                    ctx.emit_event("sim_queued", {"cleared": True})
+                return start_resp
+            err = str(start_resp.get("error") or "")
+            if "Server busy" not in err:
+                raise RuntimeError(f"sim start failed: {err}")
+            if queued_for >= max_queue_wait:
+                raise RuntimeError(
+                    f"sim start failed: waited {queued_for // 60} min in the "
+                    f"queue without a simulation slot opening — {err}")
+            if queued_for == 0:
+                logger.info(f"{node.id} queued for a simulation slot: {err}")
+            import re as _re
+            _pm = _re.search(r"#(\d+)", err)
+            position = int(_pm.group(1)) if _pm else 0
+            pos_txt = f", position #{position}" if position else ""
+            ctx.emit(node.id, 0,
+                     f"Queued — waiting for a simulation slot{pos_txt} "
+                     f"({queued_for // 60} min in queue)")
+            ctx.emit_event("sim_queued", {
+                "seconds": queued_for,
+                "minutes": queued_for // 60,
+                "position": position,
+            })
+            ctx.check_cancel()
+            time.sleep(queue_poll)
+            queued_for += queue_poll
+
+    start = _start_with_queue(sim_platform)
     ctx.save("04a_start.json", start["data"])
 
     # Map each agent's OASIS user_id → its influence-graph node_id, so the action
@@ -1744,10 +1799,26 @@ def handle_simulation_run(ctx: NodeContext, node: WorkflowNode) -> None:
 
     last_round_emitted = -1
     last_action_offset = 0
+    consecutive_poll_errors = 0
     while True:
         ctx.check_cancel()
-        status = ctx.get(f"/api/simulation/{ctx.simulation_id}/run-status")
-        sd = status["data"]
+        try:
+            status = ctx.get(f"/api/simulation/{ctx.simulation_id}/run-status")
+            sd = status["data"]
+            consecutive_poll_errors = 0
+        except Exception as poll_err:  # noqa: BLE001
+            consecutive_poll_errors += 1
+            if consecutive_poll_errors >= 5:
+                raise RuntimeError(
+                    f"simulation status polling failed {consecutive_poll_errors} "
+                    f"times consecutively: {poll_err}"
+                ) from poll_err
+            logger.warning(
+                f"{node.id} transient status poll error "
+                f"({consecutive_poll_errors}/5): {poll_err}"
+            )
+            time.sleep(min(10.0, ctx.poll_interval * consecutive_poll_errors))
+            continue
         runner = sd.get("runner_status", "idle")
         cur = sd.get("current_round", 0)
         tot = sd.get("total_rounds", ctx.max_rounds) or ctx.max_rounds
@@ -1872,8 +1943,48 @@ def handle_simulation_run(ctx: NodeContext, node: WorkflowNode) -> None:
         if runner in ("completed", "stopped", "finished"):
             ctx.save("04b_run_status_final.json", sd)
             break
-        if runner == "error":
-            raise RuntimeError(f"simulation runner error: {sd}")
+        if runner in ("error", "failed"):
+            err_msg = str(sd.get("error") or "")
+            total_acts = int(sd.get("total_actions_count") or 0)
+            has_usable_progress = (
+                cur >= max(1, tot // 2) and (last_action_offset > 0 or total_acts > 0)
+            )
+            # If dual-platform parallel mode died (e.g. OOM SIGKILL -9) and we
+            # have not yet retried in single-platform mode, retry once on
+            # twitter-only (--twitter-only halves peak RAM).
+            if sim_platform == "parallel" and not retried_single_platform:
+                retried_single_platform = True
+                sim_platform = "twitter"
+                logger.warning(
+                    f"{node.id} parallel simulation failed at round {cur}/{tot} "
+                    f"({err_msg[:200]}) — retrying in single-platform 'twitter' mode"
+                )
+                ctx.emit(
+                    node.id,
+                    max(5, pct),
+                    "Dual-platform simulation hit memory limit; retrying in single-platform mode...",
+                )
+                import gc as _gc
+                _gc.collect()
+                start = _start_with_queue(sim_platform)
+                ctx.save("04a_start.json", start["data"])
+                last_round_emitted = -1
+                last_action_offset = 0
+                time.sleep(ctx.poll_interval)
+                continue
+            # If the simulation already ran >= 50% of rounds and collected real
+            # agent actions, salvage the partial run cleanly instead of losing
+            # all completed work to a late-stage worker crash.
+            if has_usable_progress:
+                logger.warning(
+                    f"{node.id} simulation runner exited with '{runner}' after "
+                    f"round {cur}/{tot} ({max(last_action_offset, total_acts)} actions); "
+                    f"salvaging completed rounds for downstream report"
+                )
+                sd_salvaged = {**sd, "salvaged": True, "salvaged_at_round": cur}
+                ctx.save("04b_run_status_final.json", sd_salvaged)
+                break
+            raise RuntimeError(f"simulation runner {runner}: {sd}")
         time.sleep(ctx.poll_interval)
 
     # Persist actions for downstream nodes (chart_aggregation, report)
