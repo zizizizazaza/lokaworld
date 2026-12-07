@@ -160,7 +160,7 @@ def _default_sandbox_spec(question: str, lang: str, submode: str) -> Dict[str, A
         question,
         [r"(\d+)\s*(?:轮|回合|期|rounds?|turns?)", r"(\d+)\s*(?:天|日|days?)"],
         default=10 if sub == "game" else (8 if sub == "market" else 7),
-        lo=5, hi=16,
+        lo=3, hi=16,
     )
     round_unit = ("天" if ("天" in question or sub == "network") else "轮") if zh else ("Day" if ("day" in question.lower() or sub == "network") else "Round")
 
@@ -259,7 +259,7 @@ def _clean_sandbox_spec(raw: Optional[Dict[str, Any]], question: str, lang: str,
         if isinstance(raw.get(k), str) and raw[k].strip():
             spec[k] = raw[k].strip()[:240]
     try:
-        spec["rounds"] = int(_clamp(round(float(raw.get("rounds", fb["rounds"]))), 5, 16))
+        spec["rounds"] = int(_clamp(round(float(raw.get("rounds", fb["rounds"]))), 3, 16))
     except (TypeError, ValueError):
         pass
     if isinstance(raw.get("actors"), list) and len(raw["actors"]) >= 2:
@@ -2001,8 +2001,8 @@ def build_sandbox_report(
     scorecard = results.get("scorecard") or []
 
     title = (
-        f"个人决策推演：{spec['title']}"
-        if zh else f"Personal decision: {spec['title']}"
+        f"多轮博弈推演：{spec['title']}"
+        if zh else f"Multi-round sandbox: {spec['title']}"
     )
 
     try:

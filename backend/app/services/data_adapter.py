@@ -704,7 +704,16 @@ def _get_md_renderer():
     return md
 
 
-_PERSONAL_REPORT_PREFIXES = ("# 个人决策推演：", "# Personal decision:")
+_PERSONAL_REPORT_PREFIXES = (
+    "# 个人决策推演：",
+    "# 受众调研报告：",
+    "# 多轮博弈推演：",
+    "# 受控对照实验：",
+    "# Personal decision:",
+    "# Audience survey:",
+    "# Multi-round sandbox:",
+    "# Controlled experiment:",
+)
 
 
 def md_body_to_html(md: str, *, strip_bilingual_quotes: bool = True) -> str:
