@@ -109,6 +109,79 @@ const NODE_TYPE_META = {
     desc: (label) => `${label} is a media and sentiment amplifier node. It propagates information — positive, neutral, or negative — through the consumer agent network, modifying booking intent and spending willingness in real time. A single high-reach post from this node can shift 3–8% of agent demand within a simulation round.`,
     stats: ['Reach Score', 'Sentiment Polarity', 'Virality Index', 'Demand Shift'],
   },
+  // Personal decision & multi-engine world graph node types
+  Self: {
+    role: 'Decision Center (Protagonist)',
+    icon: '🎯',
+    desc: (label) => `${label} sits at the center of this decision world. All surrounding people, organizations, markets, and external forces connect here to shape outcomes across simulated paths.`,
+    stats: ['Decision Scope', 'Influence', 'Connections', 'Path Sensitivity'],
+  },
+  Protagonist: {
+    role: 'Decision Maker',
+    icon: '🎯',
+    desc: (label) => `${label} is the central protagonist whose options and trade-offs are being simulated across parallel scenarios.`,
+    stats: ['Decision Scope', 'Influence', 'Connections', 'Path Sensitivity'],
+  },
+  Organization: {
+    role: 'Key Organization / Counterparty',
+    icon: '🏢',
+    desc: (label) => `${label} is a key organization or counterparty in this scenario whose policies, offers, or purchasing decisions directly affect the outcome.`,
+    stats: ['Influence', 'Bargaining Power', 'Decision Weight', 'Connections'],
+  },
+  Market: {
+    role: 'Market / Demand Force',
+    icon: '📊',
+    desc: (label) => `${label} represents a market segment or demand environment whose growth, competition, and willingness to pay shift scenario probabilities.`,
+    stats: ['Demand Signal', 'Volatility', 'Influence', 'Connections'],
+  },
+  Channel: {
+    role: 'External Channel / Macro Factor',
+    icon: '🌊',
+    desc: (label) => `${label} is an external channel or macro variable (e.g., funding climate, hiring demand, platform algorithm) that transmits shocks across the decision network.`,
+    stats: ['Transmission Strength', 'Uncertainty', 'Reach', 'Connections'],
+  },
+  'Core org': {
+    role: 'Core Organization Hub',
+    icon: '🏛️',
+    desc: (label) => `${label} is a core organization hub whose strategic actions propagate to downstream stakeholder groups and members.`,
+    stats: ['Authority', 'Reach', 'Influence', 'Connections'],
+  },
+  Group: {
+    role: 'Stakeholder / Cohort Cluster',
+    icon: '👥',
+    desc: (label) => `${label} is a stakeholder cluster grouping individual agents with shared incentives, demographics, or market roles.`,
+    stats: ['Group Size', 'Cohesion', 'Influence', 'Connections'],
+  },
+  Member: {
+    role: 'Simulated Agent',
+    icon: '👤',
+    desc: (label) => `${label} is an individual virtual participant acting according to their own background, incentives, and local observations during the simulation.`,
+    stats: ['Role', 'Group', 'Activity', 'Connections'],
+  },
+  KOL: {
+    role: 'Opinion Leader / Hub Node',
+    icon: '📣',
+    desc: (label) => `${label} is a high-reach opinion leader or hub node whose stance and posts propagate sentiment across connected audience members.`,
+    stats: ['Reach', 'Influence', 'Stance', 'Connections'],
+  },
+  Actor: {
+    role: 'Strategic Sandbox Actor',
+    icon: '♟️',
+    desc: (label) => `${label} is an active strategic player making round-by-round pricing, capacity, or competitive moves in the sandbox.`,
+    stats: ['Market Share', 'Strategy', 'Cash Reserve', 'Connections'],
+  },
+  Segment: {
+    role: 'Target Audience Segment',
+    icon: '🧩',
+    desc: (label) => `${label} is a stratified audience cohort in the synthetic survey panel with distinct willingness-to-pay and preference profiles.`,
+    stats: ['Sample Share', 'Intent Rate', 'Median WTP', 'Connections'],
+  },
+  Evaluator: {
+    role: 'Blind Screening Evaluator',
+    icon: '⚖️',
+    desc: (label) => `${label} is an independent evaluator reviewing randomized subject pools under controlled experimental conditions.`,
+    stats: ['Screening Pool', 'Criteria', 'Selection Rate', 'Connections'],
+  },
 };
 
 // ── Per-node insights ────────────────────────────────────────────────────

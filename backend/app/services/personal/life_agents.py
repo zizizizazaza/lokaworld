@@ -681,14 +681,14 @@ def run_agents(question: str, summary: str, lang: str, world: Dict[str, Any],
     roster = [{"id": "protagonist", "name": cast["protagonist"]["name"], "type": "Protagonist",
                "department": self_label, "persona": cast["protagonist"]["persona"],
                "summary": cast["protagonist"]["persona"][:200], "profession": self_label,
-               "is_core": True, "role_id": "protagonist",
+               "is_core": True, "role_id": "protagonist", "node_id": "self",
                "interests": [c["label"] for c in cast["protagonist"]["choices"]][:4]}]
     for r in cast["roles"]:
         for m in r["members"]:
             roster.append({"id": m["id"], "name": m["name"], "type": r["kind"].capitalize(),
                            "department": r["name"], "persona": m["persona"] or r["persona"],
                            "summary": (m["persona"] or r["persona"])[:200], "profession": r["name"],
-                           "is_core": False, "role_id": r["id"],
+                           "is_core": False, "role_id": r["id"], "node_id": str(r.get("node") or ""),
                            "choices": [c["label"] for c in r["choices"]],
                            "interests": [c["label"] for c in r["choices"]][:4]})
     for member in roster:
@@ -704,7 +704,7 @@ def run_agents(question: str, summary: str, lang: str, world: Dict[str, Any],
     return {
         "config": dict(sim_cfg), "cast_fallback": bool(cast.get("fallback")),
         "protagonist": cast["protagonist"],
-        "roles": [{k: r[k] for k in ("id", "name", "kind", "collective", "influence", "persona", "choices")}
+        "roles": [{k: r.get(k) for k in ("id", "name", "kind", "node", "collective", "influence", "persona", "choices")}
                   | {"members": len(r["members"])} for r in cast["roles"]],
         **saved_record(roster, stories, rr["actions"]),
         "calibration": cal, "stats": rr["stats"],
