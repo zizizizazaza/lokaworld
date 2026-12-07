@@ -919,8 +919,8 @@ def build_survey_report(
     opt_p = results.get("optimal_price")
 
     title = (
-        f"个人决策推演：{spec['title']}"
-        if zh else f"Personal decision: {spec['title']}"
+        f"受众调研报告：{spec['title']}"
+        if zh else f"Audience survey: {spec['title']}"
     )
 
     try:

@@ -161,7 +161,7 @@ def _pick_scene_layout(idx: int, sc: Dict[str, Any]) -> Tuple[str, str]:
 
 def _scene_director_sys(lang: str, width: int = VIDEO_WIDTH, height: int = VIDEO_HEIGHT) -> str:
     is_vert = height > width
-    safe_pad = "padding: 112px 42px 235px 42px" if is_vert else "padding: 82px 80px 118px 80px"
+    safe_pad = "padding: 112px 42px 235px 42px" if is_vert else "padding: 82px 80px 134px 80px"
     head_sz = "60px–96px" if is_vert else "88px–148px"
     num_sz = "92px–136px" if is_vert else "128px–180px"
     return (
@@ -179,7 +179,7 @@ def _scene_director_sys(lang: str, width: int = VIDEO_WIDTH, height: int = VIDEO
         "   - `.s2` starts with `clip-path: inset(0 100% 0 0)` and wipes in cleanly at ~33% of `sc.duration_s` (`clipPath: 'inset(0 0% 0 0)'`), completely covering `.s1`. `.s3` starts with `clip-path: inset(0 100% 0 0)` and wipes in at ~66%, completely covering `.s2`. NEVER fade out the final `.shot` before `sc.duration_s` (keep the final frame crisp and visible all the way to `sc.duration_s`!).\n"
         "   - Inside any single `.shot`, use clean `display: flex` or `display: grid` layout (NEVER stack two `position: absolute` text blocks on top of each other!).\n"
         "2. **TYPE IS THE ACTOR (`字就是演员`) + STRICT HIGH CONTRAST**:\n"
-        f"   - Giant bold kinetic headlines (`{head_sz}`, font-weight 900, line-height 1.08), giant numbers (`{num_sz}`, `font-variant-numeric: tabular-nums`).\n"
+        f"   - Giant bold kinetic headlines (`{head_sz}`, font-weight 900, line-height 1.08, `text-wrap: balance`), giant numbers (`{num_sz}`, `font-variant-numeric: tabular-nums`). Size CJK headlines so short phrases NEVER break off a single orphan character onto a new line.\n"
         "   - ALWAYS pair each `.shot`'s `background` with its matching high-contrast `text` and `accent` color from the provided pairs! NEVER put dark text on a dark background or dim headlines below `opacity: 0.85`.\n"
         "   - Keep every distinct number/stat in its OWN dedicated HTML element with its EXACT real value from `sc` (NEVER share a counter variable across two different stats!).\n"
         "3. **COMPOSITIONAL VARIETY (BREAK THE LEFT-ALIGNED SLIDE HABIT!)**:\n"
@@ -254,22 +254,23 @@ def _builtin_kinetic_scene(idx: int, sc: Dict[str, Any], shot_pairs: List[Tuple[
     )[:72])
     narr = html.escape(str(sc.get("narration") or "")[:90])
 
+    head_px = 104 if len(headline) <= 6 else (80 if len(headline) <= 12 else 62)
     css = f"""
-#sc-{idx} .bk-a {{ position:absolute; inset:0; background:{p0[0]}; color:{p0[1]}; display:flex; flex-direction:column; justify-content:center; padding:70px 88px 120px 88px; }}
-#sc-{idx} .bk-b {{ position:absolute; inset:0; background:{p1[0]}; color:{p1[1]}; display:flex; flex-direction:column; justify-content:center; padding:70px 88px 120px 88px; clip-path:inset(0 100% 0 0); }}
+#sc-{idx} .bk-a {{ position:absolute; inset:0; background:{p0[0]}; color:{p0[1]}; display:flex; flex-direction:column; justify-content:center; padding:70px 88px 136px 88px; }}
+#sc-{idx} .bk-b {{ position:absolute; inset:0; background:{p1[0]}; color:{p1[1]}; display:flex; flex-direction:column; justify-content:center; padding:70px 88px 136px 88px; clip-path:inset(0 100% 0 0); }}
 #sc-{idx} .bk-tag {{ font-size:18px; font-weight:800; letter-spacing:0.14em; color:{p0[2]}; margin-bottom:18px; text-transform:uppercase; }}
-#sc-{idx} .bk-big {{ font-size:112px; font-weight:900; line-height:1.06; letter-spacing:-0.02em; }}
-#sc-{idx} .bk-sub {{ font-size:32px; font-weight:700; line-height:1.45; max-width:980px; margin-top:22px; opacity:0.9; }}
+#sc-{idx} .bk-big {{ font-size:{head_px}px; font-weight:900; line-height:1.12; letter-spacing:-0.02em; text-wrap:balance; }}
+#sc-{idx} .bk-sub {{ font-size:30px; font-weight:700; line-height:1.45; max-width:980px; margin-top:22px; opacity:0.9; text-wrap:balance; }}
 #sc-{idx} .bk-bar {{ width:110px; height:8px; background:{p1[2]}; margin-bottom:24px; }}
 """
     html_s = f"""
-<div class="bk-a">
+<div class="shot bk-a">
   <div class="bk-tag">{chapter}</div>
   <div class="bk-big">{headline}</div>
 </div>
-<div class="bk-b">
+<div class="shot bk-b">
   <div class="bk-bar"></div>
-  <div class="bk-big" style="font-size:68px">{sub or headline}</div>
+  <div class="bk-big" style="font-size:64px">{sub or headline}</div>
   <div class="bk-sub" style="font-size:24px;opacity:0.78">{narr}</div>
 </div>
 """
@@ -321,6 +322,10 @@ __CSS_VARS__
     height: __H__px;
     overflow: hidden;
     z-index: 2;
+  }
+  #film h1, #film h2, #film h3, #film .headline, #film .bk-big {
+    text-wrap: balance;
+    overflow-wrap: break-word;
   }
   .d-scene {
     position: absolute;
@@ -482,6 +487,10 @@ __CSS_VARS__
     z-index: 25;
     text-align: center;
     pointer-events: none;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
   }
   .d-caption-text {
     display: inline;
@@ -808,10 +817,10 @@ def assemble_director_html(
     pal = get_palette(storyboard.get("theme"))
     width, height = get_video_dimensions(storyboard.get("aspect"))
     is_vert = height > width
-    cap_bottom = 155 if is_vert else 34
-    cap_side = 36 if is_vert else 64
-    cap_size = 28 if is_vert else 27
-    cap_scrim_h = 270 if is_vert else 148
+    cap_bottom = 155 if is_vert else 54
+    cap_side = 36 if is_vert else 96
+    cap_size = 28 if is_vert else 24
+    cap_scrim_h = 270 if is_vert else 156
     chart_vars = [f"    --chart-{i}: {c};" for i, c in enumerate(pal["chart_colors"])]
     css_vars = "\n".join([
         f"    --bg: {pal['bg']};",
@@ -949,6 +958,18 @@ def validate_director_scenes(
             page.on("pageerror", lambda exc: page_errors.append(str(exc)))
             page.goto(probe_html.as_uri(), wait_until="load")
 
+            # Capture empty stage baseline (ambient gradient + glow + vignette only, #film hidden)
+            # so blank dark-gradient scenes can NEVER pass QA by borrowing gradient std.
+            tw, th = (90, 160) if height > width else (160, 90)
+            crop_box = (8, 18, 82, 118) if height > width else (14, 14, 146, 70)
+            page.evaluate("() => { const f = document.getElementById('film'); if (f) f.style.visibility = 'hidden'; }")
+            blank_jpg = page.screenshot(type="jpeg", quality=65)
+            blank_arr = np.asarray(
+                Image.open(io.BytesIO(blank_jpg)).convert("RGB").resize((tw, th)).crop(crop_box),
+                dtype=np.float32,
+            )
+            page.evaluate("() => { const f = document.getElementById('film'); if (f) f.style.visibility = 'visible'; }")
+
             init_errs = page.evaluate("() => window.__sceneErrors || {}")
             for idx, sc in enumerate(scenes):
                 if str(idx) in init_errs:
@@ -966,6 +987,7 @@ def validate_director_scenes(
                     ("close", t0 + dur * 0.88),
                 ]
                 stds: Dict[str, float] = {}
+                diffs: Dict[str, float] = {}
                 for label, t_probe in probes:
                     page.evaluate("t => window.__seek(t)", t_probe)
                     if len(page_errors) > err_before:
@@ -975,35 +997,42 @@ def validate_director_scenes(
                     dom_check = page.evaluate(r"""([scIdx, vw, vh]) => {
                         const root = document.getElementById('sc-' + scIdx);
                         if (!root) return { visibleCount: 0, overlap: null };
+                        const ancestorsVisible = (el) => {
+                            let p = el.parentElement;
+                            while (p && p !== root) {
+                                const ps = getComputedStyle(p);
+                                if (parseFloat(ps.opacity) < 0.25 || ps.display === 'none' || ps.visibility === 'hidden') return false;
+                                if (ps.clipPath && /inset\(.*100%/.test(ps.clipPath)) return false;
+                                p = p.parentElement;
+                            }
+                            return true;
+                        };
                         const els = [...root.querySelectorAll('h1,h2,h3,p,div,span')].filter(el => {
                             if (el.children.length > 0) return false;
                             const txt = (el.textContent || '').trim();
                             if (txt.length < 1) return false;
                             const st = getComputedStyle(el);
                             if (parseFloat(st.opacity) < 0.25 || st.visibility === 'hidden' || st.display === 'none') return false;
-                            let p = el.parentElement;
-                            while (p && p !== root) {
-                                const ps = getComputedStyle(p);
-                                if (parseFloat(ps.opacity) < 0.25 || ps.display === 'none') return false;
-                                if (ps.clipPath && /inset\(.*100%/.test(ps.clipPath)) return false;
-                                p = p.parentElement;
-                            }
+                            if (!ancestorsVisible(el)) return false;
                             const r = el.getBoundingClientRect();
                             return r.width > 10 && r.height > 10 && r.bottom > 48 && r.top < (vh - 80) && r.right > 16 && r.left < (vw - 16);
                         });
-                        const svgs = [...root.querySelectorAll('svg, img')].filter(el => {
+                        // Require actual visible rendered SVG primitives (not an empty <svg> shell) or loaded <img>
+                        const svgPrimitives = [...root.querySelectorAll('svg path, svg rect, svg circle, svg ellipse, svg line, svg polyline, svg polygon, svg text')].filter(el => {
                             const st = getComputedStyle(el);
-                            if (parseFloat(st.opacity) < 0.25 || st.display === 'none') return false;
-                            let p = el.parentElement;
-                            while (p && p !== root) {
-                                const ps = getComputedStyle(p);
-                                if (parseFloat(ps.opacity) < 0.25 || ps.display === 'none') return false;
-                                if (ps.clipPath && /inset\(.*100%/.test(ps.clipPath)) return false;
-                                p = p.parentElement;
-                            }
+                            if (parseFloat(st.opacity) < 0.25 || st.display === 'none' || st.visibility === 'hidden') return false;
+                            if (!ancestorsVisible(el)) return false;
                             const r = el.getBoundingClientRect();
+                            return (r.width > 4 || r.height > 4) && r.bottom > 48 && r.top < (vh - 80) && r.right > 16 && r.left < (vw - 16);
+                        });
+                        const loadedImgs = [...root.querySelectorAll('img')].filter(im => {
+                            const st = getComputedStyle(im);
+                            if (parseFloat(st.opacity) < 0.25 || st.display === 'none' || st.visibility === 'hidden') return false;
+                            if (!im.complete || im.naturalWidth === 0 || !ancestorsVisible(im)) return false;
+                            const r = im.getBoundingClientRect();
                             return r.width > 24 && r.height > 24;
                         });
+                        const svgs = [...svgPrimitives, ...loadedImgs];
                         let overlap = null;
                         for (let a = 0; a < els.length && !overlap; a++) {
                             const ra = els[a].getBoundingClientRect();
@@ -1048,20 +1077,30 @@ def validate_director_scenes(
                         break
                     jpg = page.screenshot(type="jpeg", quality=65)
                     # Crop strictly to inner content canvas (exclude top nav, bottom caption safe zone, outer vignette)
-                    tw, th = (90, 160) if height > width else (160, 90)
-                    im = Image.open(io.BytesIO(jpg)).convert("RGB").resize((tw, th))
-                    if height > width:
-                        inner = im.crop((8, 18, 82, 118))
-                    else:
-                        inner = im.crop((14, 14, 146, 70))
-                    stds[label] = float(np.std(np.asarray(inner, dtype=np.float32)))
+                    inner = Image.open(io.BytesIO(jpg)).convert("RGB").resize((tw, th)).crop(crop_box)
+                    inner_arr = np.asarray(inner, dtype=np.float32)
+                    stds[label] = float(np.std(inner_arr))
+                    diffs[label] = float(np.mean(np.max(np.abs(inner_arr - blank_arr), axis=2) > 16.0) * 100.0)
                 if results[idx] is None and stds:
-                    if max(stds.values()) < 9.0:
+                    blank_probe = next((k for k in ("open", "early", "mid", "close") if diffs.get(k, 10.0) < 2.5), None)
+                    if blank_probe is not None:
+                        results[idx] = (
+                            f"Scene inner canvas rendered blank at {blank_probe} "
+                            f"(changed_pixels={diffs[blank_probe]:.1f}%, std={stds.get(blank_probe, 0.0):.1f}) — "
+                            "ensure every .shot has an opaque high-contrast background and visible content across the full scene"
+                        )
+                    elif max(stds.values()) < 9.0:
                         results[idx] = f"Scene inner canvas rendered blank/flat (max inner std={max(stds.values()):.1f})"
                     elif stds.get("open", 12.0) < 7.5:
                         results[idx] = (
                             f"Scene opens blank/flat at t=0.4s (inner std={stds['open']:.1f}) — "
                             "make Shot 1 visible with high-contrast text immediately at t=0"
+                        )
+                    elif stds.get("early", 12.0) < 7.5 or stds.get("mid", 12.0) < 7.5:
+                        low_k = "early" if stds.get("early", 12.0) < 7.5 else "mid"
+                        results[idx] = (
+                            f"Scene drops to blank/flat at {low_k} (inner std={stds[low_k]:.1f}) — "
+                            "ensure Shot 2/3 wipe in cleanly with bold high-contrast elements"
                         )
                     elif stds.get("close", 12.0) < 7.5:
                         results[idx] = (

@@ -2123,7 +2123,10 @@ export function createStudio(onExit, onProfile) {
         + Array.from({ length: 5 }, (_, i) => `<div class="${NS}-nav-skel" style="width:${88 - (i % 3) * 14}%"></div>`).join('');
       return;
     }
-    const _navTitle = (t) => String(t || '').replace(/^(?:个人决策推演[：:]\s*|Personal decision:\s*)/i, '').trim() || String(t || '');
+    const _navTitle = (t) => String(t || '').replace(
+      /^(?:(?:个人决策推演|受众调研报告|多轮博弈推演|受控对照实验)[：:]\s*|(?:Personal decision|Audience survey|Multi-round sandbox|Controlled experiment):\s*)/i,
+      '',
+    ).trim() || String(t || '');
     const rowHtml = (s) => {
       const on = state.activeSession === s.id ? ' is-on' : '';
       const label = _navTitle(s.title);
@@ -6178,11 +6181,22 @@ export function createStudio(onExit, onProfile) {
       const aid = `agent:${a.id ?? idx}`;
       if (nodes.some((n) => n.id === aid)) return;
       const isCoreP = coreParts.includes(a);
-      // Avoid creating a duplicate sphere on top of w:self for protagonist
-      if (String(a.id) === 'protagonist' && hubIds.has('w:self')) {
-        const selfNode = nodes.find((n) => n.id === 'w:self');
-        if (selfNode && (a.persona || a.bio)) {
-          selfNode.summary = [a.name, a.bio || a.persona, selfNode.summary].filter(Boolean).join(' · ');
+      // Avoid creating a duplicate sphere on top of w:self for protagonist, OR
+      // duplicating a core strategic actor (e.g. 车企A/B/C) already present as a world node.
+      const cleanNameKey = String(a.name || '').trim().toLowerCase();
+      const matchedExistingWorldId = (String(a.id) === 'protagonist' && hubIds.has('w:self'))
+        ? 'w:self'
+        : (isCoreP && cleanNameKey && nameToHub.has(cleanNameKey) ? nameToHub.get(cleanNameKey) : null);
+      if (matchedExistingWorldId) {
+        const wNode = nodes.find((n) => n.id === matchedExistingWorldId);
+        const rp0 = a.recordProfile || {};
+        const enrichBits = [
+          a.bio || a.persona || '',
+          rp0.stance ? `Stance: ${rp0.stance}` : '',
+          rp0.reach ? `Reach ${rp0.reach}` : '',
+        ].filter(Boolean);
+        if (wNode && enrichBits.length) {
+          wNode.summary = [enrichBits.join(' · '), wNode.summary].filter(Boolean).join(' · ');
         }
         return;
       }

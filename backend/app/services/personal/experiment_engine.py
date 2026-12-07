@@ -987,8 +987,8 @@ def build_experiment_report(
 
     factor_names = " × ".join(f["label"] for f in spec["factors"])
     title = (
-        f"个人决策推演：{factor_names}对照模拟"
-        if zh else f"Personal decision: {factor_names} controlled simulation"
+        f"受控对照实验：{factor_names}对照模拟"
+        if zh else f"Controlled experiment: {factor_names} controlled simulation"
     )
 
     try:
