@@ -121,6 +121,19 @@ export function mount3DGraph(container, modal, getData, opts = {}) {
   // id → Set(neighbour ids), rebuilt whenever the data is adapted.
   let nbrMap = new Map();
 
+  // Whether a node shows its text label by default in tiered (theme) mode.
+  // Ordinary Members (showLabel: false, or unlabelled Member dots) stay clean
+  // spheres until hovered so dense crowd clusters never plaster "#360" IDs
+  // across the nebula; real hubs (core: true or high-degree orgs/groups) stay
+  // labelled at rest and remain labelled after hover-out.
+  const isDefaultLabeled = (n) => {
+    if (!n) return false;
+    if (n.showLabel === false) return false;
+    if (n.core) return true;
+    if (n.type === 'Member' && !n.label) return false;
+    return (n._deg || 0) >= 8;
+  };
+
   // The id whose neighbourhood is currently focused (hover beats selection),
   // and whether a node is inside that neighbourhood.
   const focusId = () => hoverId || selectedId;
@@ -208,7 +221,7 @@ export function mount3DGraph(container, modal, getData, opts = {}) {
         .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2');
       const display = spaced.length > 26 ? spaced.slice(0, 25) + '…' : spaced;
       const deg = node._deg || 0;
-      const isHub = deg >= 8 || Boolean(node.core);
+      const isHub = isDefaultLabeled(node);
       const sprite = new SpriteText(display);
       sprite.color = nodeColor(node);
       sprite.fontFace = 'Inter Tight, system-ui, sans-serif';
@@ -229,16 +242,15 @@ export function mount3DGraph(container, modal, getData, opts = {}) {
       // upscale that turned hubs into pixel mush. Hubs just get a bigger
       // world-unit textHeight so they still read as cluster anchors.
       const sphereRadius = 3 * Math.cbrt(1 + deg * 0.6);
-      // Hub cap 9 (was 14): at 14 a high-degree hub's label filled the whole
-      // Hero frame once the camera fit the grown graph.
+      // Refined hub label scale so small graphs stay delicate (no giant text)
+      // while dense 100+ node hubs still read clearly as cluster anchors.
       sprite.textHeight = isHub
-        ? Math.max(5.5, Math.min(9, 5.5 + Math.sqrt(deg) * 0.6))
-        : Math.max(2, Math.min(4.5, 2 + Math.sqrt(deg) * 0.35));
-      sprite.position.set(0, sphereRadius + sprite.textHeight * 0.6 + 1.2, 0);
-      // Tiered labels (gold Hero theme only — other pages keep them all):
-      // only hub labels show by default; the rest appear on hover (Obsidian-
-      // style progressive disclosure). Sprite ref kept on the node so hover
-      // can flip visibility without re-rasterising 500 canvases.
+        ? Math.max(4.4, Math.min(8.2, 4.4 + Math.sqrt(deg) * 0.55))
+        : Math.max(2, Math.min(4.2, 2 + Math.sqrt(deg) * 0.32));
+      sprite.position.set(0, sphereRadius + sprite.textHeight * 0.6 + 1.0, 0);
+      // Tiered labels (gold/sim theme): only hub labels show by default; the
+      // rest appear on hover (Obsidian-style progressive disclosure). Sprite
+      // ref kept on the node so hover can flip visibility without re-raster.
       if (theme) sprite.visible = isHub;
       node.__label = sprite;
       return sprite;
@@ -313,7 +325,7 @@ export function mount3DGraph(container, modal, getData, opts = {}) {
       // restore the previous one to its tier default on leave.
       if (theme) {
         const prev = lastHoverNode;
-        if (prev && prev.__label) prev.__label.visible = (prev._deg || 0) >= 8;
+        if (prev && prev.__label) prev.__label.visible = isDefaultLabeled(prev);
         if (node && node.__label) node.__label.visible = true;
       }
       lastHoverNode = node || null;
@@ -616,11 +628,13 @@ export function mount3DGraph(container, modal, getData, opts = {}) {
             if (prevAlphaDecay !== undefined) Graph.d3AlphaDecay(prevAlphaDecay);
             if (prevVelDecay   !== undefined) Graph.d3VelocityDecay(prevVelDecay);
             // Mark hub-to-hub edges. After graphData() resolves, link
-            // source/target are full node refs carrying _deg.
+            // source/target are full node refs carrying _deg / core.
             for (const l of allLinks) {
-              const sDeg = (l.source && typeof l.source === 'object') ? (l.source._deg || 0) : 0;
-              const tDeg = (l.target && typeof l.target === 'object') ? (l.target._deg || 0) : 0;
-              l.coreLink = sDeg >= 8 && tDeg >= 8;
+              const sNode = (l.source && typeof l.source === 'object') ? l.source : null;
+              const tNode = (l.target && typeof l.target === 'object') ? l.target : null;
+              const sCore = Boolean(sNode && (sNode.core || (sNode._deg || 0) >= 8));
+              const tCore = Boolean(tNode && (tNode.core || (tNode._deg || 0) >= 8));
+              l.coreLink = sCore && tCore;
             }
             // Re-set the particle accessor so ForceGraph rebuilds the
             // particle objects on edges that just got promoted.
@@ -650,7 +664,9 @@ export function mount3DGraph(container, modal, getData, opts = {}) {
     const ds = nodes
       .map((n) => Math.hypot((n.x || 0) - cx, (n.y || 0) - cy, (n.z || 0) - cz))
       .sort((a, b) => a - b);
-    const r = (ds[Math.min(ds.length - 1, Math.floor(ds.length * pct))] || 100) * margin;
+    const minR = nodes.length <= 45 ? 118 : 80;
+    const effMargin = nodes.length <= 45 ? Math.max(margin, 1.32) : margin;
+    const r = Math.max(minR, (ds[Math.min(ds.length - 1, Math.floor(ds.length * pct))] || 100)) * effMargin;
     const cam = Graph.camera();
     const vfov = ((cam && cam.fov) || 50) * Math.PI / 180;
     const aspect = (cam && cam.aspect) || 1;

@@ -5942,13 +5942,10 @@ export function createStudio(onExit, onProfile) {
     return 'Member';
   }
 
-  const PERSONAL_KIND_COLOR = {
-    self: '#F59E0B',         // gold — central protagonist / decision anchor
-    person: '#F38BA8',       // warm coral — family, colleagues, mentors
-    organization: '#14B8A6', // teal — employer, investors, customers, brand
-    market: '#38BDF8',       // sky blue — target market, demand cohort
-    channel: '#A78BFA',      // lavender — macro forces, funding/hiring climate
-  };
+  // Restrained 3-tier palette matching the Economic Simulation nebula:
+  // amber gold (core decision factors) · teal (people, groups, KOLs) · slate grey (agents).
+  const PERSONAL_CORE_COLOR = ORG_PALETTE[0];   // '#F59E0B' amber gold
+  const PERSONAL_GROUP_COLOR = ORG_PALETTE[1];  // '#14B8A6' teal
   const PERSONAL_KIND_TYPE = {
     self: 'Self',
     person: 'Person',
@@ -5978,33 +5975,41 @@ export function createStudio(onExit, onProfile) {
     const edges = [];
     const hubIds = new Set();
     const nameToHub = new Map();
+    const worldNodeList = [];
 
-    // 1. Core causal world nodes (self_world.py)
+    // 1. Core causal world nodes (self_world.py) — high-influence (>=4) and
+    // self nodes take warm amber gold; supporting channels/stakeholders take teal,
+    // mirroring the Economic Simulation's orange + teal + grey visual hierarchy.
     rawNodes.forEach((n) => {
       const rawId = String(n.id || n.name || '').trim();
       if (!rawId) return;
       const wid = `w:${rawId}`;
       const kind = String(n.kind || 'organization').toLowerCase();
       const infl = Math.max(1, Math.min(5, +(n.influence || 3)));
+      const isPrimaryCore = kind === 'self' || infl >= 4;
       const label = n.name || rawId;
       hubIds.add(wid);
       nameToHub.set(String(label).trim().toLowerCase(), wid);
       nameToHub.set(rawId.toLowerCase(), wid);
-      nodes.push({
+      const nodeObj = {
         id: wid,
         label,
         name: label,
         type: PERSONAL_KIND_TYPE[kind] || 'Organization',
-        color: PERSONAL_KIND_COLOR[kind] || PERSONAL_KIND_COLOR.organization,
-        size: kind === 'self' ? 18 : 10 + infl * 1.4,
+        color: isPrimaryCore ? PERSONAL_CORE_COLOR : PERSONAL_GROUP_COLOR,
+        size: kind === 'self' ? 16 : (isPrimaryCore ? 11 + infl : 8 + infl),
         core: true,
         realEntity: true,
+        _kind: kind,
+        _infl: infl,
         summary: [
           n.role || '',
           `Influence ${infl}/5`,
           kind === 'self' && world.summary ? world.summary : '',
         ].filter(Boolean).join(' · '),
-      });
+      };
+      nodes.push(nodeObj);
+      worldNodeList.push(nodeObj);
     });
 
     // Ensure a central anchor exists even if self_world hasn't arrived yet but agents have
@@ -6012,17 +6017,21 @@ export function createStudio(onExit, onProfile) {
     if (!hubIds.size) {
       const title = (p.card && p.card.summary) || state.scenario || 'Decision Core';
       hubIds.add('w:self');
-      nodes.push({
+      const selfObj = {
         id: 'w:self',
         label: title.length > 26 ? `${title.slice(0, 25)}…` : title,
         name: title,
         type: 'Self',
-        color: PERSONAL_KIND_COLOR.self,
-        size: 18,
+        color: PERSONAL_CORE_COLOR,
+        size: 16,
         core: true,
         realEntity: true,
+        _kind: 'self',
+        _infl: 5,
         summary: title,
-      });
+      };
+      nodes.push(selfObj);
+      worldNodeList.push(selfObj);
     }
 
     const seenPair = new Set();
@@ -6043,11 +6052,24 @@ export function createStudio(onExit, onProfile) {
     });
 
     // Connect any orphan world nodes to the central anchor so nothing floats detached
-    nodes.forEach((n) => {
+    worldNodeList.forEach((n) => {
       if (n.id !== anchorId && !edges.some((e) => e.from === n.id || e.to === n.id)) {
         addEdge(n.id, anchorId, 'shapes outcome');
       }
     });
+
+    // If the world backbone is a pure star (almost all edges touch anchorId,
+    // leaving outer factors floating like a flat dandelion), add light co-influence
+    // bridges among non-anchor factors so the backbone forms a balanced 3D lattice.
+    const nonAnchorWorld = worldNodeList.filter((n) => n.id !== anchorId);
+    const nonAnchorEdges = edges.filter((e) => e.from !== anchorId && e.to !== anchorId).length;
+    if (nonAnchorWorld.length >= 4 && nonAnchorEdges < Math.floor(nonAnchorWorld.length / 2)) {
+      for (let i = 0; i < nonAnchorWorld.length; i++) {
+        const cur = nonAnchorWorld[i];
+        const next = nonAnchorWorld[(i + 1) % nonAnchorWorld.length];
+        addEdge(cur.id, next.id, 'co-influences');
+      }
+    }
 
     // 2. Participants: use structured record.participants (sandbox/survey/experiment) or LIVE.agents
     const sourceParts = (p.record && Array.isArray(p.record.participants) && p.record.participants.length)
@@ -6075,7 +6097,7 @@ export function createStudio(onExit, onProfile) {
     };
 
     // Stratified cap so 1,000-node survey/sandbox runs stay 60fps in WebGL
-    const MAX_3D_CROWD = 180;
+    const MAX_3D_CROWD = 160;
     const coreParts = [];
     const crowdParts = [];
     sourceParts.forEach((a) => {
@@ -6108,38 +6130,51 @@ export function createStudio(onExit, onProfile) {
       });
     }
 
-    const shownParts = [...coreParts.slice(0, 40), ...sampledCrowd];
     const clusterHubs = new Map();
+    const clusterHubIds = [];
     const ensureClusterHub = (groupName) => {
       const clean = String(groupName || 'Participants').trim();
       const key = clean.toLowerCase();
       if (clusterHubs.has(key)) return clusterHubs.get(key);
       const cid = `c:${clusterHubs.size + 1}`;
       clusterHubs.set(key, cid);
+      clusterHubIds.push(cid);
       const cType = tmpl === 'survey' ? 'Segment'
         : tmpl === 'experiment' ? 'Evaluator'
           : tmpl === 'sandbox' ? 'Actor' : 'Group';
-      const cColor = tmpl === 'survey' ? '#38BDF8'
-        : tmpl === 'experiment' ? '#A78BFA'
-          : '#14B8A6';
       nodes.push({
         id: cid,
         label: clean,
         name: clean,
         type: cType,
-        color: cColor,
-        size: 12,
+        color: PERSONAL_GROUP_COLOR,
+        size: 11,
         core: true,
         realEntity: true,
         summary: `${clean} · ${cType} cluster in this simulation`,
       });
+      // Anchor to a matching or distributed world factor (not only the center node)
+      // so clusters integrate into the world backbone instead of dangling on long strings.
+      const matchedWorld = nonAnchorWorld.length
+        ? nonAnchorWorld[(clusterHubIds.length - 1) % nonAnchorWorld.length].id
+        : anchorId;
       addEdge(cid, anchorId, tmpl === 'survey' ? 'segment of' : tmpl === 'sandbox' ? 'acts in' : 'participates in');
+      if (matchedWorld && matchedWorld !== anchorId) {
+        addEdge(cid, matchedWorld, 'influenced by');
+      }
       return cid;
     };
 
     const agentNodeList = [];
+    const kolNodeIds = [];
     let labeledCoreCount = 0;
-    shownParts.forEach((a, idx) => {
+    // Pre-sort coreParts by reach so the few labelled KOL/actor hubs are the top ones
+    const sortedShown = [
+      ...coreParts.slice(0, 32).sort((a, b) => (+(b.recordProfile?.reach || 0)) - (+(a.recordProfile?.reach || 0))),
+      ...sampledCrowd,
+    ];
+
+    sortedShown.forEach((a, idx) => {
       const aid = `agent:${a.id ?? idx}`;
       if (nodes.some((n) => n.id === aid)) return;
       const isCoreP = coreParts.includes(a);
@@ -6153,7 +6188,9 @@ export function createStudio(onExit, onProfile) {
       }
       const hub = findWorldHub(a) || ensureClusterHub(a.faction || a.department || a.group || a.type || 'Agents');
       const isKolOrActor = isCoreP && (tmpl === 'sandbox' || /kol|brand|actor/i.test(`${a.type || ''} ${a.faction || ''}`));
-      const showLabel = isKolOrActor && labeledCoreCount < 14;
+      // Only label the top 4 KOL/strategic actors at rest so they never pile into
+      // an unreadable wall of overlapping green text; all others show on hover.
+      const showLabel = isKolOrActor && labeledCoreCount < 4;
       if (showLabel) labeledCoreCount += 1;
       const nodeType = isKolOrActor
         ? (/kol/i.test(`${a.type || ''} ${a.faction || ''}`) ? 'KOL' : 'Actor')
@@ -6172,32 +6209,102 @@ export function createStudio(onExit, onProfile) {
         label: showLabel ? (a.name || '') : '',
         name: a.name || `Agent ${idx + 1}`,
         type: nodeType,
-        color: isKolOrActor ? '#14B8A6' : MEMBER_COLOR,
-        size: isKolOrActor ? 8 : 4,
+        color: isKolOrActor ? PERSONAL_GROUP_COLOR : MEMBER_COLOR,
+        size: isKolOrActor ? 7 : 4,
         core: showLabel,
+        showLabel: showLabel ? true : false,
         realEntity: true,
         summary: extraBits.join(' · ') || `${a.name || 'Agent'} · ${nodeType}`,
       });
       addEdge(aid, hub, isKolOrActor ? 'hub in' : 'belongs to');
-      agentNodeList.push({ id: aid, group: String(a.faction || a.department || hub) });
+      if (isKolOrActor) kolNodeIds.push(aid);
+      agentNodeList.push({
+        id: aid,
+        agent: a,
+        group: String(a.faction || a.department || hub),
+        hub,
+        isKol: isKolOrActor,
+      });
     });
 
-    // 3. Light intra-group affinity weave so clusters open into a 3D constellation
-    const byGroup = new Map();
-    agentNodeList.forEach(({ id, group }) => {
-      if (!byGroup.has(group)) byGroup.set(group, []);
-      byGroup.get(group).push(id);
-    });
-    const CHUNK = 12;
-    for (const members of byGroup.values()) {
-      if (members.length < 2) continue;
-      const subHubs = [];
-      for (let i = 0; i < members.length; i += CHUNK) {
-        const chunk = members.slice(i, i + CHUNK);
-        subHubs.push(chunk[0]);
-        for (let j = 1; j < chunk.length; j++) addEdge(chunk[0], chunk[j], 'same group');
+    // Bridge cluster hubs into a gentle ring and spread KOLs across audience
+    // clusters so sandbox/survey populations form ONE cohesive 3D nebula rather
+    // than 4 disconnected corner triangles + a crushed KOL blob.
+    if (clusterHubIds.length >= 2) {
+      for (let i = 0; i < clusterHubIds.length; i++) {
+        addEdge(clusterHubIds[i], clusterHubIds[(i + 1) % clusterHubIds.length], 'cross-exposure');
       }
-      for (let i = 1; i < subHubs.length; i++) addEdge(subHubs[i - 1], subHubs[i], 'same group');
+    }
+    if (kolNodeIds.length && clusterHubIds.length) {
+      kolNodeIds.forEach((kid, idx) => {
+        const targetCluster = clusterHubIds[idx % clusterHubIds.length];
+        addEdge(kid, targetCluster, 'reaches');
+        if (clusterHubIds.length > 2) {
+          addEdge(kid, clusterHubIds[(idx + 1) % clusterHubIds.length], 'amplifies');
+        }
+      });
+    }
+
+    // 3. Multi-dimensional affinity weave (mirroring Economic Simulation's
+    // 4-layer weave) using organic ring/skip chains instead of deg-12 stars so
+    // no random member becomes a giant hub and clusters pull into a 3D sphere.
+    const weaveOrganic = (keyFn, relation, maxSpan = 3) => {
+      const buckets = new Map();
+      agentNodeList.forEach((entry) => {
+        const k = keyFn(entry);
+        if (!k) return;
+        if (!buckets.has(k)) buckets.set(k, []);
+        buckets.get(k).push(entry.id);
+      });
+      for (const ids of buckets.values()) {
+        if (ids.length < 2) continue;
+        for (let i = 0; i < ids.length; i++) {
+          if (i + 1 < ids.length) addEdge(ids[i], ids[i + 1], relation);
+          if (maxSpan >= 3 && i + maxSpan < ids.length && i % 2 === 0) {
+            addEdge(ids[i], ids[i + maxSpan], relation);
+          }
+        }
+      }
+    };
+
+    // Layer A: intra-group organic mesh
+    weaveOrganic((e) => e.group, 'same group', 3);
+    // Layer B: cross-group shared stance / sentiment / choice / intent
+    weaveOrganic((e) => {
+      const rp = e.agent.recordProfile || {};
+      const st = rp.stance || rp.sentiment || rp.choice || rp.intent || rp.verdict;
+      return st ? `stance:${String(st).trim().toLowerCase()}` : '';
+    }, 'shared stance', 4);
+    // Layer C: cross-group similar profession / profile / WTP tier
+    weaveOrganic((e) => {
+      const rp = e.agent.recordProfile || {};
+      if (e.agent.profession && e.agent.profession !== e.group) return `prof:${e.agent.profession}`;
+      if (rp.wtp != null && Number.isFinite(+rp.wtp)) return `wtp:${Math.round(+rp.wtp / 100)}`;
+      if (rp.city || rp.tier) return `tier:${rp.city || rp.tier}`;
+      return '';
+    }, 'similar profile', 5);
+
+    // Layer D: light cross-cluster peer filaments so even sparse-metadata runs
+    // knit smoothly across clusters into a spherical constellation like Economic Sim.
+    const groupArrays = [];
+    const byGrpMap = new Map();
+    agentNodeList.forEach((e) => {
+      if (e.isKol) return;
+      if (!byGrpMap.has(e.group)) byGrpMap.set(e.group, []);
+      byGrpMap.get(e.group).push(e.id);
+    });
+    for (const arr of byGrpMap.values()) groupArrays.push(arr);
+    if (groupArrays.length >= 2) {
+      for (let g = 0; g < groupArrays.length; g++) {
+        const aArr = groupArrays[g];
+        const bArr = groupArrays[(g + 1) % groupArrays.length];
+        const bridges = Math.min(8, Math.max(2, Math.floor(Math.min(aArr.length, bArr.length) * 0.2)));
+        for (let b = 0; b < bridges; b++) {
+          const ai = Math.floor((b * aArr.length) / bridges);
+          const bi = Math.floor(((b + 0.5) * bArr.length) / bridges) % bArr.length;
+          addEdge(aArr[ai], bArr[bi], 'peer network');
+        }
+      }
     }
 
     LIVE._personalGraphStats = {
@@ -6343,12 +6450,20 @@ export function createStudio(onExit, onProfile) {
   }
   function worldOverlayHtml() {
     if (isPersonal()) {
+      const p = LIVE.personal || {};
       const st = LIVE._personalGraphStats;
       if (!personalWorldHasData()) return `<p>Mapping the decision world…</p>`;
-      const worldN = st ? st.worldCount : ((LIVE.personal?.world?.nodes || []).length);
-      const tot = st ? st.memberTotal : LIVE.agents.length;
-      const shown = st ? st.memberShown : LIVE.agents.length;
-      const tmpl = st?.template || personalRunPresentation(LIVE.personal || {}).template || 'generic';
+      const worldN = st ? st.worldCount : ((p.world?.nodes || []).length);
+      const fallbackTot = Math.max(
+        LIVE.agents.length,
+        Array.isArray(p.record?.participants) ? p.record.participants.length : 0,
+        +(p.agents?.respondents || 0),
+        +(p.decision?.kpis?.population || 0),
+        +(p.decision?.overall?.n || 0),
+      );
+      const tot = st ? st.memberTotal : fallbackTot;
+      const shown = st ? st.memberShown : Math.min(fallbackTot, 160);
+      const tmpl = st?.template || personalRunPresentation(p).template || 'generic';
       const prefix = tmpl === 'sandbox' ? 'Sandbox network'
         : tmpl === 'survey' ? 'Survey panel'
           : tmpl === 'experiment' ? 'Experiment world'
@@ -6375,9 +6490,8 @@ export function createStudio(onExit, onProfile) {
   function worldLegendHtml() {
     if (isPersonal()) {
       return `
-        <span><i style="background:${PERSONAL_KIND_COLOR.self}"></i>Decision core</span>
-        <span><i style="background:${PERSONAL_KIND_COLOR.organization}"></i>People &amp; orgs</span>
-        <span><i style="background:${PERSONAL_KIND_COLOR.market}"></i>Market &amp; forces</span>
+        <span><i style="background:${PERSONAL_CORE_COLOR}"></i>Core factor</span>
+        <span><i style="background:${PERSONAL_GROUP_COLOR}"></i>People &amp; groups</span>
         <span><i style="background:${MEMBER_COLOR}"></i>Agents</span>`;
     }
     return `
@@ -6462,8 +6576,10 @@ export function createStudio(onExit, onProfile) {
     if (token !== kgToken || !stillHere) return;
     if (!kgModal) kgModal = createAgentModal();
     kgHandle = mount3DGraph(stillHere, kgModal, () => buildWorldGraph(), { theme: 'sim', background: KG_BG });
-    refreshKgOverlay();
     kgHandle.grow({ totalDurationMs: state.simStarted ? KG_PHASE_MS * 0.8 : 1500 });
+    // grow() calls buildWorldGraph() synchronously before rAF, so refreshKgOverlay()
+    // immediately picks up LIVE._personalGraphStats on the very first open.
+    refreshKgOverlay();
   }
 
   function teardownKG() {
@@ -9042,9 +9158,11 @@ function _injectStyles() {
 
   /* Workbench tabs — underline-style segmented control; the divider now lives
      on the header row, so the tab strip itself is border-free. */
-  .st-tabs{flex:none; display:flex; gap:.3rem;}
-  .st-tab{border:0; background:none; font:inherit; font-size:.84rem; color:var(--st-mut); cursor:pointer;
-    padding:.55rem .2rem; margin-right:.9rem; position:relative; transition:color .12s;}
+  .st-tabs{flex:1 1 auto; min-width:0; display:flex; gap:.18rem; overflow-x:auto; scrollbar-width:none;}
+  .st-tabs::-webkit-scrollbar{display:none;}
+  .st-tab{flex:none; white-space:nowrap; border:0; background:none; font:inherit; font-size:.82rem; color:var(--st-mut); cursor:pointer;
+    padding:.55rem .18rem; margin-right:.65rem; position:relative; transition:color .12s;}
+  .st-tab:last-child{margin-right:0;}
   .st-tab:hover{color:var(--st-ink);}
   .st-tab.is-on{color:var(--st-accent); font-weight:600;}
   .st-tab.is-on::after{content:''; position:absolute; left:0; right:0; bottom:-1px; height:2px;
