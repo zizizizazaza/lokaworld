@@ -734,6 +734,7 @@ export function createStudio(onExit, onProfile) {
     LIVE.reportTotal = 0; LIVE.reportProgress = 0; LIVE.reportCurrent = '';
     LIVE.projectId = null; LIVE.stopped = false;
     LIVE.personal = {};   // personal mode: {profile, world, assumptions, decision, report} from the timeline
+    LIVE._personalGraphStats = null;
     LIVE.simQueued = false; LIVE.simQueuedMin = 0; LIVE.simQueuedPos = 0;
     _population = null;
     _realProfilesLoaded = false; _realProfilesPromise = null;
@@ -1120,6 +1121,11 @@ export function createStudio(onExit, onProfile) {
           LIVE.agents.push({ ...mapAgentEvent(d), is_core: !!d.is_core });
           _population = null;
           if (state.simStarted && state.tab === 'population') renderWork();
+          else if (state.simStarted && state.tab === 'graph'
+            && (LIVE.agents.length <= 15 || LIVE.agents.length % 10 === 0)) {
+            if (!kgHandle) renderWork();
+            else refreshWorld();
+          }
           break;
         }
         // Backend emits one event per generated profile, but parallel
@@ -1332,6 +1338,10 @@ export function createStudio(onExit, onProfile) {
             + ` · ${result}. See the <strong>Agents</strong> and <strong>Discussion</strong> tabs.`);
         }
         bumpPersonal(4);
+        if (state.simStarted && state.tab === 'graph') {
+          if (!kgHandle) renderWork();
+          else refreshWorld();
+        }
         break;
       }
       case 'self_world_built': {
@@ -1341,6 +1351,10 @@ export function createStudio(onExit, onProfile) {
           ? '✓ Mapped the context for this run.'
           : `✓ Mapped the person's world — ${n} people, organisations and forces around the decision.`);
         bumpPersonal(2);
+        if (state.simStarted && state.tab === 'graph') {
+          if (!kgHandle) renderWork();
+          else refreshWorld();
+        }
         break;
       }
       case 'assumptions_ready': {
@@ -3469,17 +3483,34 @@ export function createStudio(onExit, onProfile) {
       });
   }
 
-  function wirePersonalCard() {
+  function wirePersonalCard(root = askSlot, onRedraw = showReviewForm, opts = {}) {
+    const isConfigTab = Boolean(opts && opts.isConfigTab);
     const P = state.personal;
-    if (!P) return;
-    const runBtn = askSlot.querySelector(`#${NS}-pf-run`);
-    const blockEl = askSlot.querySelector(`#${NS}-pf-block`);
-    askSlot.querySelectorAll('[data-engine-mode]').forEach((btn) => btn.addEventListener('click', () => {
+    if (!P || !root) return;
+    const runBtn = root.querySelector(`#${NS}-pf-run`);
+    const blockEl = root.querySelector(`#${NS}-pf-block`);
+    const scnInput = root.querySelector('[data-pf-scenario]');
+    if (scnInput) scnInput.addEventListener('input', () => {
+      state.scenario = scnInput.value;
+      P.summary = scnInput.value;
+    });
+    const restoreBtn = root.querySelector(`#${NS}-pf-restore`);
+    if (restoreBtn) {
+      if (!state.personalLastRun) restoreBtn.disabled = true;
+      restoreBtn.addEventListener('click', () => {
+        const lr = state.personalLastRun;
+        if (!lr) return;
+        state.scenario = lr.scenario;
+        state.personal = normalizeCard(JSON.parse(JSON.stringify(lr.card)));
+        onRedraw();
+      });
+    }
+    root.querySelectorAll('[data-engine-mode]').forEach((btn) => btn.addEventListener('click', () => {
       const targetMode = btn.dataset.engineMode;
       const curMode = P.template === 'experiment' ? 'experiment'
         : P.template === 'survey' ? 'survey'
           : P.template === 'sandbox' ? 'sandbox' : 'personal';
-      if (!targetMode || targetMode === curMode || state.analyzing || state.simStarted) return;
+      if (!targetMode || targetMode === curMode || state.analyzing || (!isConfigTab && state.simStarted)) return;
       const q = (state.scenario || P.summary || '').trim();
       if (!q) return;
       const tok = sessionToken;
@@ -3490,23 +3521,23 @@ export function createStudio(onExit, onProfile) {
       analyzePersonal(q, { force_mode: targetMode })
         .catch((e) => { console.debug('[studio] engine switch failed:', e && e.message); return null; })
         .then((d) => {
-          if (!sessionAlive(tok) || state.simStarted) return;
+          if (!sessionAlive(tok) || (!isConfigTab && state.simStarted)) return;
           state.analyzing = false;
           const txt = b.querySelector(`.${NS}-txt`);
           if (d && (d.inputs || d.profile)) {
             state.personal = normalizeCard(d);
-            if (txt) txt.innerHTML = `✓ Switched simulation engine to <strong>${_esc(targetMode)}</strong>. Check the card below, then run.`;
+            if (txt) txt.innerHTML = `✓ Switched simulation engine to <strong>${_esc(targetMode)}</strong>. Check the ${isConfigTab ? 'Config tab' : 'card below'}, then run.`;
           } else if (txt) {
             txt.innerHTML = '⚠ Could not switch engine right now — keeping the current card.';
           }
-          showReviewForm();
+          onRedraw();
           updateProgressHeader();
         });
     }));
     const inputOf = (id) => (P.inputs || []).find((i) => i.id === id);
     const syncBlocking = () => {
       const blocking = personalBlocking(P);
-      askSlot.querySelectorAll(`.${NS}-pf-field[data-k]`).forEach((f) => {
+      root.querySelectorAll(`.${NS}-pf-field[data-k]`).forEach((f) => {
         const i = inputOf(f.dataset.k);
         f.classList.toggle('is-missing', !!(i && i.required && (i.value == null || i.value === '')));
       });
@@ -3516,76 +3547,76 @@ export function createStudio(onExit, onProfile) {
     // Typing never re-renders the card (that would steal focus) — only the
     // missing markers and the Run button follow the values. Structural edits
     // (add/remove an option or a what-if) re-render it.
-    askSlot.querySelectorAll('input[data-in]').forEach((inp) => inp.addEventListener('input', () => {
+    root.querySelectorAll('input[data-in]').forEach((inp) => inp.addEventListener('input', () => {
       const i = inputOf(inp.dataset.in);
       if (!i) return;
       i.value = inputParsed(i, inp.value);
       i.confirmed = i.value != null;
       syncBlocking();
     }));
-    const cur = askSlot.querySelector('input[data-cur]');
+    const cur = root.querySelector('input[data-cur]');
     if (cur) cur.addEventListener('input', () => { P.currency = cur.value.trim().toUpperCase() || 'USD'; });
-    const hz = askSlot.querySelector('input[data-horizon]');
+    const hz = root.querySelector('input[data-horizon]');
     if (hz) hz.addEventListener('input', () => { const v = hz.value.trim(); P.horizon_years = v === '' || Number.isNaN(+v) ? null : +v; });
-    askSlot.querySelectorAll('input[data-opt]').forEach((inp) => inp.addEventListener('input', () => {
+    root.querySelectorAll('input[data-opt]').forEach((inp) => inp.addEventListener('input', () => {
       const i = +inp.dataset.opt;
       P.options[i] = { ...(P.options[i] || { id: `o${i + 1}` }), label: inp.value };
       syncBlocking();
     }));
-    askSlot.querySelectorAll('[data-delopt]').forEach((b) => b.addEventListener('click', () => {
+    root.querySelectorAll('[data-delopt]').forEach((b) => b.addEventListener('click', () => {
       P.options.splice(+b.dataset.delopt, 1);
-      showReviewForm();
+      onRedraw();
     }));
-    const addOpt = askSlot.querySelector('[data-addopt]');
+    const addOpt = root.querySelector('[data-addopt]');
     if (addOpt) addOpt.addEventListener('click', () => {
       P.options.push({ id: `o${P.options.length + 1}`, label: '' });
-      showReviewForm();
+      onRedraw();
     });
-    const useWeights = askSlot.querySelector('[data-use-dim-weights]');
+    const useWeights = root.querySelector('[data-use-dim-weights]');
     if (useWeights) useWeights.addEventListener('change', () => {
       P.weights_confirmed = useWeights.checked;
-      showReviewForm();
+      onRedraw();
     });
-    askSlot.querySelectorAll('select[data-dimw]').forEach((s) => s.addEventListener('change', () => {
+    root.querySelectorAll('select[data-dimw]').forEach((s) => s.addEventListener('change', () => {
       P.dimensions[+s.dataset.dimw].weight = +s.value;
     }));
-    askSlot.querySelectorAll('[data-dimdir]').forEach((b) => b.addEventListener('click', () => {
+    root.querySelectorAll('[data-dimdir]').forEach((b) => b.addEventListener('click', () => {
       const d = P.dimensions[+b.dataset.dimdir];
       d.better = d.better === 'lower' ? 'higher' : 'lower';
-      showReviewForm();
+      onRedraw();
     }));
-    askSlot.querySelectorAll('input[data-sim]').forEach((inp) => inp.addEventListener('input', () => {
+    root.querySelectorAll('input[data-sim]').forEach((inp) => inp.addEventListener('input', () => {
       P.sim = P.sim || {};
       P.sim[inp.dataset.sim] = +inp.value;
-      const lbl = askSlot.querySelector(`[data-simv="${inp.dataset.sim}"]`);
+      const lbl = root.querySelector(`[data-simv="${inp.dataset.sim}"]`);
       if (lbl) lbl.textContent = inp.value;
-      const est = askSlot.querySelector('[data-simest]');
+      const est = root.querySelector('[data-simest]');
       if (est) est.textContent = simEstimate(P.sim);
     }));
-    askSlot.querySelectorAll('[data-delvar]').forEach((b) => b.addEventListener('click', () => {
+    root.querySelectorAll('[data-delvar]').forEach((b) => b.addEventListener('click', () => {
       P.variants.splice(+b.dataset.delvar, 1);
-      showReviewForm();
+      onRedraw();
     }));
-    askSlot.querySelectorAll('[data-addvar]').forEach((b) => b.addEventListener('click', () => {
+    root.querySelectorAll('[data-addvar]').forEach((b) => b.addEventListener('click', () => {
       const v = variantPresets(P)[+b.dataset.addvar];
-      if (v) { P.variants = (P.variants || []).concat([v]); showReviewForm(); }
+      if (v) { P.variants = (P.variants || []).concat([v]); onRedraw(); }
     }));
-    const varAdd = askSlot.querySelector('[data-varadd]');
+    const varAdd = root.querySelector('[data-varadd]');
     if (varAdd) varAdd.addEventListener('click', () => {
-      const id = askSlot.querySelector('select[data-varin]').value;
+      const id = root.querySelector('select[data-varin]').value;
       const i = inputOf(id);
-      const raw = askSlot.querySelector('input[data-varval]').value;
+      const raw = root.querySelector('input[data-varval]').value;
       const val = i ? inputParsed(i, raw) : null;
       if (!i || val == null) return;
       const shown = /^money/.test(i.unit) ? fmtMoney(val, P.currency) : i.unit === 'ratio' ? fmtPct(val) : String(val);
       P.variants = (P.variants || []).concat([{ key: `v_${id}_${(P.variants || []).length + 1}`,
         label: `${i.label} → ${shown}`, change: { [id]: val } }]);
-      showReviewForm();
+      onRedraw();
     });
     if (runBtn) runBtn.addEventListener('click', () => {
       if (personalBlocking(P).length) return;
-      const opts = (P.options || []).map((o) => o && (o.label || '').trim()).filter(Boolean);
-      bubble('user', `Run: ${opts.map(_esc).join(' vs ')}`);
+      const optsLbl = (P.options || []).map((o) => o && (o.label || '').trim()).filter(Boolean);
+      bubble('user', `${isConfigTab ? 'Re-run' : 'Run'}: ${optsLbl.map(_esc).join(' vs ')}`);
       runSimulation();
     });
     syncBlocking();
@@ -4606,6 +4637,10 @@ export function createStudio(onExit, onProfile) {
     askSlot.innerHTML = '';
     el.classList.add(`${NS}-running`);
     const payload = personalPayload(state.personal);
+    state.personalLastRun = {
+      scenario: state.scenario,
+      card: JSON.parse(JSON.stringify(normalizeCard(state.personal || payload))),
+    };
     LIVE.personal = { card: payload, agents: {} };
     state.stageIdx = 1;            // the person is confirmed — world comes next
     state.simStarted = true;
@@ -4632,6 +4667,24 @@ export function createStudio(onExit, onProfile) {
       + personalRunHtml(LIVE.personal || {}, state.stageIdx, state.phase, NS, _esc);
     wireProgress();
     wireTabs();
+  }
+  function renderPersonalConfigWork() {
+    teardownKG();
+    if (!state.personal) {
+      const seed = LIVE.personal?.card || emptyPersonal(state.scenario);
+      state.personal = normalizeCard(JSON.parse(JSON.stringify(seed)));
+    }
+    work.innerHTML = workHeaderHtml() + `
+      <div class="${NS}-config-pane">
+        ${personalCardHtml(state.personal, NS, _esc, {
+          mode: 'config',
+          scenario: state.scenario,
+          canRestore: Boolean(state.personalLastRun),
+        })}
+      </div>`;
+    wireProgress();
+    wireTabs();
+    wirePersonalCard(work, renderPersonalConfigWork, { isConfigTab: true });
   }
 
   // Run finalizer — flips the session into its completed state. A PLAIN
@@ -5002,11 +5055,15 @@ export function createStudio(onExit, onProfile) {
     { k: 'config', label: 'Config' },
   ];
   function tabList() {
-    // Personal runs: the step-by-step Run panel plus the agents (Population)
-    // and their exchanges (Discussion). No graph / observatory / config —
-    // those would fall back to the demo's mock data.
+    // Personal runs: Run overview, 3D Causal Graph, Agents, Discussion, editable Config (+ Report).
     const t = isPersonal()
-      ? [{ k: 'run', label: 'Run' }, { k: 'population', label: 'Agents' }, { k: 'record', label: 'Discussion' }]
+      ? [
+        { k: 'run', label: 'Run' },
+        { k: 'graph', label: 'Causal Graph' },
+        { k: 'population', label: 'Agents' },
+        { k: 'record', label: 'Discussion' },
+        { k: 'config', label: 'Config' },
+      ]
       : TABS.slice();
     if (state.reportOpened) t.push({ k: 'report', label: 'Report' });
     return t;
@@ -5116,7 +5173,7 @@ export function createStudio(onExit, onProfile) {
     // header divider so the lone progress line doesn't float over a rule.
     // The world graph shows during the setup wizard too (dark), so orgs/groups
     // grow in the right panel as the user fills Steps 1–2.
-    const setupGraph = !state.simStarted && state.ready;
+    const setupGraph = !state.simStarted && state.ready && !isPersonal();
     const dark = setupGraph || (!state.simStarted && state.analyzing) || (state.simStarted && state.tab === 'graph');
     work.classList.toggle(`${NS}-work--dark`, dark);
     work.classList.toggle(`${NS}-work--bare`, !state.simStarted && !state.ready && !state.analyzing);
@@ -5127,6 +5184,8 @@ export function createStudio(onExit, onProfile) {
     teardownSparkles();
     if (!state.simStarted) return renderScenarioWork();
     if (isPersonal()) {
+      if (state.tab === 'graph') return renderKGWork();
+      if (state.tab === 'config') return renderPersonalConfigWork();
       if (state.tab === 'report') return renderReportWork();
       if (state.tab === 'population') return renderPopulationWork();
       if (state.tab === 'record') return renderRecordWork();
@@ -5883,7 +5942,276 @@ export function createStudio(onExit, onProfile) {
     return 'Member';
   }
 
+  const PERSONAL_KIND_COLOR = {
+    self: '#F59E0B',         // gold — central protagonist / decision anchor
+    person: '#F38BA8',       // warm coral — family, colleagues, mentors
+    organization: '#14B8A6', // teal — employer, investors, customers, brand
+    market: '#38BDF8',       // sky blue — target market, demand cohort
+    channel: '#A78BFA',      // lavender — macro forces, funding/hiring climate
+  };
+  const PERSONAL_KIND_TYPE = {
+    self: 'Self',
+    person: 'Person',
+    organization: 'Organization',
+    market: 'Market',
+    channel: 'Channel',
+  };
+
+  function personalWorldHasData() {
+    const p = LIVE.personal || {};
+    return Boolean(
+      (p.world && Array.isArray(p.world.nodes) && p.world.nodes.length)
+      || (p.record && Array.isArray(p.record.participants) && p.record.participants.length)
+      || LIVE.agents.length,
+    );
+  }
+
+  function buildPersonalWorldGraph() {
+    const p = LIVE.personal || {};
+    const view = personalRunPresentation(p);
+    const tmpl = view.template || 'generic';
+    const world = p.world || {};
+    const rawNodes = Array.isArray(world.nodes) ? world.nodes : [];
+    const rawEdges = Array.isArray(world.edges) ? world.edges : [];
+
+    const nodes = [];
+    const edges = [];
+    const hubIds = new Set();
+    const nameToHub = new Map();
+
+    // 1. Core causal world nodes (self_world.py)
+    rawNodes.forEach((n) => {
+      const rawId = String(n.id || n.name || '').trim();
+      if (!rawId) return;
+      const wid = `w:${rawId}`;
+      const kind = String(n.kind || 'organization').toLowerCase();
+      const infl = Math.max(1, Math.min(5, +(n.influence || 3)));
+      const label = n.name || rawId;
+      hubIds.add(wid);
+      nameToHub.set(String(label).trim().toLowerCase(), wid);
+      nameToHub.set(rawId.toLowerCase(), wid);
+      nodes.push({
+        id: wid,
+        label,
+        name: label,
+        type: PERSONAL_KIND_TYPE[kind] || 'Organization',
+        color: PERSONAL_KIND_COLOR[kind] || PERSONAL_KIND_COLOR.organization,
+        size: kind === 'self' ? 18 : 10 + infl * 1.4,
+        core: true,
+        realEntity: true,
+        summary: [
+          n.role || '',
+          `Influence ${infl}/5`,
+          kind === 'self' && world.summary ? world.summary : '',
+        ].filter(Boolean).join(' · '),
+      });
+    });
+
+    // Ensure a central anchor exists even if self_world hasn't arrived yet but agents have
+    const anchorId = hubIds.has('w:self') ? 'w:self' : (nodes[0]?.id || 'w:self');
+    if (!hubIds.size) {
+      const title = (p.card && p.card.summary) || state.scenario || 'Decision Core';
+      hubIds.add('w:self');
+      nodes.push({
+        id: 'w:self',
+        label: title.length > 26 ? `${title.slice(0, 25)}…` : title,
+        name: title,
+        type: 'Self',
+        color: PERSONAL_KIND_COLOR.self,
+        size: 18,
+        core: true,
+        realEntity: true,
+        summary: title,
+      });
+    }
+
+    const seenPair = new Set();
+    const addEdge = (a, b, label) => {
+      if (!a || !b || a === b) return;
+      const key = a < b ? `${a}|${b}` : `${b}|${a}`;
+      if (seenPair.has(key)) return;
+      seenPair.add(key);
+      edges.push({ from: a, to: b, label: label || 'influences' });
+    };
+
+    rawEdges.forEach((e) => {
+      const from = `w:${e.from}`;
+      const to = `w:${e.to}`;
+      if (hubIds.has(from) && hubIds.has(to)) {
+        addEdge(from, to, e.mechanism || e.label || 'influences');
+      }
+    });
+
+    // Connect any orphan world nodes to the central anchor so nothing floats detached
+    nodes.forEach((n) => {
+      if (n.id !== anchorId && !edges.some((e) => e.from === n.id || e.to === n.id)) {
+        addEdge(n.id, anchorId, 'shapes outcome');
+      }
+    });
+
+    // 2. Participants: use structured record.participants (sandbox/survey/experiment) or LIVE.agents
+    const sourceParts = (p.record && Array.isArray(p.record.participants) && p.record.participants.length)
+      ? p.record.participants
+      : LIVE.agents;
+    const totalSimCount = Math.max(
+      sourceParts.length,
+      +(p.agents?.respondents || 0),
+      +(p.decision?.kpis?.population || 0),
+      +(p.decision?.overall?.n || 0),
+    );
+
+    const findWorldHub = (a) => {
+      const byId = a.node_id ? `w:${String(a.node_id).trim()}` : '';
+      if (byId && hubIds.has(byId)) return byId;
+      const keys = [a.faction, a.department, a.group, a.profession].filter(Boolean);
+      for (const raw of keys) {
+        const d = String(raw).trim().toLowerCase();
+        if (nameToHub.has(d)) return nameToHub.get(d);
+        for (const [nm, hid] of nameToHub) {
+          if (nm && nm.length >= 2 && (nm.includes(d) || d.includes(nm))) return hid;
+        }
+      }
+      return null;
+    };
+
+    // Stratified cap so 1,000-node survey/sandbox runs stay 60fps in WebGL
+    const MAX_3D_CROWD = 180;
+    const coreParts = [];
+    const crowdParts = [];
+    sourceParts.forEach((a) => {
+      const isCoreP = Boolean(
+        a.is_core
+        || a.recordProfile?.is_core
+        || String(a.type || '').toLowerCase() === 'protagonist'
+        || /kol|brand|official|actor/i.test(`${a.type || ''} ${a.faction || ''}`),
+      );
+      if (isCoreP) coreParts.push(a);
+      else crowdParts.push(a);
+    });
+
+    let sampledCrowd = crowdParts;
+    if (crowdParts.length > MAX_3D_CROWD) {
+      const byGrp = new Map();
+      crowdParts.forEach((a) => {
+        const g = String(a.faction || a.department || a.type || 'Members');
+        if (!byGrp.has(g)) byGrp.set(g, []);
+        byGrp.get(g).push(a);
+      });
+      sampledCrowd = [];
+      const groupsArr = [...byGrp.values()];
+      const perGrp = Math.max(1, Math.floor(MAX_3D_CROWD / Math.max(1, groupsArr.length)));
+      groupsArr.forEach((arr) => {
+        const step = Math.max(1, Math.floor(arr.length / perGrp));
+        for (let i = 0; i < arr.length && sampledCrowd.length < MAX_3D_CROWD; i += step) {
+          sampledCrowd.push(arr[i]);
+        }
+      });
+    }
+
+    const shownParts = [...coreParts.slice(0, 40), ...sampledCrowd];
+    const clusterHubs = new Map();
+    const ensureClusterHub = (groupName) => {
+      const clean = String(groupName || 'Participants').trim();
+      const key = clean.toLowerCase();
+      if (clusterHubs.has(key)) return clusterHubs.get(key);
+      const cid = `c:${clusterHubs.size + 1}`;
+      clusterHubs.set(key, cid);
+      const cType = tmpl === 'survey' ? 'Segment'
+        : tmpl === 'experiment' ? 'Evaluator'
+          : tmpl === 'sandbox' ? 'Actor' : 'Group';
+      const cColor = tmpl === 'survey' ? '#38BDF8'
+        : tmpl === 'experiment' ? '#A78BFA'
+          : '#14B8A6';
+      nodes.push({
+        id: cid,
+        label: clean,
+        name: clean,
+        type: cType,
+        color: cColor,
+        size: 12,
+        core: true,
+        realEntity: true,
+        summary: `${clean} · ${cType} cluster in this simulation`,
+      });
+      addEdge(cid, anchorId, tmpl === 'survey' ? 'segment of' : tmpl === 'sandbox' ? 'acts in' : 'participates in');
+      return cid;
+    };
+
+    const agentNodeList = [];
+    let labeledCoreCount = 0;
+    shownParts.forEach((a, idx) => {
+      const aid = `agent:${a.id ?? idx}`;
+      if (nodes.some((n) => n.id === aid)) return;
+      const isCoreP = coreParts.includes(a);
+      // Avoid creating a duplicate sphere on top of w:self for protagonist
+      if (String(a.id) === 'protagonist' && hubIds.has('w:self')) {
+        const selfNode = nodes.find((n) => n.id === 'w:self');
+        if (selfNode && (a.persona || a.bio)) {
+          selfNode.summary = [a.name, a.bio || a.persona, selfNode.summary].filter(Boolean).join(' · ');
+        }
+        return;
+      }
+      const hub = findWorldHub(a) || ensureClusterHub(a.faction || a.department || a.group || a.type || 'Agents');
+      const isKolOrActor = isCoreP && (tmpl === 'sandbox' || /kol|brand|actor/i.test(`${a.type || ''} ${a.faction || ''}`));
+      const showLabel = isKolOrActor && labeledCoreCount < 14;
+      if (showLabel) labeledCoreCount += 1;
+      const nodeType = isKolOrActor
+        ? (/kol/i.test(`${a.type || ''} ${a.faction || ''}`) ? 'KOL' : 'Actor')
+        : (tmpl === 'experiment' ? 'Evaluator' : 'Member');
+      const rp = a.recordProfile || {};
+      const extraBits = [
+        a.faction || a.department || '',
+        a.profession && a.profession !== a.faction ? a.profession : '',
+        rp.reach ? `Reach ${rp.reach}` : '',
+        rp.stance ? `Stance: ${rp.stance}` : '',
+        rp.wtp != null ? `WTP ${rp.wtp}` : '',
+        a.bio || a.persona || '',
+      ].filter(Boolean);
+      nodes.push({
+        id: aid,
+        label: showLabel ? (a.name || '') : '',
+        name: a.name || `Agent ${idx + 1}`,
+        type: nodeType,
+        color: isKolOrActor ? '#14B8A6' : MEMBER_COLOR,
+        size: isKolOrActor ? 8 : 4,
+        core: showLabel,
+        realEntity: true,
+        summary: extraBits.join(' · ') || `${a.name || 'Agent'} · ${nodeType}`,
+      });
+      addEdge(aid, hub, isKolOrActor ? 'hub in' : 'belongs to');
+      agentNodeList.push({ id: aid, group: String(a.faction || a.department || hub) });
+    });
+
+    // 3. Light intra-group affinity weave so clusters open into a 3D constellation
+    const byGroup = new Map();
+    agentNodeList.forEach(({ id, group }) => {
+      if (!byGroup.has(group)) byGroup.set(group, []);
+      byGroup.get(group).push(id);
+    });
+    const CHUNK = 12;
+    for (const members of byGroup.values()) {
+      if (members.length < 2) continue;
+      const subHubs = [];
+      for (let i = 0; i < members.length; i += CHUNK) {
+        const chunk = members.slice(i, i + CHUNK);
+        subHubs.push(chunk[0]);
+        for (let j = 1; j < chunk.length; j++) addEdge(chunk[0], chunk[j], 'same group');
+      }
+      for (let i = 1; i < subHubs.length; i++) addEdge(subHubs[i - 1], subHubs[i], 'same group');
+    }
+
+    LIVE._personalGraphStats = {
+      worldCount: rawNodes.length,
+      hubCount: rawNodes.length + clusterHubs.size,
+      memberShown: agentNodeList.length,
+      memberTotal: totalSimCount,
+      template: tmpl,
+    };
+    return { nodes, edges };
+  }
+
   function buildWorldGraph() {
+    if (isPersonal()) return buildPersonalWorldGraph();
     // Real influence graph: #agents-style structure (hubs + agents + affinity
     // edges) with Studio's orange / teal / grey colouring.
     if (LIVE.active && LIVE.world && LIVE.world.nodes.length) {
@@ -6014,6 +6342,22 @@ export function createStudio(onExit, onProfile) {
     return { nodes, edges };
   }
   function worldOverlayHtml() {
+    if (isPersonal()) {
+      const st = LIVE._personalGraphStats;
+      if (!personalWorldHasData()) return `<p>Mapping the decision world…</p>`;
+      const worldN = st ? st.worldCount : ((LIVE.personal?.world?.nodes || []).length);
+      const tot = st ? st.memberTotal : LIVE.agents.length;
+      const shown = st ? st.memberShown : LIVE.agents.length;
+      const tmpl = st?.template || personalRunPresentation(LIVE.personal || {}).template || 'generic';
+      const prefix = tmpl === 'sandbox' ? 'Sandbox network'
+        : tmpl === 'survey' ? 'Survey panel'
+          : tmpl === 'experiment' ? 'Experiment world'
+            : 'Decision world';
+      const popTxt = tot > shown && shown > 0
+        ? `${tot.toLocaleString()} simulated (${shown} shown in 3D)`
+        : `${tot.toLocaleString()} agents`;
+      return `<p>${prefix} · ${worldN} factors · ${popTxt}</p>`;
+    }
     const orgs = state.decisionCore.filter((c) => (c.name || '').trim()).length;
     const groups = state.axes.filter((a) => (a.short || '').trim()).length;
     if (state.simStarted && state.stageIdx < 3) {
@@ -6029,6 +6373,13 @@ export function createStudio(onExit, onProfile) {
     return `<p>World model · ${orgs} orgs · ${groups} groups · ${agentTotalNow()} agents</p>`;
   }
   function worldLegendHtml() {
+    if (isPersonal()) {
+      return `
+        <span><i style="background:${PERSONAL_KIND_COLOR.self}"></i>Decision core</span>
+        <span><i style="background:${PERSONAL_KIND_COLOR.organization}"></i>People &amp; orgs</span>
+        <span><i style="background:${PERSONAL_KIND_COLOR.market}"></i>Market &amp; forces</span>
+        <span><i style="background:${MEMBER_COLOR}"></i>Agents</span>`;
+    }
     return `
       <span><i style="background:${ORG_PALETTE[0]}"></i>Core org</span>
       <span><i style="background:${ORG_PALETTE[1]}"></i>Stakeholder group</span>
@@ -6059,7 +6410,10 @@ export function createStudio(onExit, onProfile) {
     // for the minutes before world_built lands read as real data that then
     // "mysteriously" got replaced — the swap confused more than it helped.
     // Mock walkthroughs (no live run) keep the synthetic preview.
-    if (liveOn() && state.phase === 'simulating' && !(LIVE.world && LIVE.world.nodes.length)) {
+    const hasRealWorld = isPersonal()
+      ? personalWorldHasData()
+      : Boolean(LIVE.world && LIVE.world.nodes.length);
+    if (liveOn() && state.phase === 'simulating' && !hasRealWorld) {
       teardownKG();
       work.innerHTML = workHeaderHtml() + `
         <div class="${NS}-kg">
@@ -6068,7 +6422,7 @@ export function createStudio(onExit, onProfile) {
         </div>`;
       wireProgress();
       wireTabs();
-      mountAmbience('Forming the world model');
+      mountAmbience(isPersonal() ? 'Mapping the decision world' : 'Forming the world model');
       return;
     }
     work.innerHTML = workHeaderHtml() + kgPanelHtml();
@@ -6108,6 +6462,7 @@ export function createStudio(onExit, onProfile) {
     if (token !== kgToken || !stillHere) return;
     if (!kgModal) kgModal = createAgentModal();
     kgHandle = mount3DGraph(stillHere, kgModal, () => buildWorldGraph(), { theme: 'sim', background: KG_BG });
+    refreshKgOverlay();
     kgHandle.grow({ totalDurationMs: state.simStarted ? KG_PHASE_MS * 0.8 : 1500 });
   }
 
@@ -6215,6 +6570,13 @@ export function createStudio(onExit, onProfile) {
       agents: { ...live.agents, ...saved.agents },
       report: state.realReport ? { title: state.realReport.title, summary: state.realReport.subtitle } : live.report,
     };
+    if (LIVE.personal.card) {
+      state.personal = normalizeCard(JSON.parse(JSON.stringify(LIVE.personal.card)));
+      state.personalLastRun = {
+        scenario: state.scenario || LIVE.personal.card.summary || '',
+        card: JSON.parse(JSON.stringify(state.personal)),
+      };
+    }
     const ag = decision?.agents;
     if (!ag || personalRunPresentation(LIVE.personal).record) return;
     if (Array.isArray(ag.roster)) {

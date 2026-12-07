@@ -2953,9 +2953,9 @@ def handle_self_world_building(ctx: NodeContext, node: WorkflowNode) -> None:
     ctx.emit_event("self_world_built", {
         "summary": world.get("summary", ""), "fallback": bool(world.get("fallback")),
         "key_variables": world.get("key_variables", []),
-        "nodes": [{k: n.get(k) for k in ("id", "name", "kind", "influence")}
+        "nodes": [{k: n.get(k) for k in ("id", "name", "kind", "role", "influence")}
                   for n in world.get("nodes", [])],
-        "edges": [{k: e.get(k) for k in ("from", "to", "strength")}
+        "edges": [{k: e.get(k) for k in ("from", "to", "mechanism", "strength")}
                   for e in world.get("edges", [])],
     })
 

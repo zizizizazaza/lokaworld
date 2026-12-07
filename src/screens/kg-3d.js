@@ -208,7 +208,7 @@ export function mount3DGraph(container, modal, getData, opts = {}) {
         .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2');
       const display = spaced.length > 26 ? spaced.slice(0, 25) + '…' : spaced;
       const deg = node._deg || 0;
-      const isHub = deg >= 8;
+      const isHub = deg >= 8 || Boolean(node.core);
       const sprite = new SpriteText(display);
       sprite.color = nodeColor(node);
       sprite.fontFace = 'Inter Tight, system-ui, sans-serif';

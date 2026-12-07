@@ -298,8 +298,9 @@ export function simEstimate(sim) {
   return `≈ ${a * r * s} agent turns · about ${lo}–${hi} min`;
 }
 
-// ── Decision card (left, in the ask slot) ───────────────────────────────────
-export function personalCardHtml(card, NS, esc) {
+// ── Decision card (left ask slot, or right Config tab when opts.mode === 'config') ──
+export function personalCardHtml(card, NS, esc, optsCfg = {}) {
+  const isConfigTab = optsCfg && optsCfg.mode === 'config';
   const c = normalizeCard(card);
   const cur = c.currency || 'USD';
   const blocking = personalBlocking(c);
@@ -440,24 +441,44 @@ export function personalCardHtml(card, NS, esc) {
   const advInputs = c.inputs.filter((i) => !missingIds.has(i.id));
   const advCount = namedOpts.length + advInputs.length + c.dimensions.length + c.variants.length;
 
+  const headTitle = isConfigTab
+    ? (zh ? '推演配置（Configuration）' : 'Configuration')
+    : (zh ? '模拟方案已就绪' : 'Ready to simulate');
+  const headDesc = isConfigTab
+    ? (zh ? '当前推演的全部方案、参数、情景与模拟规模——修改任意项后可重新运行。'
+      : 'Your current decision setup — edit options, numbers, what-ifs or scale, then restore or re-run.')
+    : (zh ? '已从你的问题中自动解析引擎与参数，确认无误即可一键开始；如需微调可展开下方高级设置。'
+      : 'Auto-configured from your question — run right away, or expand settings below to fine-tune.');
+  const scenarioField = isConfigTab ? `
+    <div class="${NS}-review-field" style="margin-bottom:.65rem;">
+      <span>${zh ? '问题描述' : 'Scenario'}</span>
+      <textarea data-pf-scenario class="${NS}-config-scn" rows="2">${esc(optsCfg.scenario || c.summary || '')}</textarea>
+    </div>` : '';
+  const actionsHtml = isConfigTab ? `
+    <div class="${NS}-config-actions" style="margin-top:.85rem;">
+      <button type="button" class="${NS}-config-save" id="${NS}-pf-restore"${optsCfg.canRestore === false ? ' disabled' : ''}>↺ ${zh ? '恢复本次配置' : 'Restore Config'}</button>
+      <button type="button" class="${NS}-review-run" id="${NS}-pf-run"${blocking.length ? ' disabled' : ''}>${zh ? '修改并重新推演 →' : 'Update & re-run →'}</button>
+    </div>` : `
+    <div class="${NS}-step-actions">
+      <button type="button" class="${NS}-review-run" id="${NS}-pf-run"${blocking.length ? ' disabled' : ''}>${zh ? '开始推演 →' : 'Run simulation →'}</button>
+    </div>`;
+
   return `
-    <div class="${NS}-review ${NS}-step1 ${NS}-pf">
+    <div class="${NS}-review ${NS}-step1 ${NS}-pf${isConfigTab ? ` ${NS}-config` : ''}">
       <div class="${NS}-review-head">
-        <h3>${zh ? '模拟方案已就绪' : 'Ready to simulate'}</h3>
-        <p>${zh ? '已从你的问题中自动解析引擎与参数，确认无误即可一键开始；如需微调可展开下方高级设置。'
-          : 'Auto-configured from your question — run right away, or expand settings below to fine-tune.'}</p>
+        <h3>${headTitle}</h3>
+        <p>${headDesc}</p>
       </div>
+      ${scenarioField}
       ${routerBar}
       ${startup ? `<p class="${NS}-pf-tpl">${zh ? '已匹配专项模型：<b>再创业 vs 接 Offer</b>。' : 'Matched the specialised model for <b>one more attempt vs a job</b>.'}</p>` : ''}
       ${c.thin ? `<p class="${NS}-pf-thin">${zh ? '⚠ 题目提供的个人数字较少，系统将使用行业均值估算并在报告中标注；你也可以在下方高级设置里补充自己的真实数字。'
         : '⚠ Few personal numbers were given, so defaults will be estimated and labelled in the report. Expand settings below to add your own numbers.'}</p>` : ''}
-      ${summaryHtml}
+      ${isConfigTab ? '' : summaryHtml}
       ${reqBoxHtml}
       <p class="${NS}-pf-block" id="${NS}-pf-block">${blocking.length ? `${zh ? '仍需补充：' : 'Still needed: '}${esc(blocking.join(', '))}` : ''}</p>
-      <div class="${NS}-step-actions">
-        <button type="button" class="${NS}-review-run" id="${NS}-pf-run"${blocking.length ? ' disabled' : ''}>${zh ? '开始推演 →' : 'Run simulation →'}</button>
-      </div>
-      <details class="${NS}-pf-adv">
+      ${isConfigTab ? '' : actionsHtml}
+      <details class="${NS}-pf-adv"${isConfigTab ? ' open' : ''}>
         <summary>${zh ? `⚙ 调整参数与高级设置（已自动填好 ${advCount} 项）` : `⚙ Customize parameters & settings (${advCount} auto-filled)`}</summary>
         <div class="${NS}-pf-adv-body">
           ${!needOpts ? `
@@ -509,6 +530,7 @@ export function personalCardHtml(card, NS, esc) {
             </div>` : ''}
         </div>
       </details>
+      ${isConfigTab ? actionsHtml : ''}
     </div>`;
 }
 
@@ -1369,7 +1391,7 @@ export function personalFromBundle(decision) {
   if (ag?.record_version === 2) {
     let participants = ag.roster.map((agent) => ({
       id: agent.id, name: agent.name, type: agent.type, bio: agent.role,
-      faction: agent.group,
+      faction: agent.group, node_id: agent.node_id || '',
       is_core: Boolean(agent.record_profile?.is_core),
       recordProfile: agent.record_profile,
     }));
