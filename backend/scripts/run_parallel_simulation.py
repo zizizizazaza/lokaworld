@@ -1542,7 +1542,13 @@ async def run_twitter_simulation(
                     advance_world_state as _adv_ws,
                     format_round_state_brief as _fmt_ws_brief,
                 )
-                world_state = _adv_ws(world_state, round_num=round_num + 1, actions=actual_actions)
+                world_state = await asyncio.to_thread(
+                    _adv_ws,
+                    world_state,
+                    round_num=round_num + 1,
+                    actions=actual_actions,
+                    use_llm=True,
+                )
                 with open(os.path.join(simulation_dir, "world_state.json"), "w", encoding="utf-8") as _wsf:
                     json.dump(world_state, _wsf, ensure_ascii=False, indent=2)
                 if (round_num + 1) < total_rounds:
@@ -1799,7 +1805,13 @@ async def run_reddit_simulation(
                     advance_world_state as _adv_ws,
                     format_round_state_brief as _fmt_ws_brief,
                 )
-                world_state = _adv_ws(world_state, round_num=round_num + 1, actions=actual_actions)
+                world_state = await asyncio.to_thread(
+                    _adv_ws,
+                    world_state,
+                    round_num=round_num + 1,
+                    actions=actual_actions,
+                    use_llm=True,
+                )
                 with open(os.path.join(simulation_dir, "world_state.json"), "w", encoding="utf-8") as _wsf:
                     json.dump(world_state, _wsf, ensure_ascii=False, indent=2)
                 if (round_num + 1) < total_rounds:

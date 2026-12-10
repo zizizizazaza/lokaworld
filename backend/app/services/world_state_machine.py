@@ -15,10 +15,12 @@ carry-over:
 
 from __future__ import annotations
 
+import json
 import math
+import os
 import re
 from datetime import datetime
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 
 try:
@@ -26,23 +28,194 @@ try:
 except ImportError:  # standalone import fallback
     from horizon_utils import parse_horizon as _parse_horizon
 
-_UP_WORDS = re.compile(
+# Pure expansion / volume / positive-direction cues
+_GROWTH_WORDS = re.compile(
     r"\b(increase|increases|rising|rise|surge|surges|spike|grow|growth|higher|escalat|"
-    r"overload|burnout|bottleneck|backlog|shortage|deficit|attrition|turnover|defect|"
-    r"incident|outage|cost|premium|inflation|pressure|strain|delay|expand|boom)\b|"
-    r"上升|增长|增加|飙升|紧张|过载|短缺|缺口|上升|成本增加|故障|积压|流失|涨价|承压",
+    r"expand|boom|accelerate|rally|rebound|recover|jump|climb|gain|gains|boost|soar)\b|"
+    r"上升|增长|增加|飙升|扩张|反弹|复苏|提速|走高|回暖|大涨",
+    re.IGNORECASE,
+)
+
+# Stress / cost / friction / adverse-shock cues:
+# Push COST/PRICE/RISK/STRAIN variables UP (+), but push VOLUME/MARGIN/INFLOW/CONSUMPTION variables DOWN (-)!
+_STRAIN_WORDS = re.compile(
+    r"\b(overload|burnout|bottleneck|backlog|shortage|deficit|attrition|turnover|defect|"
+    r"incident|outage|cost|premium|inflation|pressure|strain|delay|squeeze|squeezed|"
+    r"tariff|tax hike|duty|disruption|reroute|bottleneck|debt|default|regressive|burden|"
+    r"curtail|capitulation|repricing|pass[- ]through)\b|"
+    r"过载|短缺|缺口|成本增加|故障|积压|流失|涨价|承压|挤压|关税|加税|中断|绕行|负担|违约|风险",
     re.IGNORECASE,
 )
 
 _DOWN_WORDS = re.compile(
     r"\b(decrease|decreases|drop|drops|decline|fall|falls|cut|cuts|freeze|halt|shrink|"
-    r"reduce|reduction|lower|saving|savings|efficienc|relie|stabiliz|recover|cool|slump|"
-    r"compress|layoff|stop hiring|slowdown|fall off)\b|"
-    r"下降|减少|缩减|停招|冻结|下滑|降低|节省|缓解|压缩|回落|裁员|放缓|萎缩",
+    r"reduce|reduction|lower|slump|compress|compression|layoff|stop hiring|slowdown|"
+    r"decelerat|fall off|contract|contraction|erode|erosion|plunge|sink|stall|stagnat|"
+    r"weaken|losing|loss|losses|pullback|retreat|curtail)\b|"
+    r"下降|减少|缩减|停招|冻结|下滑|降低|压缩|回落|裁员|放缓|萎缩|承压|下跌|收窄|停滞",
+    re.IGNORECASE,
+)
+
+# Variable polarity classifiers for polarity-aware heuristic fallback
+_COST_RISK_VAR_RE = re.compile(
+    r"\b(cost|price|inflation|rate|tariff|tax|burden|load|defect|debt|risk|delay|"
+    r"freight|premium|spread|stress|unemployment|attrition|turnover|default|outage)\b|"
+    r"成本|价格|通胀|税率|关税|负载|缺陷|风险|运价|利差|违约|失业",
+    re.IGNORECASE,
+)
+
+_VOLUME_MARGIN_VAR_RE = re.compile(
+    r"\b(volume|inflow|inflows|consumption|expenditure|margin|margins|demand|sales|"
+    r"headcount|pipeline|hiring|employment|adoption|output|gdp|spending|revenue|"
+    r"profit|profits|import|imports|export|exports|traffic|aum|capacity|supply)\b|"
+    r"成交量|流入|消费|支出|利润|毛利|需求|销量|人数|就业|进口|出口|运量|营收|规模",
     re.IGNORECASE,
 )
 
 _PCT_RE = re.compile(r"([+\-−]?\d+(?:\.\d+)?)\s*%")
+
+_SEMANTIC_STEP_SYSTEM = """\
+You are a quantitative macroeconomic & systems state-transition engine.
+Given the scenario, the tracked world-state variables (baseline = 100.0), and
+this simulation round's REAL agent posts, output the realistic directional shift
+(`delta`, in index points) for each variable in this single round.
+
+CRITICAL DIRECTIONAL DISCIPLINE:
+- Respect true economic polarity — DO NOT push all variables upward just because
+  posts contain words like "rise", "pressure", or "strain"!
+  * Example 1 (Tax hike / Tariff): tax/tariff rate & consumer prices & costs go UP (+),
+    while household consumption, imported volume, and squeezed SME margins go DOWN (-).
+  * Example 2 (ETF inflow slowdown + power cost hike): electricity & miner production
+    costs go UP (+), while spot ETF net inflows & miner profit margins go DOWN (-).
+  * Example 3 (Rate cut + housing restriction repeal): transaction volume & buyer
+    demand go UP (+), while mortgage rate / financing cost goes DOWN (-).
+- Bound each `delta` to realistic single-step magnitude (usually between -15 and +15).
+- Give a crisp 8–16 word `driver` grounded in what agents actually argued/decided this round.
+
+Return ONLY valid JSON:
+{
+  "deltas": [
+    {"id": "<exact variable id>", "delta": -4.5, "driver": "<concise causal reason from this round>"}
+  ]
+}
+"""
+
+
+def _default_semantic_llm_fn() -> Optional[Callable[[str, str], str]]:
+    """Best-effort lightweight LLM caller for universal semantic state updates."""
+    try:
+        from .llm_adapter import complete as _complete
+        return lambda s, u: _complete(s, u, temperature=0.1, max_tokens=900)
+    except Exception:
+        pass
+    try:
+        api_key = os.environ.get("LLM_API_KEY") or os.environ.get("OPENAI_API_KEY") or ""
+        if not api_key:
+            return None
+        base_url = os.environ.get("LLM_BASE_URL") or os.environ.get("OPENAI_API_BASE_URL") or None
+        model = os.environ.get("LLM_MODEL_NAME") or "gpt-4o-mini"
+        from openai import OpenAI
+        client = OpenAI(api_key=api_key, base_url=base_url, timeout=20.0)
+
+        def _call(sys_p: str, usr_p: str) -> str:
+            resp = client.chat.completions.create(
+                model=model,
+                messages=[
+                    {"role": "system", "content": sys_p},
+                    {"role": "user", "content": usr_p},
+                ],
+                temperature=0.1,
+                max_tokens=900,
+            )
+            return (resp.choices[0].message.content or "").strip()
+
+        return _call
+    except Exception:
+        return None
+
+
+def _evaluate_semantic_deltas(
+    state: Dict[str, Any],
+    *,
+    period_label: str,
+    texts: List[Tuple[str, str]],
+    llm_fn: Callable[[str, str], str],
+) -> Dict[str, Tuple[float, str]]:
+    """Ask a lightweight LLM to score directional per-variable deltas from round posts."""
+    if not texts:
+        return {}
+    vars_brief = [
+        {
+            "id": v["id"],
+            "name": v.get("name", v["id"]),
+            "current_value": v.get("current_value", 100.0),
+            "min_val": v.get("min_val", 10.0),
+            "max_val": v.get("max_val", 220.0),
+        }
+        for v in (state.get("variables") or [])
+    ]
+    # Sample up to 14 distinct real agent posts, skipping system anchor posts
+    sample_lines: List[str] = []
+    total_chars = 0
+    for who, txt in texts:
+        low = txt.lower()
+        if low.startswith("[calibrated") or "realized world state update" in low:
+            continue
+        snippet = txt[:220].replace("\n", " ")
+        line = f"- {who}: {snippet}"
+        if total_chars + len(line) > 3200:
+            break
+        sample_lines.append(line)
+        total_chars += len(line)
+        if len(sample_lines) >= 14:
+            break
+    if not sample_lines:
+        return {}
+
+    user_prompt = (
+        f"SCENARIO: {state.get('requirement', '')}\n"
+        f"HORIZON: {state.get('time_horizon', '4w')} | CURRENT STEP: {period_label}\n\n"
+        f"TRACKED VARIABLES (baseline = 100.0):\n"
+        f"{json.dumps(vars_brief, ensure_ascii=False)}\n\n"
+        f"THIS ROUND'S AGENT ACTIONS ({len(sample_lines)} excerpts):\n"
+        + "\n".join(sample_lines)
+        + "\n\nOutput ONLY the JSON object with exact variable ids."
+    )
+    try:
+        raw = llm_fn(_SEMANTIC_STEP_SYSTEM, user_prompt) or ""
+        m = re.search(r"\{.*\}", raw, re.DOTALL)
+        if not m:
+            return {}
+        parsed = json.loads(m.group(0))
+        out: Dict[str, Tuple[float, str]] = {}
+        for row in (parsed.get("deltas") or []):
+            if not isinstance(row, dict) or not row.get("id"):
+                continue
+            try:
+                dval = float(row.get("delta"))
+            except (TypeError, ValueError):
+                continue
+            if math.isnan(dval) or math.isinf(dval):
+                continue
+            out[str(row["id"])] = (dval, str(row.get("driver") or "").strip()[:140])
+        return out
+    except Exception:
+        return {}
+
+
+def _is_cost_or_risk_var(var: Dict[str, Any]) -> bool:
+    pol = str(var.get("polarity") or "").lower()
+    if pol in ("strain", "cost_curve"):
+        return True
+    if pol in ("negative_on_freeze", "lagged_supply"):
+        return False
+    name = str(var.get("name") or var.get("id") or "")
+    if _COST_RISK_VAR_RE.search(name) and not _VOLUME_MARGIN_VAR_RE.search(name):
+        return True
+    # Explicit cost/price/tax/burden beats generic matches
+    if re.search(r"\b(cost|price|tax rate|tariff|burden|load|defect|inflation|freight rate|risk)\b", name, re.I):
+        return True
+    return False
 
 
 def is_multi_year_horizon(time_horizon: Optional[str]) -> bool:
@@ -315,8 +488,20 @@ def advance_world_state(
     *,
     round_num: int,
     actions: List[Dict[str, Any]],
+    llm_fn: Optional[Callable[[str, str], str]] = None,
+    use_llm: bool = False,
 ) -> Dict[str, Any]:
-    """Deterministically advance World State Variables after Round `round_num`."""
+    """Advance World State Variables after Round `round_num`.
+
+    Universal across ALL domains:
+    - When `llm_fn` is provided (or `use_llm=True`), performs one lightweight
+      semantic evaluation over this round's real agent actions to get true
+      economically signed deltas, then deterministically clamps, applies
+      cross-variable lag couplings, and carries state forward in Python.
+    - When offline/unavailable, falls back to polarity-aware heuristic scoring
+      where adverse strain/cost cues push cost/risk variables UP (+) and push
+      volume/inflow/consumption/margin variables DOWN (-).
+    """
     if not isinstance(state, dict) or not state.get("variables"):
         return state
 
@@ -326,13 +511,28 @@ def advance_world_state(
     period_label = (period or {}).get("period_label") or f"Round {r_idx}"
     is_my = bool(state.get("is_multi_year"))
 
-    # Collect texts from this round's actions
+    # Collect texts from this round's actions (excluding system broadcasts)
     texts: List[Tuple[str, str]] = []
     for a in (actions or []):
         txt = _extract_action_text(a)
-        if txt:
-            who = str(a.get("agent_name") or f"Agent_{a.get('agent_id', '?')}")
-            texts.append((who, txt))
+        if not txt:
+            continue
+        low = txt.lower()
+        if low.startswith("[calibrated") or "realized world state update" in low:
+            continue
+        who = str(a.get("agent_name") or f"Agent_{a.get('agent_id', '?')}")
+        texts.append((who, txt))
+
+    # Optional universal semantic delta pass (1 fast JSON call per round)
+    semantic_deltas: Dict[str, Tuple[float, str]] = {}
+    active_llm = llm_fn or (_default_semantic_llm_fn() if use_llm else None)
+    if active_llm is not None and texts:
+        semantic_deltas = _evaluate_semantic_deltas(
+            state,
+            period_label=period_label,
+            texts=texts,
+            llm_fn=active_llm,
+        )
 
     # Capture previous-round deltas for lag couplings
     prev_deltas: Dict[str, float] = {}
@@ -346,49 +546,63 @@ def advance_world_state(
 
     for v in state["variables"]:
         vid = v["id"]
+        is_cost_risk = _is_cost_or_risk_var(v)
         kws = [k.lower() for k in (v.get("keywords") or []) if k]
         up_hits = 0
         down_hits = 0
         matched_posts = 0
         cited_pcts: List[float] = []
         top_actor = ""
+        sem_hit = semantic_deltas.get(vid)
 
-        for who, txt in texts:
-            low = txt.lower()
-            is_match = any(k in low for k in kws) if kws else True
-            if not is_match:
-                continue
-            matched_posts += 1
-            if not top_actor:
-                top_actor = who
-            u = len(_UP_WORDS.findall(txt))
-            d = len(_DOWN_WORDS.findall(txt))
-            up_hits += u
-            down_hits += d
-            for pm in _PCT_RE.findall(txt):
-                try:
-                    pv = float(pm.replace("−", "-"))
-                    if -60.0 <= pv <= 60.0 and pv != 0.0:
-                        cited_pcts.append(pv)
-                except ValueError:
-                    pass
+        if sem_hit is not None:
+            direct_delta, sem_driver = sem_hit
+        else:
+            sem_driver = ""
+            for who, txt in texts:
+                low = txt.lower()
+                is_match = any(k in low for k in kws) if kws else True
+                if not is_match:
+                    continue
+                matched_posts += 1
+                if not top_actor:
+                    top_actor = who
+                g_cnt = len(_GROWTH_WORDS.findall(txt))
+                s_cnt = len(_STRAIN_WORDS.findall(txt))
+                d_cnt = len(_DOWN_WORDS.findall(txt))
+                if is_cost_risk:
+                    # For cost/price/risk/load metrics, growth + strain push UP
+                    up_hits += g_cnt + s_cnt
+                    down_hits += d_cnt
+                else:
+                    # For volume/inflow/consumption/margin/headcount metrics,
+                    # pure growth pushes UP while strain + down cues push DOWN
+                    up_hits += g_cnt
+                    down_hits += d_cnt + s_cnt
+                for pm in _PCT_RE.findall(txt):
+                    try:
+                        pv = float(pm.replace("−", "-"))
+                        if -60.0 <= pv <= 60.0 and pv != 0.0:
+                            cited_pcts.append(pv)
+                    except ValueError:
+                        pass
 
-        # 1. Direct agent signal pressure (-1..+1)
-        denom = max(1, up_hits + down_hits)
-        signal_ratio = (up_hits - down_hits) / float(denom) if (up_hits + down_hits) > 0 else 0.0
-        # Multi-year rounds represent larger elapsed time steps than hourly rounds
-        step_scale = 8.0 if is_my else 4.5
-        direct_delta = signal_ratio * step_scale
+            # 1. Direct agent signal pressure (-1..+1)
+            denom = max(1, up_hits + down_hits)
+            signal_ratio = (up_hits - down_hits) / float(denom) if (up_hits + down_hits) > 0 else 0.0
+            # Multi-year rounds represent larger elapsed time steps than hourly rounds
+            step_scale = 8.0 if is_my else 4.5
+            direct_delta = signal_ratio * step_scale
 
-        # Lightly blend explicit agent-proposed percentage magnitude (capped)
-        if cited_pcts:
-            med_pct = sorted(cited_pcts)[len(cited_pcts) // 2]
-            signed_mag = min(8.0, abs(med_pct) * 0.2)
-            if signal_ratio != 0.0:
-                direct_delta += math.copysign(signed_mag * 0.35, signal_ratio)
+            # Lightly blend explicit agent-proposed percentage magnitude (capped)
+            if cited_pcts:
+                med_pct = sorted(cited_pcts)[len(cited_pcts) // 2]
+                signed_mag = min(8.0, abs(med_pct) * 0.2)
+                if signal_ratio != 0.0:
+                    direct_delta += math.copysign(signed_mag * 0.35, signal_ratio)
 
-        # 2. Structural base drift (for multi-year compounding shocks)
-        drift = float(v.get("base_drift") or 0.0) * (1.0 if is_my else 0.25)
+        # 2. Structural base drift (only when heuristic path or explicit preset drift)
+        drift = 0.0 if sem_hit is not None else float(v.get("base_drift") or 0.0) * (1.0 if is_my else 0.25)
 
         # 3. Lagged cross-variable coupling from previous round's realized shifts
         coupling_delta = 0.0
@@ -414,7 +628,9 @@ def advance_world_state(
         actual_delta = round(new_val - old_val, 1)
 
         drivers: List[str] = []
-        if matched_posts:
+        if sem_driver:
+            drivers.append(sem_driver)
+        elif matched_posts:
             drivers.append(f"{matched_posts} agent signals (+{up_hits}/-{down_hits}, e.g. {top_actor})")
         if coupling_notes:
             drivers.append(coupling_notes[0])
@@ -429,6 +645,7 @@ def advance_world_state(
             "delta": actual_delta,
             "cumulative_delta": round(new_val - float(v.get("initial_value", 100.0)), 1),
             "drivers": drivers[:2],
+            "method": "semantic" if sem_hit is not None else "heuristic",
         })
         round_snapshot[vid] = new_val
         if abs(actual_delta) >= 1.5:
