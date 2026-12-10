@@ -7846,7 +7846,7 @@ export function createStudio(onExit, onProfile) {
 
     // P2: Executive Timeline Summary + Top-5 High-Conflict Verbatim Agent Quotes
     // Rendered right inside Studio's inline Report tab too (matching #report page).
-    const execCard = (!isPersonal() && r.executive_summary_card) ? r.executive_summary_card : null;
+    const execCard = (!isPersonal() && (r.executiveSummaryCard || r.executive_summary_card)) || null;
     const execMilestones = (execCard && Array.isArray(execCard.milestones)) ? execCard.milestones : [];
     const execQuotes = (execCard && Array.isArray(execCard.conflict_quotes)) ? execCard.conflict_quotes : [];
     const trimPill = (str, maxLen = 28) => {
