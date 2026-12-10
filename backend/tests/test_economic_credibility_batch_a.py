@@ -238,6 +238,61 @@ class TestWorldStateMachine:
         assert "Year 1 (2026)" in md
         assert "Year 5 (2030)" in md
 
+    def test_universal_polarity_aware_heuristic_on_non_preset_tax_shock(self):
+        """Regression test for the multi-case finding: on Japan consumption tax,
+        strain/cost words MUST push tax/price UP while pushing household consumption
+        and small retailer margin DOWN (never pushing everything upward)."""
+        ws = world_state_machine.init_world_state(
+            "If Japan raises consumption tax from 10% to 13% over 3 years",
+            key_variables=[
+                "consumption tax rate",
+                "household consumption expenditure",
+                "small retailer operating margin",
+            ],
+            time_horizon="3y",
+            total_rounds=3,
+            start_year=2026,
+        )
+        tax_actions = [
+            {"agent_name": "SME Grocer", "action_type": "CREATE_POST",
+             "action_args": {"content": "The 13% consumption tax hike puts massive cost pressure and repricing strain on small retailer operating margin, compressing profits."}},
+            {"agent_name": "Household", "action_type": "CREATE_POST",
+             "action_args": {"content": "Regressive tax burden and price inflation force low-income families to cut household consumption expenditure."}},
+        ]
+        ws = world_state_machine.advance_world_state(ws, round_num=1, actions=tax_actions, use_llm=False)
+        by_name = {v["name"]: v["current_value"] for v in ws["variables"]}
+        assert by_name["consumption tax rate"] > 100.0
+        assert by_name["household consumption expenditure"] < 100.0
+        assert by_name["small retailer operating margin"] < 100.0
+
+    def test_universal_semantic_delta_evaluation_and_clamping(self):
+        ws = world_state_machine.init_world_state(
+            "45% US tariff on imported EVs and battery cells over 10 years",
+            key_variables=["battery cell cost per kWh", "imported EV volume"],
+            time_horizon="10y",
+            total_rounds=5,
+            start_year=2026,
+        )
+        ids = {v["name"]: v["id"] for v in ws["variables"]}
+        fake_sem_json = json.dumps({
+            "deltas": [
+                {"id": ids["battery cell cost per kWh"], "delta": 45.0, "driver": "45% duty spikes imported cell costs"},
+                {"id": ids["imported EV volume"], "delta": -14.5, "driver": "45% tariff sharply cuts import volume"},
+            ]
+        })
+        actions = [
+            {"agent_name": "Auto OEM", "action_type": "CREATE_POST",
+             "action_args": {"content": "A 45% tariff spikes battery cell costs and slashes imported EV volume."}},
+        ]
+        ws = world_state_machine.advance_world_state(
+            ws, round_num=1, actions=actions, llm_fn=lambda s, u: fake_sem_json
+        )
+        by_name = {v["name"]: v for v in ws["variables"]}
+        # +45.0 must be clamped to +18.0 max per-round multi-year step!
+        assert by_name["battery cell cost per kWh"]["current_value"] == pytest.approx(118.0)
+        assert by_name["imported EV volume"]["current_value"] == pytest.approx(85.5)
+        assert by_name["imported EV volume"]["history"][-1]["method"] == "semantic"
+
 
 # ─────────────────────────────────────────── 4. P0-1 Calculation Ledger ──
 

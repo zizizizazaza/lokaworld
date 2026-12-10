@@ -299,6 +299,9 @@ CRITICAL RULE:
 - If agent departments disagree widely (e.g., CFO vs Finance vs SRE), reflect
   that HONESTLY in `[low, high]` on the atomic input rather than collapsing it
   into a fake narrow number.
+- Write all `title`, `label`, `note`, `source`, and `source_round` strings in
+  ENGLISH to match the English Economic report body (even if the user scenario
+  was asked in Chinese or another language).
 
 Return ONLY valid JSON:
 {
