@@ -1331,6 +1331,13 @@ export function createReport() {
       const _execCard = adapted.executiveSummaryCard || null;
       const _execMilestones = (_execCard && Array.isArray(_execCard.milestones)) ? _execCard.milestones : [];
       const _execQuotes = (_execCard && Array.isArray(_execCard.conflict_quotes)) ? _execCard.conflict_quotes : [];
+      const _trimPill = (str, maxLen = 28) => {
+        const s = String(str || '').replace(/\s*\([^)]*\)\s*/g, ' ').replace(/\s+/g, ' ').trim();
+        if (s.length <= maxLen) return s;
+        const cut = s.slice(0, maxLen);
+        const sp = cut.lastIndexOf(' ');
+        return (sp >= 12 ? cut.slice(0, sp) : cut).trim() + '…';
+      };
       const _stanceBadge = (stance) => {
         const s = String(stance || '');
         if (/pushback|risk/i.test(s)) return 'background:rgba(220,38,38,0.08);color:#b91c1c;border:1px solid rgba(220,38,38,0.22);';
@@ -1365,7 +1372,7 @@ export function createReport() {
                   ${Array.isArray(m.metrics) && m.metrics.length ? `
                     <div style="display:flex;flex-wrap:wrap;gap:5px;margin-top:4px;">
                       ${m.metrics.slice(0, 2).map(mt => `
-                        <span style="font-family:'JetBrains Mono',monospace;font-size:10.5px;padding:2px 7px;border-radius:999px;background:${mt.direction === 'down' ? 'rgba(220,38,38,0.08);color:#b91c1c' : mt.direction === 'up' ? 'rgba(15,123,108,0.09);color:#0f7b6c' : '#f1f5f9;color:#475569'};">${_esc(mt.label.slice(0, 24))}: ${_esc(mt.delta)}</span>
+                        <span title="${_esc(mt.label)}" style="font-family:'JetBrains Mono',monospace;font-size:10.5px;padding:2px 7px;border-radius:999px;background:${mt.direction === 'down' ? 'rgba(220,38,38,0.08);color:#b91c1c' : mt.direction === 'up' ? 'rgba(15,123,108,0.09);color:#0f7b6c' : '#f1f5f9;color:#475569'};">${_esc(_trimPill(mt.label))}: ${_esc(mt.delta)}</span>
                       `).join('')}
                     </div>
                   ` : ''}
