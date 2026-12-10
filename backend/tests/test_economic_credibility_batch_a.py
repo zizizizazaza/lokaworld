@@ -102,6 +102,9 @@ class TestMultiYearHorizons:
         wf_src = (BACKEND_DIR / "app" / "api" / "workflow.py").read_text(encoding="utf-8")
         assert "normalize_horizon" in wf_src
         assert "horizon_from_weeks" in wf_src
+        wf_model_src = (BACKEND_DIR / "app" / "models" / "workflow.py").read_text(encoding="utf-8")
+        assert r'pattern=r"^\d+[dwmy]$"' in wf_model_src
+        assert "(1|2|4|12|52)w" not in wf_model_src
 
     def test_workflow_planner_labels_multi_year(self):
         wp_src = (SERVICES_DIR / "workflow_planner.py").read_text(encoding="utf-8")

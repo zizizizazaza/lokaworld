@@ -171,8 +171,8 @@ class WorkflowDAG(BaseModel):
     # pass it keep working.
     time_horizon: str = Field(
         default="4w",
-        pattern=r"^(1|2|4|12|52)w$",
-        description="One of 1w / 2w / 4w / 12w / 52w.",
+        pattern=r"^\d+[dwmy]$",
+        description="Dynamic horizon token (<N><d|w|m|y>, e.g. 4w, 12w, 6m, 52w, 3y, 5y, 10y, 20y).",
     )
     # CI half-width preference. chart_aggregator widens GDP / industry
     # ranges proportionally: 80→±15%, 90→±22%, 95→±28%, 99→±35%.
