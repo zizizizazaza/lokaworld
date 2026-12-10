@@ -126,6 +126,11 @@ def generate_report():
         # section prompt so subgroup claims rest on the table rather than on
         # the model's reading of agent dialogue.
         run_population_md = str(data.get('population_md') or '').strip()[:12000] or None
+        # Batch A credibility payloads: pre-sim RAG anchors + stepped multi-year world state
+        _raw_ba = data.get('baseline_anchors')
+        run_baseline_anchors = _raw_ba if isinstance(_raw_ba, dict) else None
+        _raw_ws = data.get('world_state')
+        run_world_state = _raw_ws if isinstance(_raw_ws, dict) else None
         # Forecast horizon + confidence — POSTed by the workflow but previously
         # dropped here, so the fact sheet & framing always used the "4w" default.
         run_time_horizon = str(data.get('time_horizon') or '4w').strip()[:8] or '4w'
@@ -245,6 +250,8 @@ def generate_report():
                     countries=run_countries,
                     baseline_summary=run_baseline_summary,
                     population_md=run_population_md,
+                    baseline_anchors=run_baseline_anchors,
+                    world_state=run_world_state,
                     time_horizon=run_time_horizon,
                     confidence_level=run_confidence_level,
                 )

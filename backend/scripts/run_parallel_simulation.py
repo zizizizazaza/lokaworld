@@ -1404,7 +1404,19 @@ async def run_twitter_simulation(
     
     # 执行初始事件
     event_config = config.get("event_config", {})
-    initial_posts = event_config.get("initial_posts", [])
+    initial_posts = list(event_config.get("initial_posts", []) or [])
+    baseline_premise = (config.get("baseline_premise") or "").strip()
+    if baseline_premise:
+        initial_posts.insert(0, {"poster_agent_id": 0, "content": baseline_premise})
+    world_state = None
+    if isinstance(config.get("world_state_plan"), dict):
+        import copy as _copy
+        world_state = _copy.deepcopy(config["world_state_plan"])
+        try:
+            with open(os.path.join(simulation_dir, "world_state.json"), "w", encoding="utf-8") as _wsf:
+                json.dump(world_state, _wsf, ensure_ascii=False, indent=2)
+        except Exception:
+            pass
     
     # 记录 round 0 开始（初始事件阶段）
     if action_logger:
@@ -1520,6 +1532,39 @@ async def run_twitter_simulation(
         
         if action_logger:
             action_logger.log_round_end(round_num + 1, round_action_count)
+
+        # Multi-Year Stepped State Machine (P0-2): deterministically advance world state
+        # from this round's realized actions and hard-inject the updated reality into the
+        # next round's feed so agents react to realized shifts instead of Year-1 speculation.
+        if world_state is not None:
+            try:
+                from app.services.world_state_machine import (
+                    advance_world_state as _adv_ws,
+                    format_round_state_brief as _fmt_ws_brief,
+                )
+                world_state = _adv_ws(world_state, round_num=round_num + 1, actions=actual_actions)
+                with open(os.path.join(simulation_dir, "world_state.json"), "w", encoding="utf-8") as _wsf:
+                    json.dump(world_state, _wsf, ensure_ascii=False, indent=2)
+                if (round_num + 1) < total_rounds:
+                    _brief = _fmt_ws_brief(world_state, round_num + 2)
+                    if _brief:
+                        _anchor = result.env.agent_graph.get_agent(0)
+                        await result.env.step({
+                            _anchor: ManualAction(
+                                action_type=ActionType.CREATE_POST,
+                                action_args={"content": _brief},
+                            )
+                        })
+                        if action_logger:
+                            action_logger.log_action(
+                                round_num=round_num + 2,
+                                agent_id=0,
+                                agent_name=agent_names.get(0, "System_State_Anchor"),
+                                action_type="CREATE_POST",
+                                action_args={"content": _brief},
+                            )
+            except Exception as _wse:
+                log_info(f"world_state step {round_num + 1} skipped: {_wse}")
         
         if (round_num + 1) % 20 == 0:
             progress = (round_num + 1) / total_rounds * 100
@@ -1608,7 +1653,19 @@ async def run_reddit_simulation(
     
     # 执行初始事件
     event_config = config.get("event_config", {})
-    initial_posts = event_config.get("initial_posts", [])
+    initial_posts = list(event_config.get("initial_posts", []) or [])
+    baseline_premise = (config.get("baseline_premise") or "").strip()
+    if baseline_premise:
+        initial_posts.insert(0, {"poster_agent_id": 0, "content": baseline_premise})
+    world_state = None
+    if isinstance(config.get("world_state_plan"), dict):
+        import copy as _copy
+        world_state = _copy.deepcopy(config["world_state_plan"])
+        try:
+            with open(os.path.join(simulation_dir, "world_state.json"), "w", encoding="utf-8") as _wsf:
+                json.dump(world_state, _wsf, ensure_ascii=False, indent=2)
+        except Exception:
+            pass
     
     # 记录 round 0 开始（初始事件阶段）
     if action_logger:
@@ -1732,6 +1789,39 @@ async def run_reddit_simulation(
         
         if action_logger:
             action_logger.log_round_end(round_num + 1, round_action_count)
+
+        # Multi-Year Stepped State Machine (P0-2): deterministically advance world state
+        # from this round's realized actions and hard-inject the updated reality into the
+        # next round's feed so agents react to realized shifts instead of Year-1 speculation.
+        if world_state is not None:
+            try:
+                from app.services.world_state_machine import (
+                    advance_world_state as _adv_ws,
+                    format_round_state_brief as _fmt_ws_brief,
+                )
+                world_state = _adv_ws(world_state, round_num=round_num + 1, actions=actual_actions)
+                with open(os.path.join(simulation_dir, "world_state.json"), "w", encoding="utf-8") as _wsf:
+                    json.dump(world_state, _wsf, ensure_ascii=False, indent=2)
+                if (round_num + 1) < total_rounds:
+                    _brief = _fmt_ws_brief(world_state, round_num + 2)
+                    if _brief:
+                        _anchor = result.env.agent_graph.get_agent(0)
+                        await result.env.step({
+                            _anchor: ManualAction(
+                                action_type=ActionType.CREATE_POST,
+                                action_args={"content": _brief},
+                            )
+                        })
+                        if action_logger:
+                            action_logger.log_action(
+                                round_num=round_num + 2,
+                                agent_id=0,
+                                agent_name=agent_names.get(0, "System_State_Anchor"),
+                                action_type="CREATE_POST",
+                                action_args={"content": _brief},
+                            )
+            except Exception as _wse:
+                log_info(f"world_state step {round_num + 1} skipped: {_wse}")
         
         if (round_num + 1) % 20 == 0:
             progress = (round_num + 1) / total_rounds * 100

@@ -275,9 +275,32 @@ def _upstream_names(node_id: str, nodes_by_id: Dict[str, Dict], edges: List[Dict
     return ups[:5]
 
 
-def _allocate(nodes: List[Dict], target_count: int) -> Dict[str, int]:
+def _is_external_ecosystem_node(node: Dict[str, Any]) -> bool:
+    """Identify external ecosystem / challenger / affected-public nodes (P1-2)."""
+    if not isinstance(node, dict) or node.get("kind") == "channel":
+        return False
+    tier = str(node.get("ecosystem_tier") or "").strip().lower()
+    if tier == "external":
+        return True
+    if tier == "incumbent":
+        return False
+    if node.get("kind") == "public":
+        return True
+    if int(node.get("authority") or 3) <= 2 and node.get("category") in ("market", "academic", "media", "public"):
+        return True
+    return False
+
+
+def _allocate(
+    nodes: List[Dict],
+    target_count: int,
+    *,
+    min_external_share: float = 0.33,
+) -> Dict[str, int]:
     """Distribute target_count agents across (non-channel) nodes by kind weight,
-    with a per-kind minimum so every node in the world gets a voice."""
+    with a per-kind minimum AND P1-2 anti-echo-chamber balancing guaranteeing
+    at least ~33% (30%-40% target band) of seats go to external ecosystem nodes
+    whenever both incumbent and external nodes exist."""
     actors = [n for n in nodes if n.get("kind") != "channel"]
     if not actors:
         return {}
@@ -287,7 +310,66 @@ def _allocate(nodes: List[Dict], target_count: int) -> Dict[str, int]:
     for n in actors:
         share = target_count * weights[n["id"]] / total_w
         alloc[n["id"]] = max(_KIND_MIN.get(n.get("kind"), 2), int(round(share)))
+
+    # P1-2 Anti-Echo-Chamber seat rebalancing: if external ecosystem nodes exist
+    # alongside incumbent nodes, enforce at least `min_external_share` of total
+    # seats for external voices so debates do not collapse into an internal echo.
+    ext_nodes = [n for n in actors if _is_external_ecosystem_node(n)]
+    inc_nodes = [n for n in actors if not _is_external_ecosystem_node(n)]
+    if ext_nodes and inc_nodes:
+        total_seats = sum(alloc.values())
+        ext_seats = sum(alloc[n["id"]] for n in ext_nodes)
+        desired_ext = int(math.ceil(total_seats * min_external_share))
+        if ext_seats < desired_ext:
+            deficit = desired_ext - ext_seats
+            # First redistribute surplus above per-kind floor from incumbent nodes
+            inc_sorted = sorted(inc_nodes, key=lambda n: alloc[n["id"]], reverse=True)
+            taken = 0
+            while taken < deficit:
+                progressed = False
+                for n in inc_sorted:
+                    floor = _KIND_MIN.get(n.get("kind"), 2)
+                    if alloc[n["id"]] > floor and taken < deficit:
+                        alloc[n["id"]] -= 1
+                        taken += 1
+                        progressed = True
+                if not progressed:
+                    break
+            # Distribute full deficit across external nodes proportionally
+            ext_sorted = sorted(ext_nodes, key=lambda n: n.get("influence", 3), reverse=True)
+            for i in range(deficit):
+                nid = ext_sorted[i % len(ext_sorted)]["id"]
+                alloc[nid] += 1
+            logger.info(
+                f"population _allocate: rebalanced external ecosystem seats "
+                f"{ext_seats} -> {sum(alloc[n['id']] for n in ext_nodes)}/{sum(alloc.values())} "
+                f"({sum(alloc[n['id']] for n in ext_nodes) / max(1, sum(alloc.values())):.0%})"
+            )
+
     return alloc
+
+
+def ecosystem_share_stats(
+    agents: List[Dict[str, Any]],
+    world: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Audit what share of generated agents belong to the external ecosystem."""
+    nodes_by_id = {n["id"]: n for n in ((world or {}).get("nodes") or []) if isinstance(n, dict) and n.get("id")}
+    total = len(agents or [])
+    ext = 0
+    for a in (agents or []):
+        node = nodes_by_id.get(a.get("node_id"))
+        if node is not None:
+            if _is_external_ecosystem_node(node):
+                ext += 1
+        elif a.get("kind") == "public" or int(a.get("authority") or 3) <= 2:
+            ext += 1
+    return {
+        "total_agents": total,
+        "external_agents": ext,
+        "incumbent_agents": max(0, total - ext),
+        "external_share": round(ext / float(total), 3) if total else 0.0,
+    }
 
 
 def _refine_institution_roles(world: Dict[str, Any], agents: List[Dict[str, Any]],

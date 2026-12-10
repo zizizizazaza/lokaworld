@@ -141,6 +141,16 @@ _WORLD_SYS = (
     "- ~10-18 nodes total (institutions + groups + public + a few channels). Cover "
     "deciders, executors, market participants, affected public, plus media/academic "
     "observers where they matter.\n"
+    "- ANTI-ECHO-CHAMBER ECOSYSTEM BALANCE (MANDATORY): NEVER let a corporate, "
+    "policy, or industry simulation collapse into an internal executive echo "
+    "chamber (e.g. only Big Tech CTO/CFO/VP/HR/SRE talking to each other). At "
+    "least 30%-40% of actor nodes MUST represent the affected EXTERNAL ECOSYSTEM "
+    "and market challengers outside the focal organization — such as competing "
+    "startups / SMEs arbitraging the gap, displaced workers / job seekers / new "
+    "entrants, universities / training pipelines, independent builders / third-party "
+    "vendors, or downstream customers. Mark each actor node with "
+    "'ecosystem_tier': 'incumbent' (focal org / upstream regulator) or 'external' "
+    "(challengers, displaced participants, ecosystem vendors, affected public).\n"
     "- SPLIT THE PUBLIC. When ordinary people affect the outcome, give 2-4 public "
     "nodes divided along the ONE attribute that decides who reacts differently — "
     "and put that attribute in the node's name: 'Households earning under $35k' / "
@@ -165,6 +175,204 @@ def _coerce_int(v: Any, lo: int = 1, hi: int = 5, default: int = 3) -> int:
     except (TypeError, ValueError):
         return default
     return max(lo, min(hi, n))
+
+
+_EXTERNAL_ECO_RE = re.compile(
+    r"\b(startup|start-up|sme|smb|mid-?size|challenger|competitor|indie|independent|"
+    r"freelanc|open[- ]source|job[- ]seek|graduate|new[- ]grad|junior|student|"
+    r"universit|bootcamp|college|recruit|staffing|vendor|third[- ]party|supplier|"
+    r"outsourc|consult|devtool|consumer|household|public|worker|union|community|"
+    r"retail|merchant|customer|entrant|ecosystem|displaced|creator)\b",
+    re.I,
+)
+
+
+def _infer_ecosystem_tier(name: str, kind: str, category: str, authority: int, role: str = "") -> str:
+    """Classify an actor node as 'external' (ecosystem/challengers/public) vs 'incumbent'."""
+    if kind == "channel":
+        return "channel"
+    if kind == "public":
+        return "external"
+    blob = f"{name} {role}"
+    if _EXTERNAL_ECO_RE.search(blob):
+        return "external"
+    if authority <= 2 and category in ("market", "academic", "media", "public"):
+        return "external"
+    return "incumbent"
+
+
+def _external_ecosystem_templates(topic: str) -> List[Dict[str, Any]]:
+    """Topic-tailored external ecosystem & challenger nodes injected if a world
+    is too concentrated in internal/incumbent departments (<30% external)."""
+    low = (topic or "").lower()
+    if re.search(r"\b(engineer|developer|junior|hiring|software|tech|ai)\b|工程师|程序员|停招", low):
+        return [
+            {
+                "id": "ext_ai_native_startups",
+                "name": "AI-Native Startups & Mid-Market Challengers",
+                "kind": "group",
+                "category": "market",
+                "role": "Opportunistically hire discounted junior/mid talent and ship leaner products to compete with incumbents",
+                "authority": 2,
+                "influence": 4,
+                "ecosystem_tier": "external",
+                "seats": ["Seed-Stage Startup CTO", "Series B VP of Engineering", "Mid-Market SaaS Founder", "AI-Native Product Lead"],
+            },
+            {
+                "id": "ext_displaced_junior_engineers",
+                "name": "Displaced Entry-Level Engineers & CS Graduates",
+                "kind": "public",
+                "category": "public",
+                "role": "Affected job seekers pivoting to startups, indie products, freelance automation, or alternative careers",
+                "authority": 1,
+                "influence": 3,
+                "ecosystem_tier": "external",
+                "seats": ["Recent CS Graduate Job Seeker", "Laid-off Junior Developer", "Indie AI-App Builder", "Contract Full-Stack Freelancer"],
+            },
+            {
+                "id": "ext_universities_training",
+                "name": "Universities & Engineering Talent Pipelines",
+                "kind": "institution",
+                "category": "academic",
+                "role": "Adjust computer science curricula, apprenticeship pathways, and enrollment in response to hiring shifts",
+                "authority": 2,
+                "influence": 3,
+                "ecosystem_tier": "external",
+                "seats": ["CS Department Chair", "University Career Placement Director", "Technical Bootcamp Founder"],
+            },
+            {
+                "id": "ext_third_party_ai_vendors",
+                "name": "Third-Party AI DevTool Vendors & Staffing Agencies",
+                "kind": "group",
+                "category": "market",
+                "role": "Capture enterprise AI tooling spend and broker scarce senior/mid-level engineering talent",
+                "authority": 2,
+                "influence": 3,
+                "ecosystem_tier": "external",
+                "seats": ["AI Coding Platform Enterprise AE", "Executive Tech Recruiter", "Cloud Inference Pricing Lead"],
+            },
+        ]
+    return [
+        {
+            "id": "ext_challenger_smes",
+            "name": "Emerging Competitors & Challenger SMEs",
+            "kind": "group",
+            "category": "market",
+            "role": "Exploit incumbent rigidities and capture displaced customers, talent, or niche market share",
+            "authority": 2,
+            "influence": 4,
+            "ecosystem_tier": "external",
+            "seats": ["Challenger Founder", "SME Operations Director", "Regional Market Competitor"],
+        },
+        {
+            "id": "ext_affected_entrants_workers",
+            "name": "Displaced Workers & Downstream Customers",
+            "kind": "public",
+            "category": "public",
+            "role": "End participants absorbing price, employment, or access shocks and adapting via alternatives",
+            "authority": 1,
+            "influence": 3,
+            "ecosystem_tier": "external",
+            "seats": ["Affected Frontline Worker", "Price-Sensitive Customer", "Independent Contractor"],
+        },
+        {
+            "id": "ext_ecosystem_vendors",
+            "name": "Third-Party Ecosystem Vendors & Independent Analysts",
+            "kind": "group",
+            "category": "market",
+            "role": "Supply substitute tools, infrastructure, or independent market pricing outside incumbent control",
+            "authority": 2,
+            "influence": 3,
+            "ecosystem_tier": "external",
+            "seats": ["Third-Party Platform Vendor", "Independent Industry Analyst", "Supply-Chain Broker"],
+        },
+    ]
+
+
+def ensure_ecosystem_balance(
+    world: Dict[str, Any],
+    topic: str = "",
+    *,
+    min_external_share: float = 0.30,
+) -> Dict[str, Any]:
+    """P1-2 Anti-Echo-Chamber guard: ensure at least 30%-40% of actor nodes
+    represent the external ecosystem/challengers outside the incumbent core."""
+    if not isinstance(world, dict):
+        return world
+    nodes = list(world.get("nodes") or [])
+    edges = list(world.get("edges") or [])
+
+    # Ensure every actor node carries an explicit ecosystem_tier
+    for n in nodes:
+        if not isinstance(n, dict):
+            continue
+        if n.get("kind") == "channel":
+            n["ecosystem_tier"] = "channel"
+        elif n.get("ecosystem_tier") not in ("incumbent", "external"):
+            n["ecosystem_tier"] = _infer_ecosystem_tier(
+                str(n.get("name") or ""),
+                str(n.get("kind") or "institution"),
+                str(n.get("category") or "market"),
+                int(n.get("authority") or 3),
+                str(n.get("role") or ""),
+            )
+
+    actors = [n for n in nodes if isinstance(n, dict) and n.get("kind") != "channel"]
+    if not actors:
+        return world
+
+    ext_nodes = [n for n in actors if n.get("ecosystem_tier") == "external"]
+    inc_nodes = [n for n in actors if n.get("ecosystem_tier") != "external"]
+    share = len(ext_nodes) / float(len(actors))
+    rebalanced = False
+
+    if share < min_external_share and inc_nodes:
+        existing_ids = {n["id"] for n in nodes}
+        existing_names = {str(n.get("name") or "").lower() for n in nodes}
+        core_targets = sorted(inc_nodes, key=lambda x: x.get("authority", 0), reverse=True)[:2]
+        templates = _external_ecosystem_templates(topic or str(world.get("topic") or ""))
+        for tpl in templates:
+            if (len(ext_nodes) / float(len(actors))) >= max(min_external_share, 0.33):
+                break
+            if tpl["id"] in existing_ids or tpl["name"].lower() in existing_names:
+                continue
+            new_node = dict(tpl)
+            nodes.append(new_node)
+            actors.append(new_node)
+            ext_nodes.append(new_node)
+            existing_ids.add(new_node["id"])
+            rebalanced = True
+            for ct in core_targets:
+                edges.append({
+                    "from": ct["id"],
+                    "to": new_node["id"],
+                    "mechanism": "market spillover & ecosystem reaction",
+                    "strength": 4,
+                })
+                edges.append({
+                    "from": new_node["id"],
+                    "to": ct["id"],
+                    "mechanism": "competitive pressure & talent/price feedback",
+                    "strength": 3,
+                })
+
+    final_share = round(len(ext_nodes) / float(len(actors)), 3) if actors else 0.0
+    world["nodes"] = nodes
+    world["edges"] = edges
+    world["ecosystem_balance"] = {
+        "external_node_share": final_share,
+        "external_count": len(ext_nodes),
+        "incumbent_count": len(inc_nodes),
+        "external_nodes": [n["name"] for n in ext_nodes],
+        "incumbent_nodes": [n["name"] for n in inc_nodes],
+        "rebalanced": rebalanced,
+    }
+    if rebalanced:
+        logger.info(
+            f"ecosystem_balance: rebalanced world to {final_share:.0%} external "
+            f"({len(ext_nodes)} external / {len(inc_nodes)} incumbent)"
+        )
+    return world
 
 
 def _validate(obj: Dict[str, Any]) -> Optional[Dict[str, Any]]:
@@ -212,6 +420,9 @@ def _validate(obj: Dict[str, Any]) -> Optional[Dict[str, Any]]:
             if s and s.lower() not in _seen_seat:
                 _seen_seat.add(s.lower())
                 seats.append(s)
+        eco_tier = str(n.get("ecosystem_tier") or "").strip().lower()
+        if eco_tier not in ("incumbent", "external"):
+            eco_tier = _infer_ecosystem_tier(name, kind, cat, authority, str(n.get("role") or ""))
         nodes.append({
             "id": nid,
             "name": name[:80],
@@ -220,6 +431,7 @@ def _validate(obj: Dict[str, Any]) -> Optional[Dict[str, Any]]:
             "role": str(n.get("role") or "")[:160],
             "authority": authority,
             "influence": _coerce_int(n.get("influence")),
+            "ecosystem_tier": eco_tier,
             "seats": seats[:6],
         })
     if len(nodes) < 4:
@@ -820,6 +1032,7 @@ def build_world(topic: str,
             if not world.get("countries") and analysis.get("countries"):
                 world["countries"] = [str(c) for c in analysis["countries"]
                                       if str(c).strip()]
+            world = ensure_ecosystem_balance(world, topic)
             n_core = sum(1 for x in world["nodes"] if x["authority"] >= 4)
             logger.info(f"build_world: {len(world['nodes'])} nodes "
                         f"({n_core} decision-core), {len(world['edges'])} influence edges")
@@ -829,6 +1042,7 @@ def build_world(topic: str,
     world = _fallback_world(topic, analysis)
     world["topic"] = topic
     world["angle"] = angle
+    world = ensure_ecosystem_balance(world, topic)
     return world
 
 

@@ -196,10 +196,12 @@ def workflow_plan():
         agent_count = int(body.get("agent_count") or 2000)
         max_rounds = int(body.get("max_rounds") or 40)
 
-        time_horizon = (body.get("time_horizon") or "4w").lower()
-        if time_horizon not in ("1w", "2w", "4w", "12w", "52w"):
+        from ..services.horizon_utils import normalize_horizon
+        raw_horizon = body.get("time_horizon") or "4w"
+        time_horizon = normalize_horizon(raw_horizon, strict=True)
+        if not time_horizon:
             return jsonify({"success": False,
-                            "error": f"invalid time_horizon: {time_horizon}"}), 400
+                            "error": f"invalid time_horizon: {raw_horizon} (expected e.g. 4w, 12w, 6m, 52w, 3y, 5y, 10y, 20y)"}), 400
 
         try:
             confidence_level = int(body.get("confidence_level") or 80)
@@ -556,18 +558,11 @@ def workflow_analyze_topic():
         axes_res = generate_axes(question, angle=angle, structure=structure,
                                  return_owners=True)
         axes, axis_owners = axes_res if axes_res else ([], [])
-        # Suggest a default time horizon from the topic: the LLM returns an
-        # inferred window in weeks (null if the topic states none); snap it to
-        # the closest option the UI offers so the dropdown pre-fills sensibly.
-        time_horizon = None
-        hw = analysis.get("horizon_weeks")
-        try:
-            hw = int(hw) if hw is not None else None
-        except (TypeError, ValueError):
-            hw = None
-        if hw and hw > 0:
-            options = [(1, "1w"), (2, "2w"), (4, "4w"), (12, "12w"), (52, "52w")]
-            time_horizon = min(options, key=lambda o: abs(o[0] - hw))[1]
+        # Suggest a default time horizon dynamically from the topic's horizon_weeks
+        # (supports arbitrary <N>d / <N>w / <N>m / <N>y up to 50y instead of
+        # truncating onto a fixed preset list).
+        from ..services.horizon_utils import horizon_from_weeks
+        time_horizon = horizon_from_weeks(analysis.get("horizon_weeks"))
         # ── Geography anchor ──────────────────────────────────────────────
         # analyze_topic() ALWAYS returns a `countries` key (it is in scoping's
         # default dict, kept there deliberately so the anchor survives a failed

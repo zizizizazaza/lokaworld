@@ -823,6 +823,27 @@ def _build_config_hints(section_title: str,
             "常见宣传口径,是可信度而非缺陷。"
         )
 
+    if ("winner" in title_lower or "loser" in title_lower
+            or "ecosystem" in title_lower or "core finding" in title_lower):
+        out.append(
+            "[P1-2 Ecosystem Winners & Losers Matrix — MANDATORY]\n"
+            "Do NOT limit the analysis to internal departments of the focal "
+            "organization (anti-echo-chamber rule). At least 25%-35% of the "
+            "analytical substance here MUST examine the EXTERNAL ECOSYSTEM and "
+            "market challengers outside the incumbent core (e.g., startups/SMEs "
+            "arbitraging displaced talent or pricing gaps, indie/alternative "
+            "entrants, affected workers/graduates, universities/training "
+            "pipelines, third-party tool or infrastructure vendors).\n"
+            "You MUST include a structured Markdown table titled "
+            "`### Ecosystem Winners & Losers` with columns:\n"
+            "| Actor / Ecosystem Segment | Tier (Incumbent / External Ecosystem) | "
+            "Net Position (Winner / Loser / Adaptive) | Mechanism & 2nd-Order Gain/Loss | "
+            "Magnitude / Range |\n"
+            "Cover at least 2 incumbent segments AND at least 3 external ecosystem "
+            "segments (naming who is arbitraging the gap, who is rising, and who is "
+            "squeezed out, with grounded ranges from the locked ledger/fact sheet)."
+        )
+
     is_scenario = "scenario" in title_lower
     if is_scenario or scenario_mode != Config.DEFAULT_SCENARIO_MODE:
         # Always communicate scenario_mode for Scenario Analysis. For
@@ -2769,8 +2790,8 @@ C. **冲击 / 公共承诺定义表**:把事件 / 政策量化成矩阵(谁 × �
 D. **基线 + 指标面板**:一切结果报"相对无事件反事实基线的偏差";面板指标**取本话题世界模型的
    关键变量(key_variables)**,每个受影响主体/地理重复同一组指标(经济类默认 GDP / 就业FTE /
    价格 / 客流或贸易 / 投资 / 财政;非经济类换成本领域的关键变量)。
-E. **核心发现 + 分布层**:最相关 2–3 个部门"产出 / 就业 / 价格"三件套;赢家 vs 输家用计数
-   同框;家庭 / 个体级($/户、% of income)按收入组拆。
+E. **核心发现 + 分布层**:最相关 2–3 个部门"产出 / 就业 / 价格"三件套;家庭 / 个体级($/户、% of income)按收入组拆。
+E2. **生态赢家与输家矩阵（Ecosystem Winners & Losers）〔独立必选章，反回音壁〕**:禁止把整篇报告写成“大厂/核心机构内部各部门互相算账”。必须单设一章（占全篇实质内容 ≥25%），定量呈现核心机构之外的**外部生态竞争者与新兴受益/受损方**（例如创业公司/中小企业如何低价抄底反杀、被波及的求职者/从业者流向、独立开发者/替代商业形态崛起、第三方工具商与高校供应链的演化），并输出结构化「Winners / Losers / Adaptive Challengers」对照矩阵。
 F. **二阶效应**:替代 / 转移 / 挤出 / 漏损,挑最重要的一个做成表。
 G. **情景与不确定性**:3 命名情景(Bull / Base / Bear + 触发条件)贯穿所有数字;概率区间;
    点名最敏感假设。
@@ -2779,7 +2800,7 @@ I. **决策相关的影响与权衡**〔通常收尾〕:呈现证据、给选项
 
 【推荐默认骨架 — 拿不准时的兜底,可偏离】
 Exec Summary → Methodology & Key Metric Construction → Situation Assessment(含 C、D)→
-Core Findings(含 E、F)→ Scenario Analysis(G)→ Risk Register(H,可选)→ Implications(I)。
+Core Findings(含 E、F)→ Ecosystem Winners & Losers(含 E2，必须覆盖外部生态与竞争者)→ Scenario Analysis(G)→ Risk Register(H,可选)→ Implications(I)。
 但**优先按场景裁剪**:风险不突出就并入发现、情景少就并进核心发现,别硬凑成七章。
 
 ═══════════════════════════════════════════════════════════════
@@ -3866,6 +3887,8 @@ class ReportAgent:
         countries: Optional[List[str]] = None,
         baseline_summary: Optional[str] = None,
         population_md: Optional[str] = None,
+        baseline_anchors: Optional[Dict[str, Any]] = None,
+        world_state: Optional[Dict[str, Any]] = None,
         time_horizon: str = "4w",
         confidence_level: int = 80,
     ):
@@ -3981,6 +4004,13 @@ class ReportAgent:
         # sections behave exactly as before.
         self.fact_sheet: Optional[Dict[str, Any]] = None
         self.fact_sheet_md: Optional[str] = None
+        # Batch A credibility artifacts:
+        # - baseline_anchors: pre-sim RAG anchors + sub-dimension decompositions
+        # - world_state: stepped Year 1 → Year N world state trajectory
+        # - economic_ledger: Python-evaluated deterministic formula & interval ledger
+        self.baseline_anchors: Optional[Dict[str, Any]] = baseline_anchors if isinstance(baseline_anchors, dict) else None
+        self.world_state: Optional[Dict[str, Any]] = world_state if isinstance(world_state, dict) else None
+        self.economic_ledger: Optional[Dict[str, Any]] = None
         # Computed demographic composition of the simulated public, rendered
         # from 00_population_stats.json by the caller. Carried into every
         # section prompt so subgroup claims come from the computed table rather
@@ -4705,6 +4735,7 @@ class ReportAgent:
                     ReportSection(title="Methodology & Key Metric Construction", role="analyst", expected_charts=["actionmix"]),
                     ReportSection(title="Situation Assessment", role="analyst",     expected_charts=["flow"]),
                     ReportSection(title="Core Findings",        role="analyst",     expected_charts=["industry", "sentiment"]),
+                    ReportSection(title="Ecosystem Winners & Losers", role="analyst", expected_charts=["industry"]),
                     ReportSection(title="Scenario Analysis",    role="strategist",  expected_charts=["gdp"]),
                     ReportSection(title="Risk Register",        role="risk_officer", expected_charts=["sentiment"]),
                     ReportSection(title="Decision-relevant Implications", role="strategist", expected_charts=[]),
@@ -6345,6 +6376,18 @@ class ReportAgent:
                         llm=self.llm,
                     )
 
+                _web_ctx = _fs_web_context(self.simulation_requirement,
+                                           llm=self.llm,
+                                           countries=self.countries)
+                try:
+                    if self.baseline_anchors:
+                        from .baseline_rag import render_report_baseline_md as _render_ba_md
+                        _ba_ctx = _render_ba_md(self.baseline_anchors)
+                        if _ba_ctx:
+                            _web_ctx = (_ba_ctx + "\n\n" + (_web_ctx or "")).strip()
+                except Exception as _be:  # noqa: BLE001
+                    logger.warning(f"baseline_anchors web_context merge skipped: {_be}")
+
                 self.fact_sheet = _build_fact_sheet(
                     self.llm,
                     self.simulation_requirement,
@@ -6366,9 +6409,7 @@ class ReportAgent:
                     # rate, venue capacity) land in baseline_facts verified.
                     # countries steers the queries at the right jurisdiction —
                     # without it "DRG base rate" returns US Medicare every time.
-                    web_context=_fs_web_context(self.simulation_requirement,
-                                                llm=self.llm,
-                                                countries=self.countries),
+                    web_context=_web_ctx,
                 )
                 if self.fact_sheet:
                     self.fact_sheet_md = _render_fact_sheet_md(self.fact_sheet)
@@ -6398,6 +6439,56 @@ class ReportAgent:
                 else:
                     logger.warning("fact sheet unavailable — sections will "
                                    "generate without numeric locking")
+
+                # P0-1: Build deterministic Python calculation ledger so macro/financial
+                # totals & interval bounds are computed by AST evaluation rather than
+                # LLM arithmetic, then locked into every section's prompt context.
+                try:
+                    from .economic_ledger import (
+                        build_economic_ledger as _build_ledger,
+                        audit_ledger_consistency as _audit_ledger,
+                        render_ledger_for_prompt as _render_ledger_prompt,
+                    )
+                    self.economic_ledger = _build_ledger(
+                        self.llm,
+                        self.simulation_requirement,
+                        fact_sheet=self.fact_sheet,
+                        world_state=self.world_state,
+                        baseline_anchors=self.baseline_anchors,
+                        unit_estimates=_unit_estimates,
+                    )
+                    if self.economic_ledger and self.economic_ledger.get("computed"):
+                        _l_audit = bool(_audit_ledger(self.economic_ledger))
+                        self.economic_ledger["audit_passed"] = _l_audit
+                        _l_path = os.path.join(
+                            ReportManager._get_report_folder(report_id),
+                            "calculation_ledger.json")
+                        with open(_l_path, "w", encoding="utf-8") as f:
+                            json.dump(self.economic_ledger, f, ensure_ascii=False, indent=2)
+                        logger.info(
+                            f"economic ledger saved: {len(self.economic_ledger['computed'])} "
+                            f"formulas, passed={_l_audit} -> {_l_path}"
+                        )
+                        _l_prompt = _render_ledger_prompt(self.economic_ledger)
+                        if _l_prompt:
+                            self.fact_sheet_md = (
+                                (self.fact_sheet_md or "") + "\n\n" + _l_prompt
+                            ).strip()
+                except Exception as _le:  # noqa: BLE001
+                    logger.warning(f"economic ledger build skipped: {_le}")
+
+                # P0-2: Lock stepped multi-year world state trajectory into every
+                # section prompt so chapters cite realized Year 1 → Year N changes.
+                try:
+                    if self.world_state:
+                        from .world_state_machine import render_world_state_md as _render_ws_md
+                        _ws_prompt_md = _render_ws_md(self.world_state)
+                        if _ws_prompt_md:
+                            self.fact_sheet_md = (
+                                (self.fact_sheet_md or "") + "\n\n" + _ws_prompt_md
+                            ).strip()
+                except Exception as _we:  # noqa: BLE001
+                    logger.warning(f"world state prompt injection skipped: {_we}")
 
             # 阶段1.5: 规划大纲（标题可以引用已锁定的数字）
             report.status = ReportStatus.PLANNING
@@ -6801,6 +6892,51 @@ class ReportAgent:
                         }
                     except Exception as e:
                         logger.warning(f"consistency audit save failed: {e}")
+
+            # ── Batch A Credibility Appendix: Baseline Assumptions + Stepped
+            # World State Trajectory + Collapsible `#### How it's calculated` ──
+            # Appended AFTER consistency audit so LLM autofix never perturbs the
+            # Python-evaluated ledger or its collapsible heading marker.
+            try:
+                _cjk_cnt = len(re.findall(r"[\u4e00-\u9fff]", (report.markdown_content or "")[:2000]))
+                _rep_lang = "zh" if _cjk_cnt >= 20 else "en"
+                _cred_parts: List[str] = []
+                if self.baseline_anchors:
+                    from .baseline_rag import render_report_baseline_md as _render_ba_final
+                    _ba_sec = _render_ba_final(self.baseline_anchors, lang=_rep_lang)
+                    if _ba_sec:
+                        _cred_parts.append(_ba_sec)
+                if self.world_state:
+                    from .world_state_machine import render_world_state_md as _render_ws_final
+                    _ws_sec = _render_ws_final(self.world_state, lang=_rep_lang)
+                    if _ws_sec:
+                        _cred_parts.append(_ws_sec)
+                if self.economic_ledger and self.economic_ledger.get("computed"):
+                    from .economic_ledger import render_how_its_calculated_md as _render_calc_md
+                    _calc_sec = _render_calc_md(self.economic_ledger, lang=_rep_lang)
+                    if _calc_sec:
+                        _cred_parts.append(_calc_sec)
+                if _cred_parts:
+                    _sec_heading = (
+                        "## 现实基线锚点、跨年状态推演与账本溯源"
+                        if _rep_lang == "zh"
+                        else "## Baseline Assumptions, State Evolution & Calculation Ledger"
+                    )
+                    report.markdown_content = (
+                        (report.markdown_content or "").rstrip()
+                        + "\n\n" + _sec_heading + "\n\n"
+                        + "\n\n".join(_cred_parts) + "\n"
+                    )
+                    try:
+                        _full_path_cred = os.path.join(
+                            ReportManager._get_report_folder(report_id),
+                            "full_report.md")
+                        with open(_full_path_cred, "w", encoding="utf-8") as f:
+                            f.write(report.markdown_content)
+                    except Exception as _fwe:
+                        logger.warning(f"credibility section full_report.md rewrite failed: {_fwe}")
+            except Exception as _ce:  # noqa: BLE001
+                logger.warning(f"credibility appendix append skipped: {_ce}")
 
             # ── AegeanBench benchmark mode: machine-readable prediction ──
             # When LOKA_EMIT_PREDICTION is set, append an HTML-comment block

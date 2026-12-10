@@ -152,23 +152,16 @@ def aggregate_heatmap(actions: List[Dict]) -> Dict:
 
 
 def _horizon_to_unit(time_horizon: str) -> tuple:
-    """Map "Nw" code to (unit_label, unit_total).
+    """Map any horizon code (`3d`, `4w`, `18m`, `52w`, `5y`, `20y`) to (unit_label, unit_total).
 
     `unit_total` is how many of that unit the horizon spans, used to label
-    chart x-axes. e.g. "12w" → ("week", 12) → labels Week 1..Week 9 across
-    9 buckets. "1w" gets day-resolution; "52w" gets month-resolution.
+    chart x-axes dynamically without hardcoded horizon limits.
     """
-    if time_horizon == "1w":
-        return ("Day", 7)
-    if time_horizon == "2w":
-        return ("Day", 14)
-    if time_horizon == "4w":
-        return ("Week", 4)
-    if time_horizon == "12w":
-        return ("Week", 12)
-    if time_horizon == "52w":
-        return ("Month", 12)
-    return ("Round", 9)
+    from .horizon_utils import parse_horizon, normalize_horizon
+    if not normalize_horizon(time_horizon, strict=True):
+        return ("Round", 9)
+    h = parse_horizon(time_horizon)
+    return (h["chart_unit"], h["chart_span"])
 
 
 # Confidence level → CI half-width multiplier. 80% is the baseline. Higher
@@ -246,12 +239,10 @@ def aggregate_gdp(actions: List[Dict],
     total_count = sum(counts_per_bucket) or 1
     # Activity share per bucket (sums to 1.0)
     share = [c / total_count for c in counts_per_bucket]
-    # Max GDP delta we'll show, in index points (100 = baseline). Tighter
-    # for short horizons (less time to accumulate), wider for annual.
-    max_delta_pts = {
-        "1w":  3.0, "2w":  5.0, "4w":  8.0,
-        "12w": 15.0, "52w": 25.0,
-    }.get(time_horizon, 8.0) * ci_mult
+    # Max GDP delta we'll show, in index points (100 = baseline). Scales
+    # dynamically with any parsed horizon (1d..50y).
+    from .horizon_utils import parse_horizon
+    max_delta_pts = parse_horizon(time_horizon)["max_delta_pts"] * ci_mult
 
     # Cumulative weighted contribution → base path
     cum = 0.0

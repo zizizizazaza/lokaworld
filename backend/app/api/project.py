@@ -849,11 +849,30 @@ def project_data(project_id: str):
         profiles=profiles,
         core_depts=core_depts,
     )
+    # Load stepped multi-year world state + deterministic calculation ledger
+    # (if present) for P2 Executive Timeline Summary card at top of report.
+    world_state_data = load_json("04h_world_state.json")
+    ledger_data = None
+    try:
+        _rep_id = (report_json or {}).get("report_id") if isinstance(report_json, dict) else None
+        if _rep_id:
+            from ..services.report_agent import ReportManager as _RM
+            _lp = Path(_RM._get_report_folder(_rep_id)) / "calculation_ledger.json"
+            if _lp.exists():
+                ledger_data = json.loads(_lp.read_text(encoding="utf-8"))
+    except Exception:
+        ledger_data = None
+
     report_payload = data_adapter.build_report_payload(
         report_md=report_md,
         requirement=requirement,
         meta=meta,
         report_json=report_json,
+        world_state=world_state_data if isinstance(world_state_data, dict) else None,
+        actions=actions,
+        profiles=profiles,
+        ledger=ledger_data if isinstance(ledger_data, dict) else None,
+        time_horizon=str(project_time_horizon),
     )
 
     # Expose profile count at the top level so the simulation screen's

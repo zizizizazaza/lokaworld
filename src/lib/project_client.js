@@ -184,6 +184,8 @@ export function adaptReportForFrontend(backendData) {
       // on runs generated before 2026-09; every consumer must treat it as
       // optional.
       provenance: backendReport.provenance || null,
+      // P2: Executive Timeline Summary + Top-5 High-Conflict Verbatim Agent Quotes
+      executiveSummaryCard: backendReport.executive_summary_card || null,
     };
   }
 
