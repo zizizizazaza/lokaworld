@@ -78,9 +78,26 @@ def _clean_text(s: str) -> str:
     return txt
 
 
+_SYSTEM_POST_SUBSTRINGS = (
+    "realized world state update",
+    "calibrated 20",
+    "shared premise for all participants",
+    "the following state shifts have already occurred based on prior decisions",
+)
+
+_SYSTEM_POST_RE = re.compile(
+    r"^\[(?:year|month|week|day|round)\s+\d+\b",
+    re.I,
+)
+
+
 def _is_system_post(text: str, agent_name: str = "") -> bool:
     low = (text or "").strip().lower()
     if any(low.startswith(p) for p in _SYSTEM_POST_PREFIXES):
+        return True
+    if any(s in low for s in _SYSTEM_POST_SUBSTRINGS):
+        return True
+    if _SYSTEM_POST_RE.search(low):
         return True
     if "system_state_anchor" in (agent_name or "").lower():
         return True

@@ -129,6 +129,8 @@ class TestExecutiveTimelineSummary:
              "action_args": {"content": "[CALIBRATED 2026 REAL-WORLD BASELINE] Boilerplate 65-85%."}},
             {"round": 2, "agent_id": 0, "agent_name": "System_State_Anchor", "action_type": "CREATE_POST",
              "action_args": {"content": "[REALIZED WORLD STATE — Year 2 (2027)] Senior load spiked +12."}},
+            {"round": 4, "agent_id": 0, "agent_name": "Department of Labor·Deputy Assistant Secretary", "action_type": "CREATE_POST",
+             "action_args": {"content": "[YEAR 4 (2029) — REALIZED WORLD STATE UPDATE AFTER YEAR 3 (2028)] It is now Year 4 (2029). The following state shifts have ALREADY OCCURRED based on prior decisions."}},
             # Real high-conflict stakeholder quotes
             {"round": 1, "agent_id": 1, "agent_name": "Big Tech CFO Office·Chief Financial Officer", "action_type": "CREATE_POST",
              "action_args": {"content": "Freezing entry-level hiring saves $239B in gross payroll over 5 years and boosts operating margin by 14% immediately."}},
