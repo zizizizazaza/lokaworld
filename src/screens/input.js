@@ -40,6 +40,9 @@ const HORIZON_OPTIONS = [
   ['4w',  '4 weeks'],
   ['12w', '12 weeks · quarter'],
   ['52w', '52 weeks · annual'],
+  ['3y',  '3 years · multi-year'],
+  ['5y',  '5 years · multi-year'],
+  ['10y', '10 years · decade'],
 ];
 const CONFIDENCE_OPTIONS = ['80', '90', '95', '99'];
 

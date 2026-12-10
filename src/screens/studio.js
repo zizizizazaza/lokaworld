@@ -146,8 +146,20 @@ const LOADER_HTML = `
     <div class="st-sk-line" style="width:72%"></div>
   </div>`;
 const HORIZON_OPTIONS = [
-  ['1w', '1 week'], ['2w', '2 weeks'], ['4w', '4 weeks'], ['12w', '12 weeks · quarter'], ['52w', '52 weeks · annual'],
+  ['1w', '1 week'], ['2w', '2 weeks'], ['4w', '4 weeks'], ['12w', '12 weeks · quarter'],
+  ['52w', '52 weeks · annual'], ['3y', '3 years · multi-year'], ['5y', '5 years · multi-year'], ['10y', '10 years · decade'],
 ];
+const CUSTOM_HORIZON_RE = /^(\d+)\s*([dwmy])$/i;
+function formatHorizonLabel(code) {
+  const s = String(code || '').trim().toLowerCase();
+  const hit = HORIZON_OPTIONS.find(([v]) => v === s);
+  if (hit) return hit[1];
+  const m = s.match(CUSTOM_HORIZON_RE);
+  if (!m) return String(code || '');
+  const n = Number(m[1]);
+  const unitMap = { d: n === 1 ? 'day' : 'days', w: n === 1 ? 'week' : 'weeks', m: n === 1 ? 'month' : 'months', y: n === 1 ? 'year' : 'years' };
+  return `${n} ${unitMap[m[2].toLowerCase()]} · custom`;
+}
 const CONFIDENCE_OPTIONS = ['80', '90', '95', '99'];
 // Confidence is chosen on a qualitative slider (tighter↔wider), not as a raw
 // percentage — these are the discrete stops the slider snaps to.
@@ -1838,12 +1850,11 @@ export function createStudio(onExit, onProfile) {
     const structure = Array.isArray(d.structure) ? d.structure : [];
     if (!structure.length) return;
     state._analysis = d;
-    // Pre-fill the time horizon from the topic (backend infers it) unless the
-    // user already picked one by hand. Independent of structure edits, so it
-    // runs before the structEdited early-return below.
+    // Pre-fill the time horizon from the topic (backend infers any <N>d/w/m/y)
+    // unless the user already picked one by hand.
     if (d.time_horizon && !state._horizonTouched
-        && HORIZON_OPTIONS.some(([v]) => v === d.time_horizon)) {
-      state.config.horizon = d.time_horizon;
+        && CUSTOM_HORIZON_RE.test(String(d.time_horizon).trim())) {
+      state.config.horizon = String(d.time_horizon).trim().toLowerCase();
     }
     // Landed AFTER the timeout reveal and the user already reshaped the
     // structure by hand — keep their edits (angle/summary/marginals above
@@ -5274,11 +5285,11 @@ export function createStudio(onExit, onProfile) {
   // and the persistent Config tab.
   function configAdvancedHtml() {
     const cfg = state.config;
-    // Reflect a restored/live horizon not in the fixed option list (backend
-    // may send "6 months") by prepending it as a selected option. (#D)
+    // Reflect any dynamic/custom horizon (e.g. "2y", "7y", "18m", "20y") not in
+    // the quick-pick presets by prepending it cleanly with a human label.
     const horizonInList = HORIZON_OPTIONS.some(([v]) => v === cfg.horizon);
     const horizonExtra = (!horizonInList && cfg.horizon)
-      ? `<option value="${_esc(String(cfg.horizon))}" selected>${_esc(String(cfg.horizon))}</option>` : '';
+      ? `<option value="${_esc(String(cfg.horizon))}" selected>${_esc(formatHorizonLabel(cfg.horizon))}</option>` : '';
     // Confidence is a stepped slider — snap an off-list value (e.g. 85) to the
     // nearest stop so the thumb reflects the real config.
     let confIdx = CONF_STEPS.indexOf(+cfg.confidence);
@@ -5286,7 +5297,8 @@ export function createStudio(onExit, onProfile) {
     return `
       <label class="${NS}-review-field">
         <span>Time horizon</span>
-        <select id="${NS}-cfg-horizon">${horizonExtra}${HORIZON_OPTIONS.map(([v, l]) => `<option value="${v}"${v === cfg.horizon ? ' selected' : ''}>${l}</option>`).join('')}</select>
+        <select id="${NS}-cfg-horizon">${horizonExtra}${HORIZON_OPTIONS.map(([v, l]) => `<option value="${v}"${v === cfg.horizon ? ' selected' : ''}>${l}</option>`).join('')}<option value="__custom__">Custom horizon…</option></select>
+        <input type="text" id="${NS}-cfg-horizon-custom" placeholder="e.g. 18m, 2y, 7y, 20y" value="${!horizonInList && cfg.horizon ? _esc(String(cfg.horizon)) : ''}" style="display:none;margin-top:6px;padding:6px 10px;border:1px solid var(--border, #d8d4cc);border-radius:7px;font-family:'JetBrains Mono',monospace;font-size:12px;" />
       </label>
       <div class="${NS}-review-field ${NS}-conf">
         <span>Forecast range <i class="${NS}-info" tabindex="0" data-tip="How wide a band the forecast commits to. More decisive gives a narrower range that can miss more often; more cautious gives a wider range that's more likely to contain the real outcome.">i</i></span>
@@ -5589,7 +5601,60 @@ export function createStudio(onExit, onProfile) {
   function wireConfigFields(onChange) {
     const ch = () => { if (typeof onChange === 'function') onChange(); };
     const h = el.querySelector(`#${NS}-cfg-horizon`);
-    if (h) h.addEventListener('change', () => { state.config.horizon = h.value; state._horizonTouched = true; ch(); });
+    const hCustom = el.querySelector(`#${NS}-cfg-horizon-custom`);
+    if (h) h.addEventListener('change', () => {
+      if (h.value === '__custom__') {
+        if (hCustom) {
+          hCustom.style.display = 'block';
+          hCustom.value = state.config.horizon || '';
+          hCustom.focus();
+        }
+        return;
+      }
+      if (hCustom) hCustom.style.display = 'none';
+      state.config.horizon = h.value;
+      state._horizonTouched = true;
+      ch();
+    });
+    if (hCustom) {
+      const applyCustomHorizon = () => {
+        const raw = String(hCustom.value || '').trim().toLowerCase();
+        const m = raw.match(CUSTOM_HORIZON_RE);
+        if (!m) {
+          hCustom.style.borderColor = '#dc2626';
+          return;
+        }
+        const n = Number(m[1]), u = m[2].toLowerCase();
+        const maxMap = { d: 3650, w: 2600, m: 600, y: 50 };
+        if (n < 1 || n > (maxMap[u] || 50)) {
+          hCustom.style.borderColor = '#dc2626';
+          return;
+        }
+        hCustom.style.borderColor = '';
+        const norm = `${n}${u}`;
+        state.config.horizon = norm;
+        state._horizonTouched = true;
+        if (h) {
+          let opt = Array.from(h.options).find((o) => o.value === norm);
+          if (!opt) {
+            opt = document.createElement('option');
+            opt.value = norm;
+            opt.textContent = formatHorizonLabel(norm);
+            h.insertBefore(opt, h.firstChild);
+          }
+          h.value = norm;
+        }
+        hCustom.style.display = 'none';
+        ch();
+      };
+      hCustom.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter') { ev.preventDefault(); applyCustomHorizon(); }
+        else if (ev.key === 'Escape') { hCustom.style.display = 'none'; if (h) h.value = state.config.horizon || '4w'; }
+      });
+      hCustom.addEventListener('blur', () => {
+        if (hCustom.style.display !== 'none' && hCustom.value.trim()) applyCustomHorizon();
+      });
+    }
     const c = el.querySelector(`#${NS}-cfg-confidence`);
     if (c) {
       const fill = el.querySelector(`#${NS}-cfg-conf-fill`);

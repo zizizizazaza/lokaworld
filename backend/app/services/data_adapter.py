@@ -838,12 +838,30 @@ def md_to_sections(md: str, *, collapse_personal_appendix: bool = True) -> List[
         appendix = personal and heading in ("附录", "Appendix") and i == len(splits) - 1 and bool(sections)
         details = (re.search(r"^#### (查看计算细节|Calculation details)\s*$", body_md, re.M)
                    if appendix and collapse_personal_appendix else None)
+        # Also auto-collapse deterministic Economic calculation ledger trace in ANY section
+        # (`#### How it's calculated (...)` or `#### 账本溯源（How it's calculated）`).
+        if not details:
+            details = re.search(
+                r"^#### (How it's calculated[^\n]*|账本溯源[^\n]*)\s*$",
+                body_md,
+                re.M,
+            )
         if details:
+            after_md = body_md[details.end():]
+            # Stop the collapsible block before any subsequent `### ` heading if present
+            next_h3 = re.search(r"^### ", after_md, re.M)
+            if next_h3:
+                inside_md = after_md[:next_h3.start()].strip()
+                tail_md = after_md[next_h3.start():].strip()
+            else:
+                inside_md = after_md.strip()
+                tail_md = ""
             body = (
-                md_body_to_html(body_md[:details.start()].strip(), strip_bilingual_quotes=False)
-                + f'<details class="report-calculation"><summary>{escape(details[1])}</summary>\n'
-                + md_body_to_html(body_md[details.end():].strip(), strip_bilingual_quotes=False)
+                md_body_to_html(body_md[:details.start()].strip(), strip_bilingual_quotes=not personal)
+                + f'<details class="report-calculation"><summary>{escape(details[1].strip())}</summary>\n'
+                + md_body_to_html(inside_md, strip_bilingual_quotes=False)
                 + '</details>\n'
+                + (md_body_to_html(tail_md, strip_bilingual_quotes=not personal) if tail_md else "")
             )
         else:
             body = md_body_to_html(body_md, strip_bilingual_quotes=not personal)
@@ -894,7 +912,12 @@ def extract_risks(md: str) -> List[str]:
 def build_report_payload(*, report_md: str, requirement: str = "",
                         meta: Optional[Dict] = None,
                         report_json: Optional[Dict] = None,
-                        collapse_personal_appendix: bool = True) -> Dict:
+                        collapse_personal_appendix: bool = True,
+                        world_state: Optional[Dict] = None,
+                        actions: Optional[List[Dict]] = None,
+                        profiles: Any = None,
+                        ledger: Optional[Dict] = None,
+                        time_horizon: str = "4w") -> Dict:
     """Assemble the frontend-ready report payload.
 
     If `report_json` (parsed 05b_report.json) is provided and contains an
@@ -990,4 +1013,26 @@ def build_report_payload(*, report_md: str, requirement: str = "",
         out["quality_audit"] = quality_audit
     if isinstance(provenance, dict) and provenance:
         out["provenance"] = provenance
+
+    # P2: Executive Timeline Summary + Top-5 High-Conflict Verbatim Agent Quotes
+    # Surfaced at the top of Economic/social reports so readers grasp Year 1 → Year N
+    # causal milestones and sharpest stakeholder clashes in <10 seconds (with 1-click copy).
+    if not report_md.startswith(_PERSONAL_REPORT_PREFIXES):
+        try:
+            from .executive_timeline import build_executive_timeline_package
+            _exec_card = build_executive_timeline_package(
+                world_state=world_state,
+                actions=actions,
+                profiles=profiles,
+                ledger=ledger,
+                report_md=report_md,
+                time_horizon=str(time_horizon or "4w"),
+                requirement=requirement,
+                title=title,
+            )
+            if _exec_card:
+                out["executive_summary_card"] = _exec_card
+        except Exception:
+            pass
+
     return out

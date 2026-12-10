@@ -148,6 +148,11 @@ class NodeContext:
     # spawned, simulation round action) so the frontend can render the
     # simulation page incrementally — no Taylor mock fallback.
     emit_event_cb: Optional[Callable[[str, Dict[str, Any], Optional[str]], None]] = None
+    # Batch A credibility upgrades:
+    # - baseline_anchors: pre-simulation real-world RAG anchors + sub-dimension splits
+    # - world_state: stepped multi-year world state trajectory written by OASIS runner
+    baseline_anchors: Optional[Dict[str, Any]] = None
+    world_state: Optional[Dict[str, Any]] = None
     # Cancel checkpoint — long-running handlers (multi-round simulations,
     # report-section iteration loops) should call ctx.is_cancelled()
     # between iterations and raise/return if it's True so the user's
@@ -1730,6 +1735,54 @@ def handle_simulation_run(ctx: NodeContext, node: WorkflowNode) -> None:
             time.sleep(queue_poll)
             queued_for += queue_poll
 
+    # P0-2 & P1-1: Patch pre-simulation baseline premise + stepped world-state
+    # plan into simulation_config.json BEFORE launching OASIS, so Round 0 agents
+    # receive calibrated baseline anchors and every subsequent round receives
+    # hard-injected state carry-over (Year 1 → Year N).
+    try:
+        from .simulation_manager import SimulationManager as _SM
+        from .baseline_rag import render_agent_premise as _render_premise
+        from .world_state_machine import init_world_state as _init_ws
+        _sim_dir = Path(_SM()._get_simulation_dir(ctx.simulation_id))
+        _cfg_path = _sim_dir / "simulation_config.json"
+        if _cfg_path.exists():
+            _sim_cfg = json.loads(_cfg_path.read_text(encoding="utf-8"))
+            _ba = getattr(ctx, "baseline_anchors", None)
+            if not _ba:
+                _ba_path = ctx.run_dir / "00b_baseline_anchors.json"
+                if _ba_path.exists():
+                    _ba = json.loads(_ba_path.read_text(encoding="utf-8"))
+                    ctx.baseline_anchors = _ba
+            _premise_txt = _render_premise(_ba) if _ba else ""
+            if _premise_txt:
+                _sim_cfg["baseline_premise"] = _premise_txt
+            _kv: List[str] = []
+            _w_obj = getattr(ctx, "world", None)
+            if not _w_obj and (ctx.run_dir / "00_world.json").exists():
+                _w_obj = json.loads((ctx.run_dir / "00_world.json").read_text(encoding="utf-8"))
+            if isinstance(_w_obj, dict):
+                _kv = [str(v) for v in (_w_obj.get("key_variables") or []) if str(v).strip()][:10]
+            _ws_plan = _init_ws(
+                ctx.requirement,
+                key_variables=_kv,
+                time_horizon=ctx.time_horizon or "4w",
+                total_rounds=ctx.max_rounds,
+                baseline_anchors=_ba,
+            )
+            _sim_cfg["world_state_plan"] = _ws_plan
+            _cfg_path.write_text(
+                json.dumps(_sim_cfg, ensure_ascii=False, indent=2),
+                encoding="utf-8",
+            )
+            logger.info(
+                f"{node.id} patched simulation_config.json with "
+                f"baseline_premise ({len(_premise_txt)} chars) and "
+                f"world_state_plan ({_ws_plan.get('horizon_label')}, "
+                f"{len(_ws_plan.get('variables') or [])} vars)"
+            )
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"{node.id} world_state/baseline_premise patch skipped: {e}")
+
     start = _start_with_queue(sim_platform)
     ctx.save("04a_start.json", start["data"])
 
@@ -2054,6 +2107,22 @@ def handle_simulation_run(ctx: NodeContext, node: WorkflowNode) -> None:
     except Exception as e:
         logger.warning(f"{node.id} action detail skipped: {e}")
 
+    # Persist the stepped world_state.json evolved during OASIS rounds so the
+    # report layer and Observatory can cite realized Year 1 → Year N trajectories.
+    try:
+        from .simulation_manager import SimulationManager as _SM2
+        _ws_path = Path(_SM2()._get_simulation_dir(ctx.simulation_id)) / "world_state.json"
+        if _ws_path.exists():
+            _ws_data = json.loads(_ws_path.read_text(encoding="utf-8"))
+            ctx.world_state = _ws_data
+            ctx.save("04h_world_state.json", _ws_data)
+            logger.info(
+                f"{node.id} captured stepped world_state.json "
+                f"({len(_ws_data.get('history') or [])} snapshots)"
+            )
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"{node.id} world_state.json capture skipped: {e}")
+
     ctx.emit(node.id, 100, "Simulation complete")
 
 
@@ -2176,6 +2245,24 @@ def handle_report_generation(ctx: NodeContext, node: WorkflowNode) -> None:
     except Exception as e:  # noqa: BLE001
         logger.warning(f"{node.id} actual agent count unavailable: {e}")
 
+    _baseline_anchors_payload = getattr(ctx, "baseline_anchors", None)
+    if not _baseline_anchors_payload:
+        try:
+            _bap = ctx.run_dir / "00b_baseline_anchors.json"
+            if _bap.exists():
+                _baseline_anchors_payload = json.loads(_bap.read_text(encoding="utf-8"))
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"{node.id} baseline_anchors load skipped: {e}")
+
+    _world_state_payload = getattr(ctx, "world_state", None)
+    if not _world_state_payload:
+        try:
+            _wsp = ctx.run_dir / "04h_world_state.json"
+            if _wsp.exists():
+                _world_state_payload = json.loads(_wsp.read_text(encoding="utf-8"))
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"{node.id} world_state load skipped: {e}")
+
     rep = ctx.post_json("/api/report/generate",
                         {"simulation_id": ctx.simulation_id,
                          "agent_count": _actual_agents,
@@ -2189,6 +2276,8 @@ def handle_report_generation(ctx: NodeContext, node: WorkflowNode) -> None:
                          "countries": _countries,
                          "baseline_summary": _baseline_summary,
                          "population_md": _population_md,
+                         "baseline_anchors": _baseline_anchors_payload,
+                         "world_state": _world_state_payload,
                          "time_horizon": ctx.time_horizon,
                          "confidence_level": ctx.confidence_level,
                          # Baseline anchor (B): forward the user's uploaded
@@ -2833,6 +2922,28 @@ def handle_world_building(ctx: NodeContext, node: WorkflowNode) -> None:
                 f"{_thin} subgroup(s) below n={population_stats.MIN_REPORTABLE_N}")
     except Exception as e:  # noqa: BLE001
         logger.warning(f"{node.id} population stats skipped: {e}")
+
+    # P1-1: Pre-simulation real-world baseline RAG + composite capability
+    # sub-dimension decomposition. Saved to 00b_baseline_anchors.json so both
+    # OASIS Round 0 agents and the final ReportAgent share identical calibrated
+    # baseline premises instead of inventing contradictory numbers.
+    try:
+        from .baseline_rag import build_pre_sim_baseline
+        _baseline_anchors = build_pre_sim_baseline(
+            ctx.requirement,
+            countries=list(getattr(ctx, "countries", None) or []),
+            time_horizon=ctx.time_horizon or "4w",
+        )
+        if _baseline_anchors:
+            ctx.baseline_anchors = _baseline_anchors
+            ctx.save("00b_baseline_anchors.json", _baseline_anchors)
+            logger.info(
+                f"{node.id} pre-sim baseline anchors ready: "
+                f"{len(_baseline_anchors.get('anchors') or [])} anchors, "
+                f"{len(_baseline_anchors.get('capability_decompositions') or [])} decompositions"
+            )
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"{node.id} pre-sim baseline RAG skipped: {e}")
 
     core = world_builder.decision_core(world)
     ctx.emit_event("world_built", {

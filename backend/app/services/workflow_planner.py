@@ -74,6 +74,9 @@ TIME_HORIZON_LABELS = {
     "4w":  "4 weeks / 1 month (default)",
     "12w": "12 weeks / 1 quarter (medium term)",
     "52w": "52 weeks / 1 year (long term, annualized analysis)",
+    "3y":  "3 years (multi-year stepped state evolution, annual carry-over)",
+    "5y":  "5 years (multi-year stepped state evolution, compounding second-order feedback)",
+    "10y": "10 years (decade-scale structural transformation, biennial state steps)",
 }
 
 
@@ -83,7 +86,8 @@ def _build_system_prompt(mode: RunMode, agent_count: int, max_rounds: int,
                           time_horizon: str = "4w",
                           confidence_level: int = 80) -> str:
     tool_list = "\n".join(f"  - {k}: {v}" for k, v in TOOL_DOCS.items())
-    horizon_desc = TIME_HORIZON_LABELS.get(time_horizon, time_horizon)
+    from .horizon_utils import parse_horizon
+    horizon_desc = TIME_HORIZON_LABELS.get(time_horizon) or parse_horizon(time_horizon)["label"]
     return f"""You are Loka's Manager Agent. Given a user question, you produce a
 WorkflowDAG — a plan for answering that question with multi-agent simulation.
 

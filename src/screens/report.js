@@ -1325,6 +1325,74 @@ export function createReport() {
           <div style="${BODY_STYLE}font-style:normal;color:#1e293b;">${adapted.abstract}</div>
         </div>` : '';
 
+      // ── P2: Executive Timeline Summary + Top-5 High-Conflict Verbatim Quotes ──
+      // Scannable 10-second briefing at the top of Economic/social reports with
+      // 1-click plain-text copy for external sharing (X / Slack / executive memo).
+      const _execCard = adapted.executiveSummaryCard || null;
+      const _execMilestones = (_execCard && Array.isArray(_execCard.milestones)) ? _execCard.milestones : [];
+      const _execQuotes = (_execCard && Array.isArray(_execCard.conflict_quotes)) ? _execCard.conflict_quotes : [];
+      const _stanceBadge = (stance) => {
+        const s = String(stance || '');
+        if (/pushback|risk/i.test(s)) return 'background:rgba(220,38,38,0.08);color:#b91c1c;border:1px solid rgba(220,38,38,0.22);';
+        if (/pro-action|bull/i.test(s)) return 'background:rgba(15,123,108,0.09);color:#0f7b6c;border:1px solid rgba(15,123,108,0.22);';
+        return 'background:rgba(194,161,90,0.12);color:#926c24;border:1px solid rgba(194,161,90,0.28);';
+      };
+      const execTimelineHtml = (_execMilestones.length || _execQuotes.length) ? `
+        <section class="report-exec-timeline" id="report-exec-timeline" style="margin:0 48px 28px;padding:24px 26px;border:1px solid #e2e8f0;border-radius:12px;background:#fcfbf8;">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:16px;">
+            <div>
+              <div style="font-family:'JetBrains Mono',monospace;font-size:11px;letter-spacing:0.08em;text-transform:uppercase;color:#a9853f;">Executive Timeline Summary · ${_esc(_execCard.time_horizon || '')}</div>
+              <div style="font-family:'Source Serif 4',serif;font-size:19px;font-weight:600;color:#0f172a;margin-top:2px;">Causal Milestones &amp; Sharpest Stakeholder Clashes</div>
+            </div>
+            <button type="button" class="report-doc__action-btn" id="btn-copy-exec-timeline" title="Copy plain-text Executive Timeline Summary">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="9" y="9" width="13" height="13" rx="2" ry="2"/>
+                <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
+              </svg>
+              <span>Copy Summary</span>
+            </button>
+          </div>
+          ${_execMilestones.length ? `
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;margin-bottom:${_execQuotes.length ? '22px' : '0'};">
+              ${_execMilestones.map((m, idx) => `
+                <div style="padding:14px 15px;border:1px solid #e5e7eb;border-radius:9px;background:#ffffff;display:flex;flex-direction:column;gap:6px;">
+                  <div style="display:flex;align-items:center;gap:6px;">
+                    <span style="display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:50%;background:#0f172a;color:#ffffff;font-family:'JetBrains Mono',monospace;font-size:10px;font-weight:600;flex-shrink:0;">${idx + 1}</span>
+                    <span style="font-family:'JetBrains Mono',monospace;font-size:11px;font-weight:600;color:#475569;">${_esc(m.period)}</span>
+                  </div>
+                  <div style="font-family:'Inter Tight',sans-serif;font-size:13.5px;font-weight:600;color:#0f172a;line-height:1.35;">${_esc(m.headline)}</div>
+                  ${m.detail ? `<div style="font-family:'Source Serif 4',serif;font-size:12.5px;color:#475569;line-height:1.45;">${_esc(m.detail)}</div>` : ''}
+                  ${Array.isArray(m.metrics) && m.metrics.length ? `
+                    <div style="display:flex;flex-wrap:wrap;gap:5px;margin-top:4px;">
+                      ${m.metrics.slice(0, 2).map(mt => `
+                        <span style="font-family:'JetBrains Mono',monospace;font-size:10.5px;padding:2px 7px;border-radius:999px;background:${mt.direction === 'down' ? 'rgba(220,38,38,0.08);color:#b91c1c' : mt.direction === 'up' ? 'rgba(15,123,108,0.09);color:#0f7b6c' : '#f1f5f9;color:#475569'};">${_esc(mt.label.slice(0, 24))}: ${_esc(mt.delta)}</span>
+                      `).join('')}
+                    </div>
+                  ` : ''}
+                </div>
+              `).join('')}
+            </div>
+          ` : ''}
+          ${_execQuotes.length ? `
+            <div style="border-top:1px solid #e5e7eb;padding-top:16px;">
+              <div style="font-family:'JetBrains Mono',monospace;font-size:11px;letter-spacing:0.06em;text-transform:uppercase;color:#64748b;margin-bottom:10px;">Top ${_execQuotes.length} High-Conflict Verbatim Agent Quotes</div>
+              <div style="display:flex;flex-direction:column;gap:10px;">
+                ${_execQuotes.map(q => `
+                  <blockquote style="margin:0;padding:12px 15px;border-left:3px solid #fb7c4d;background:#ffffff;border-radius:0 8px 8px 0;border-top:1px solid #f1f5f9;border-right:1px solid #f1f5f9;border-bottom:1px solid #f1f5f9;">
+                    <div style="font-family:'Source Serif 4',serif;font-size:13.5px;line-height:1.55;color:#1e293b;font-style:italic;">“${_esc(q.quote)}”</div>
+                    <div style="display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-top:7px;font-family:'Inter Tight',sans-serif;font-size:11.5px;color:#64748b;">
+                      <strong style="color:#0f172a;font-weight:600;">${_esc(q.agent_name)}</strong>
+                      ${q.role && !String(q.agent_name || '').includes(q.role) ? `<span>· ${_esc(q.role)}</span>` : ''}
+                      <span style="font-family:'JetBrains Mono',monospace;font-size:10.5px;color:#475569;">${_esc(q.period_label)}</span>
+                      <span style="font-family:'JetBrains Mono',monospace;font-size:10px;padding:1px 7px;border-radius:999px;${_stanceBadge(q.stance)}">${_esc(q.stance)}</span>
+                    </div>
+                  </blockquote>
+                `).join('')}
+              </div>
+            </div>
+          ` : ''}
+        </section>` : '';
+
       docEl.innerHTML = `
         <header class="report-doc__head" style="padding:48px 48px 32px;">
           <div class="report-doc__top">
@@ -1383,6 +1451,7 @@ export function createReport() {
           ${blufHtml}
           ${kpiBandHtml}
         </header>
+        ${execTimelineHtml}
         ${sectionsHtml}
         ${coreDeptsHtml}
         ${risksHtml}
@@ -1396,6 +1465,27 @@ export function createReport() {
       // them. Each one calls the same handler the old sidebar buttons
       // used. Idempotent (called every _loadProject), so safe to rerun.
       _wireDocActions();
+
+      // Wire 1-click copy on the P2 Executive Timeline Summary card
+      const copyTimelineBtn = docEl.querySelector('#btn-copy-exec-timeline');
+      if (copyTimelineBtn && _execCard && _execCard.copy_text) {
+        copyTimelineBtn.addEventListener('click', async () => {
+          const span = copyTimelineBtn.querySelector('span');
+          const prev = span ? span.textContent : 'Copy Summary';
+          try {
+            await navigator.clipboard.writeText(_execCard.copy_text);
+            copyTimelineBtn.classList.add('report-doc__action-btn--copied');
+            if (span) span.textContent = 'Copied ✓';
+            setTimeout(() => {
+              copyTimelineBtn.classList.remove('report-doc__action-btn--copied');
+              if (span) span.textContent = prev;
+            }, 1800);
+          } catch (_) {
+            if (span) span.textContent = 'Copy failed';
+            setTimeout(() => { if (span) span.textContent = prev; }, 1400);
+          }
+        });
+      }
 
       // Stash the markdown for the chat panel's RAG context
       el._reportMarkdown = data.report_markdown || data.report?.markdown_content || '';

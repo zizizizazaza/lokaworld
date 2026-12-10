@@ -76,7 +76,7 @@ def _analyze_user(topic: str) -> str:
         '  "suggested_angle": "population|company|government|institution|market",\n'
         '  "suggested_geo_level": "none|country|state|district",\n'
         '  "needs_population": true|false,\n'
-        '  "horizon_weeks": <integer or null>,  // if the topic states/implies a time window, convert to weeks (a quarter≈12, a year≈52, an event window as actual); null if none is mentioned\n'
+        '  "horizon_weeks": <integer or null>,  // if the topic states/implies a time window, convert to weeks (a quarter≈12, a year≈52, 3 years≈156, 5 years≈260, 10 years≈520, an event window as actual); null if none is mentioned\n'
         '  "countries": ["<country the topic is about, full English name e.g. \\"United States\\">"],  // the countries whose population/institutions the topic concerns; [] if genuinely global. This selects the real population microdata used to anchor agents, so name them exactly and list ONLY the ones actually in scope\n'
         '  "marginals": {"<dimension>": {"<bucket>": <share 0~1>}},  // fit this country\'s real population, incl. region/age/gender etc., add party lean for elections\n'
         '  "poll": {"question": "<a real question posed to respondents>", "options": ["<real options>"]}\n'
