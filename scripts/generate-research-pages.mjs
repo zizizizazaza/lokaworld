@@ -224,6 +224,7 @@ const SHARED_CSS = `
     color: var(--ink-faint);
   }
   .rc-cat { color: var(--ink-muted); }
+  .rc-date { white-space: nowrap; flex-shrink: 0; }
   .rc-title {
     font-family: var(--font-display);
     font-weight: 500;
