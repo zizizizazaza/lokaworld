@@ -154,8 +154,8 @@
     align-items: flex-end;
     gap: 2rem;
     flex-wrap: wrap;
-    padding-bottom: 2.5rem;
-    border-bottom: 2px solid var(--border-strong);
+    padding-bottom: 2rem;
+    border-bottom: 1px solid var(--border-strong);
   }
   .index-head h1 {
     font-size: clamp(2.8rem, 5.2vw, 4.4rem);
@@ -186,39 +186,84 @@
   }
 
   .report-list {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+    gap: 1.5rem;
+    margin-top: 2.5rem;
+  }
+  .rc {
     display: flex;
     flex-direction: column;
-  }
-  .report-row {
-    display: grid;
-    grid-template-columns: 56px 1fr 220px;
-    gap: 2rem;
-    align-items: center;
-    padding: 2.2rem 1rem;
-    border-bottom: 1px solid var(--border);
-    text-decoration: none;
+    min-height: 340px;
+    padding: 1.6rem 1.6rem 1.3rem;
+    background: var(--paper-card);
+    border: 1px solid var(--border);
     color: inherit;
-    transition: background 0.25s var(--ease), padding-left 0.25s var(--ease);
+    text-decoration: none;
+    transition: transform 0.35s var(--ease), box-shadow 0.35s var(--ease), border-color 0.35s var(--ease);
   }
-  .report-row:hover {
-    background: rgba(255, 255, 255, 0.72);
-    padding-left: 1.4rem;
+  .rc:hover {
+    transform: translateY(-4px);
+    border-color: var(--border-strong);
+    box-shadow: 0 18px 40px rgba(16, 17, 22, 0.08);
   }
-  .report-num {
-    font-family: var(--font-mono);
-    font-size: 0.8rem;
-    color: var(--ink-faint);
-    align-self: start;
-    padding-top: 0.35rem;
-  }
-  .report-row-meta {
+  .rc-top {
     display: flex;
-    flex-wrap: wrap;
-    gap: 0.9rem;
-    align-items: center;
-    margin-bottom: 0.55rem;
+    justify-content: space-between;
+    gap: 1rem;
+    font-family: var(--font-mono);
+    font-size: 0.66rem;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--ink-faint);
   }
+  .rc-cat { color: var(--ink-muted); }
+  .rc-title {
+    font-family: var(--font-display);
+    font-weight: 500;
+    font-size: 1.7rem;
+    line-height: 1.15;
+    letter-spacing: -0.01em;
+    margin: 1.1rem 0 0;
+    color: var(--ink);
+  }
+  .rc-stat {
+    margin-top: auto;
+    padding-top: 1.6rem;
+  }
+  .rc-val {
+    font-family: 'Inter Tight', var(--font-sans);
+    font-size: 2.6rem;
+    font-weight: 600;
+    line-height: 1;
+    letter-spacing: -0.03em;
+    color: var(--ink);
+  }
+  .rc-val.accent { color: var(--accent); }
+  .rc-val.warn { color: var(--warn); }
+  .rc-lbl {
+    margin-top: 0.45rem;
+    font-size: 0.8rem;
+    line-height: 1.4;
+    color: var(--ink-muted);
+  }
+  .rc-foot {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-top: 1.3rem;
+    padding-top: 0.9rem;
+    border-top: 1px solid var(--border);
+    font-family: var(--font-mono);
+    font-size: 0.7rem;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--ink);
+  }
+  .rc-arrow { transition: transform 0.3s var(--ease); }
+  .rc:hover .rc-arrow { transform: translateX(4px); }
   .report-tag {
+    display: inline-block;
     font-family: var(--font-mono);
     font-size: 0.68rem;
     text-transform: uppercase;
@@ -226,55 +271,6 @@
     padding: 0.18rem 0.55rem;
     border: 1px solid var(--border-strong);
     color: var(--ink);
-  }
-  .report-row-title {
-    font-family: var(--font-display);
-    font-weight: 500;
-    font-size: clamp(1.55rem, 2.3vw, 2.05rem);
-    line-height: 1.15;
-    margin: 0 0 0.55rem;
-    color: var(--ink);
-  }
-  .report-row-summary {
-    margin: 0;
-    font-size: 0.93rem;
-    color: var(--ink-muted);
-    max-width: 660px;
-  }
-  .report-row-stat {
-    text-align: right;
-    display: flex;
-    flex-direction: column;
-    align-items: flex-end;
-    gap: 0.4rem;
-  }
-  .report-stat-val {
-    font-family: 'Inter Tight', var(--font-sans);
-    font-size: 2rem;
-    font-weight: 600;
-    line-height: 1;
-    letter-spacing: -0.02em;
-    color: var(--ink);
-  }
-  .report-stat-val.accent { color: var(--accent); }
-  .report-stat-val.warn { color: var(--warn); }
-  .report-stat-lbl {
-    font-size: 0.76rem;
-    color: var(--ink-muted);
-    max-width: 190px;
-    line-height: 1.35;
-  }
-  .report-arrow {
-    margin-top: 0.5rem;
-    font-family: var(--font-mono);
-    font-size: 0.72rem;
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
-    color: var(--ink);
-    transition: transform 0.25s var(--ease);
-  }
-  .report-row:hover .report-arrow {
-    transform: translateX(4px);
   }
 
   /* Article detail page */
@@ -499,10 +495,7 @@
 
   @media (max-width: 820px) {
     .lw-nav-links .lw-nav-link { display: none; }
-    .report-row { grid-template-columns: 1fr; gap: 0.85rem; padding: 1.7rem 0.5rem; }
-    .report-row:hover { padding-left: 0.5rem; }
-    .report-row-stat { align-items: flex-start; text-align: left; }
-    .report-stat-lbl { max-width: none; }
+    .rc { min-height: 0; }
   }
 </style>
 </head>
@@ -534,55 +527,49 @@
 
     <section class="report-list" aria-label="Simulation Reports List">
       
-      <a class="report-row" href="/research/one-person-business-12-month-simulation">
-        <div class="report-num">01</div>
-        <div>
-          <div class="report-row-meta">
-            <span class="report-tag">Solo Business &amp; AI</span>
-            <span class="lw-mono">2026-12-15</span>
-            <span class="lw-mono">proj_c4af4326b885</span>
-          </div>
-          <h2 class="report-row-title">One-Person Digital Business 12-Month Simulation: Micro-SaaS vs. Digital Templates vs. Custom Services</h2>
-          <p class="report-row-summary">Can a regular employee starting with $5,000, zero followers, and 15 spare hours per week build a one-person digital business that replaces an $80,000 salary in 12 months? Loka World ran 10,000 Monte Carlo trajectories across 200 autonomous market actors.</p>
+      <a class="rc" href="/research/one-person-business-12-month-simulation">
+        <div class="rc-top">
+          <span class="rc-cat">01 &middot; Solo Business &amp; AI</span>
+          <span class="rc-date">2026-12-15</span>
         </div>
-        <div class="report-row-stat">
-          <div class="report-stat-val accent">90.2%</div>
-          <div class="report-stat-lbl">Win share for Path C (Custom Services → Product)</div>
-          <span class="report-arrow">Read Report &rarr;</span>
+        <h2 class="rc-title">One-Person Digital Business (12-Month Simulation)</h2>
+        <div class="rc-stat">
+          <div class="rc-val accent">90.2%</div>
+          <div class="rc-lbl">Win share for Path C (Custom Services → Product)</div>
+        </div>
+        <div class="rc-foot">
+          <span>Read report</span>
+          <span class="rc-arrow">&rarr;</span>
         </div>
       </a>
-      <a class="report-row" href="/research/big-tech-junior-engineer-hiring-freeze-12-month-simulation">
-        <div class="report-num">02</div>
-        <div>
-          <div class="report-row-meta">
-            <span class="report-tag">Tech &amp; Labor Markets</span>
-            <span class="lw-mono">2026-12-15</span>
-            <span class="lw-mono">proj_9a9127cd755e</span>
-          </div>
-          <h2 class="report-row-title">If Big Tech Freezes 75% of Junior Engineer Hiring Because of AI: A 12-Month Multi-Agent Simulation</h2>
-          <p class="report-row-summary">If AI coding tools already handle 70%–85% of routine code and unit tests, and major tech companies freeze 75% of junior software engineer hiring, do they actually save money over the next 12 months? Loka World simulated 203 internal and external industry actors.</p>
+      <a class="rc" href="/research/big-tech-junior-engineer-hiring-freeze-12-month-simulation">
+        <div class="rc-top">
+          <span class="rc-cat">02 &middot; Tech &amp; Labor Markets</span>
+          <span class="rc-date">2026-12-15</span>
         </div>
-        <div class="report-row-stat">
-          <div class="report-stat-val warn">97%+</div>
-          <div class="report-stat-lbl">Of gross payroll savings wiped out by AI bills &amp; senior raises</div>
-          <span class="report-arrow">Read Report &rarr;</span>
+        <h2 class="rc-title">Big Tech Junior Hiring Freeze (12-Month Simulation)</h2>
+        <div class="rc-stat">
+          <div class="rc-val warn">97%+</div>
+          <div class="rc-lbl">Of gross payroll savings wiped out by AI bills &amp; senior raises</div>
+        </div>
+        <div class="rc-foot">
+          <span>Read report</span>
+          <span class="rc-arrow">&rarr;</span>
         </div>
       </a>
-      <a class="report-row" href="/research/ai-six-month-skill-reset-career-moat-24-month-simulation">
-        <div class="report-num">03</div>
-        <div>
-          <div class="report-row-meta">
-            <span class="report-tag">Career Strategy &amp; AI</span>
-            <span class="lw-mono">2026-12-15</span>
-            <span class="lw-mono">proj_6d15e710ae44</span>
-          </div>
-          <h2 class="report-row-title">If AI Resets Tool &amp; Workflow Skills Every 6 Months: Which Career Path Wins Over 24 Months?</h2>
-          <p class="report-row-summary">When frontier AI models upgrade roughly every six months and turn yesterday&#39;s prompt engineering and custom workflows into one-click defaults, which career path actually earns more and survives layoffs better over the next 24 months?</p>
+      <a class="rc" href="/research/ai-six-month-skill-reset-career-moat-24-month-simulation">
+        <div class="rc-top">
+          <span class="rc-cat">03 &middot; Career Strategy &amp; AI</span>
+          <span class="rc-date">2026-12-15</span>
         </div>
-        <div class="report-row-stat">
-          <div class="report-stat-val accent">49.0%</div>
-          <div class="report-stat-lbl">Win share for Path B (Domain Depth &amp; Client Trust)</div>
-          <span class="report-arrow">Read Report &rarr;</span>
+        <h2 class="rc-title">6-Month AI Skill Reset: Career Moat (24-Month Simulation)</h2>
+        <div class="rc-stat">
+          <div class="rc-val accent">49.0%</div>
+          <div class="rc-lbl">Win share for Path B (Domain Depth &amp; Client Trust)</div>
+        </div>
+        <div class="rc-foot">
+          <span>Read report</span>
+          <span class="rc-arrow">&rarr;</span>
         </div>
       </a>
     </section>

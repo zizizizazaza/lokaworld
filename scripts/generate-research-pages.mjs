@@ -160,8 +160,8 @@ const SHARED_CSS = `
     align-items: flex-end;
     gap: 2rem;
     flex-wrap: wrap;
-    padding-bottom: 2.5rem;
-    border-bottom: 2px solid var(--border-strong);
+    padding-bottom: 2rem;
+    border-bottom: 1px solid var(--border-strong);
   }
   .index-head h1 {
     font-size: clamp(2.8rem, 5.2vw, 4.4rem);
@@ -192,39 +192,84 @@ const SHARED_CSS = `
   }
 
   .report-list {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+    gap: 1.5rem;
+    margin-top: 2.5rem;
+  }
+  .rc {
     display: flex;
     flex-direction: column;
-  }
-  .report-row {
-    display: grid;
-    grid-template-columns: 56px 1fr 220px;
-    gap: 2rem;
-    align-items: center;
-    padding: 2.2rem 1rem;
-    border-bottom: 1px solid var(--border);
-    text-decoration: none;
+    min-height: 340px;
+    padding: 1.6rem 1.6rem 1.3rem;
+    background: var(--paper-card);
+    border: 1px solid var(--border);
     color: inherit;
-    transition: background 0.25s var(--ease), padding-left 0.25s var(--ease);
+    text-decoration: none;
+    transition: transform 0.35s var(--ease), box-shadow 0.35s var(--ease), border-color 0.35s var(--ease);
   }
-  .report-row:hover {
-    background: rgba(255, 255, 255, 0.72);
-    padding-left: 1.4rem;
+  .rc:hover {
+    transform: translateY(-4px);
+    border-color: var(--border-strong);
+    box-shadow: 0 18px 40px rgba(16, 17, 22, 0.08);
   }
-  .report-num {
-    font-family: var(--font-mono);
-    font-size: 0.8rem;
-    color: var(--ink-faint);
-    align-self: start;
-    padding-top: 0.35rem;
-  }
-  .report-row-meta {
+  .rc-top {
     display: flex;
-    flex-wrap: wrap;
-    gap: 0.9rem;
-    align-items: center;
-    margin-bottom: 0.55rem;
+    justify-content: space-between;
+    gap: 1rem;
+    font-family: var(--font-mono);
+    font-size: 0.66rem;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--ink-faint);
   }
+  .rc-cat { color: var(--ink-muted); }
+  .rc-title {
+    font-family: var(--font-display);
+    font-weight: 500;
+    font-size: 1.7rem;
+    line-height: 1.15;
+    letter-spacing: -0.01em;
+    margin: 1.1rem 0 0;
+    color: var(--ink);
+  }
+  .rc-stat {
+    margin-top: auto;
+    padding-top: 1.6rem;
+  }
+  .rc-val {
+    font-family: 'Inter Tight', var(--font-sans);
+    font-size: 2.6rem;
+    font-weight: 600;
+    line-height: 1;
+    letter-spacing: -0.03em;
+    color: var(--ink);
+  }
+  .rc-val.accent { color: var(--accent); }
+  .rc-val.warn { color: var(--warn); }
+  .rc-lbl {
+    margin-top: 0.45rem;
+    font-size: 0.8rem;
+    line-height: 1.4;
+    color: var(--ink-muted);
+  }
+  .rc-foot {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-top: 1.3rem;
+    padding-top: 0.9rem;
+    border-top: 1px solid var(--border);
+    font-family: var(--font-mono);
+    font-size: 0.7rem;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--ink);
+  }
+  .rc-arrow { transition: transform 0.3s var(--ease); }
+  .rc:hover .rc-arrow { transform: translateX(4px); }
   .report-tag {
+    display: inline-block;
     font-family: var(--font-mono);
     font-size: 0.68rem;
     text-transform: uppercase;
@@ -232,55 +277,6 @@ const SHARED_CSS = `
     padding: 0.18rem 0.55rem;
     border: 1px solid var(--border-strong);
     color: var(--ink);
-  }
-  .report-row-title {
-    font-family: var(--font-display);
-    font-weight: 500;
-    font-size: clamp(1.55rem, 2.3vw, 2.05rem);
-    line-height: 1.15;
-    margin: 0 0 0.55rem;
-    color: var(--ink);
-  }
-  .report-row-summary {
-    margin: 0;
-    font-size: 0.93rem;
-    color: var(--ink-muted);
-    max-width: 660px;
-  }
-  .report-row-stat {
-    text-align: right;
-    display: flex;
-    flex-direction: column;
-    align-items: flex-end;
-    gap: 0.4rem;
-  }
-  .report-stat-val {
-    font-family: 'Inter Tight', var(--font-sans);
-    font-size: 2rem;
-    font-weight: 600;
-    line-height: 1;
-    letter-spacing: -0.02em;
-    color: var(--ink);
-  }
-  .report-stat-val.accent { color: var(--accent); }
-  .report-stat-val.warn { color: var(--warn); }
-  .report-stat-lbl {
-    font-size: 0.76rem;
-    color: var(--ink-muted);
-    max-width: 190px;
-    line-height: 1.35;
-  }
-  .report-arrow {
-    margin-top: 0.5rem;
-    font-family: var(--font-mono);
-    font-size: 0.72rem;
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
-    color: var(--ink);
-    transition: transform 0.25s var(--ease);
-  }
-  .report-row:hover .report-arrow {
-    transform: translateX(4px);
   }
 
   /* Article detail page */
@@ -505,10 +501,7 @@ const SHARED_CSS = `
 
   @media (max-width: 820px) {
     .lw-nav-links .lw-nav-link { display: none; }
-    .report-row { grid-template-columns: 1fr; gap: 0.85rem; padding: 1.7rem 0.5rem; }
-    .report-row:hover { padding-left: 0.5rem; }
-    .report-row-stat { align-items: flex-start; text-align: left; }
-    .report-stat-lbl { max-width: none; }
+    .rc { min-height: 0; }
   }
 `;
 
@@ -578,21 +571,19 @@ function renderIndexPage(articles) {
       const num = String(idx + 1).padStart(2, '0');
       const heroKpi = a.kpis[0] || { value: '—', label: '', tone: 'neutral' };
       return `
-      <a class="report-row" href="/research/${escapeHtml(a.slug)}">
-        <div class="report-num">${num}</div>
-        <div>
-          <div class="report-row-meta">
-            <span class="report-tag">${escapeHtml(a.category)}</span>
-            <span class="lw-mono">${escapeHtml(a.datePublished)}</span>
-            <span class="lw-mono">${escapeHtml(a.projectId)}</span>
-          </div>
-          <h2 class="report-row-title">${escapeHtml(a.title)}</h2>
-          <p class="report-row-summary">${escapeHtml(a.lead)}</p>
+      <a class="rc" href="/research/${escapeHtml(a.slug)}">
+        <div class="rc-top">
+          <span class="rc-cat">${num} &middot; ${escapeHtml(a.category)}</span>
+          <span class="rc-date">${escapeHtml(a.datePublished)}</span>
         </div>
-        <div class="report-row-stat">
-          <div class="report-stat-val ${escapeHtml(heroKpi.tone || 'neutral')}">${escapeHtml(heroKpi.value)}</div>
-          <div class="report-stat-lbl">${escapeHtml(heroKpi.label)}</div>
-          <span class="report-arrow">Read Report &rarr;</span>
+        <h2 class="rc-title">${escapeHtml(a.shortTitle || a.title)}</h2>
+        <div class="rc-stat">
+          <div class="rc-val ${escapeHtml(heroKpi.tone || 'neutral')}">${escapeHtml(heroKpi.value)}</div>
+          <div class="rc-lbl">${escapeHtml(heroKpi.label)}</div>
+        </div>
+        <div class="rc-foot">
+          <span>Read report</span>
+          <span class="rc-arrow">&rarr;</span>
         </div>
       </a>`;
     })
