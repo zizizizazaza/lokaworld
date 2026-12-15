@@ -25,6 +25,7 @@ const ITEMS = [
   { key: 'research', label: 'Research', section: 'research' },
   { key: 'population', label: 'Population', event: 'loka:open-population' },
   { key: 'benchmark', label: 'Benchmark', event: 'loka:open-benchmark' },
+  { key: 'reports', label: 'Reports', href: '/research' },
 ];
 
 /**
@@ -42,6 +43,9 @@ export function siteNavHtml({ current = '', navClass = '' } = {}) {
     if (isCurrent) {
       // No handler and no target: the current page is not a destination.
       return `<button class="lw-nav-link is-on is-current" aria-current="page">${it.label}</button>`;
+    }
+    if (it.href) {
+      return `<a class="lw-nav-link" href="${it.href}">${it.label}</a>`;
     }
     return `<button class="lw-nav-link" data-nav="${it.key}">${it.label}</button>`;
   }).join('\n        ');
