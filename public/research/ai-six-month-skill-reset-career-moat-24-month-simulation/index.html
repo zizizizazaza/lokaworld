@@ -344,7 +344,7 @@
 
   .kpi-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+    grid-template-columns: repeat(2, 1fr);
     gap: 1px;
     background: var(--border);
     border: 1px solid var(--border);
@@ -447,6 +447,59 @@
   }
   .related-list a:hover { color: var(--accent); }
 
+  .src-link {
+    display: inline-block;
+    margin-top: 1.2rem;
+    font-family: var(--font-mono);
+    font-size: 0.72rem;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--ink);
+    text-decoration: none;
+    border-bottom: 1px solid var(--ink);
+    padding-bottom: 2px;
+  }
+  .src-link:hover { color: var(--accent); border-color: var(--accent); }
+  .sec-no {
+    font-family: var(--font-mono);
+    font-size: 0.8rem;
+    color: var(--ink-faint);
+    margin-right: 0.8rem;
+    vertical-align: middle;
+  }
+  .chart {
+    margin: 1.4rem 0 2rem;
+    padding: 1.3rem 1.4rem 1rem;
+    border: 1px solid var(--border);
+    background: var(--paper);
+  }
+  .chart-title {
+    font-family: var(--font-mono);
+    font-size: 0.7rem;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--ink);
+    margin-bottom: 1rem;
+  }
+  .bar-row {
+    display: grid;
+    grid-template-columns: 250px 1fr 120px;
+    gap: 0.9rem;
+    align-items: center;
+    margin-bottom: 0.7rem;
+    font-size: 0.85rem;
+  }
+  .bar-track { height: 12px; background: rgba(16, 17, 22, 0.06); }
+  .bar-fill { height: 100%; background: #9a9aa2; }
+  .bar-fill.accent { background: var(--accent); }
+  .bar-fill.warn { background: var(--warn); }
+  .bar-val { font-family: 'Inter Tight', var(--font-sans); font-weight: 600; text-align: right; }
+  .chart-note { margin: 0.6rem 0 0; font-size: 0.76rem; color: var(--ink-muted); }
+  @media (max-width: 640px) {
+    .bar-row { grid-template-columns: 1fr 90px; }
+    .bar-label { grid-column: 1 / -1; }
+  }
+
   /* Footer — matches .lw-footer dark theme */
   .lw-footer {
     background: var(--dark-bg);
@@ -521,21 +574,27 @@
       <header class="paper-head">
         <span class="report-tag">Career Strategy &amp; AI</span>
         <h1 class="lw-display">If AI makes your tool skills outdated every 6 months, what happens to your career in 2 years?</h1>
-        <p class="paper-lead">When frontier AI models upgrade roughly every six months and turn yesterday&#39;s prompt engineering and custom workflows into one-click defaults, which career path actually earns more and survives layoffs better over the next 24 months?</p>
         <div class="paper-meta">
           <span>Published 2026-12-15</span>
           <span>Run 2026-12-14</span>
-          <span>Project proj_6d15e710ae44</span>
+          <span>200 market actors · 30,000 simulated lives</span>
         </div>
+        <a class="src-link" href="https://lokaworld.vercel.app/?share=EEAd1G4g2sjxh-vVXCJtVM3RDIqF67P9QL6_q2Us6IU#studio?project=proj_6d15e710ae44" target="_blank" rel="noopener">View original simulation report &#8599;</a>
       </header>
 
-      <section class="tldr-box" aria-label="Executive Summary">
-        <h2>Executive Summary</h2>
-        <p>Across 30,000 parallel 24-month lives (3 independent models × 200 market actors, starting from a 30-year-old earning $90,000/year), 90% of winning outcomes went to moats outside the screen. Path B (treating AI like electricity while focusing 80% on domain judgment and client trust) won 49.0% with $189,291 median ending net worth and 16.3% layoff risk. Path C (pivoting to physical-world, high-touch hybrid roles) won 41.1% with the lowest layoff probability at 10.8% (7.0/10 resilience). Path A (spending $3,000/year and 10 hours/week chasing AI tool tricks) finished last at 10.0% win share and a 34.2% layoff probability.</p>
+      <section aria-labelledby="sec-setup">
+        <h2 id="sec-setup"><span class="sec-no">01</span>What we assumed</h2>
+        <p>When frontier AI models upgrade roughly every six months and turn yesterday&#39;s prompt engineering and custom workflows into one-click defaults, which career path actually earns more and survives layoffs better over the next 24 months?</p>
+        <ul class="clean-list">
+          <li>Worker baseline: Age 30 white-collar professional earning $90,000/year at Month 0.</li><li>Technology cadence: Frontier AI vendors absorb prevailing prompt tricks and custom agent workflows into built-in default features roughly every 6 months.</li><li>Simulation scale: 200 autonomous market actors (hiring managers, recruiters, enterprise CFO buyers, frontier AI model vendors, AI course sellers, competing peers) × 3 independent models × 30,000 parallel 24-month trajectories.</li>
+        </ul>
       </section>
 
-      <section class="kpi-grid" aria-label="Headline Metrics">
-        
+      <section aria-labelledby="sec-answer">
+        <h2 id="sec-answer"><span class="sec-no">02</span>The bottom line</h2>
+        <div class="tldr-box"><p>Across 30,000 parallel 24-month lives (3 independent models × 200 market actors, starting from a 30-year-old earning $90,000/year), 90% of winning outcomes went to moats outside the screen. Path B (treating AI like electricity while focusing 80% on domain judgment and client trust) won 49.0% with $189,291 median ending net worth and 16.3% layoff risk. Path C (pivoting to physical-world, high-touch hybrid roles) won 41.1% with the lowest layoff probability at 10.8% (7.0/10 resilience). Path A (spending $3,000/year and 10 hours/week chasing AI tool tricks) finished last at 10.0% win share and a 34.2% layoff probability.</p></div>
+        <div class="kpi-grid">
+          
       <div class="kpi-card">
         <div class="kpi-val accent">49.0%</div>
         <div class="kpi-label">Win share for Path B (Domain Depth &amp; Client Trust)</div>
@@ -552,30 +611,69 @@
         <div class="kpi-val warn">34.2%</div>
         <div class="kpi-label">24-month layoff probability on Path A (highest of all paths)</div>
       </div>
+        </div>
       </section>
 
-      <h2>24-Month Career Strategy Comparison (30,000 Parallel Lives)</h2>
-      <div class="table-wrap">
-        <table>
-          <thead><tr><th>Career Strategy (24 Months)</th><th>30,000-Run Win Share</th><th>Median Ending Net Worth</th><th>24-Month Layoff Probability</th><th>Key Trade-Off</th></tr></thead>
-          <tbody><tr><td>Path B: Core Domain &amp; Client Trust (Winner)</td><td>49.0%</td><td>$189,291</td><td>16.3%</td><td>Uses AI as basic utility; compounds accountable ROI &amp; client ownership</td></tr><tr><td>Path C: Physical-World High-Touch Hybrid</td><td>41.1%</td><td>$163,368</td><td>10.8% (Lowest)</td><td>Absorbs -25% transition pay dip, $6,000 retraining &amp; 9-month ramp; 7.0/10 resilience</td></tr><tr><td>Path A: Chasing AI Tool &amp; Workflow Mastery</td><td>10.0%</td><td>Lowest (32.0% shortfall rate)</td><td>34.2% (Highest)</td><td>Spends $3,000/yr + 10 hrs/wk; short resume boost erased every 6 months</td></tr></tbody>
-        </table>
-      </div>
+      <section aria-labelledby="sec-charts">
+        <h2 id="sec-charts"><span class="sec-no">03</span>Results in charts</h2>
+        
+      <figure class="chart">
+        <figcaption class="chart-title">Win share across 30,000 simulated 24-month careers</figcaption>
+        
+          <div class="bar-row">
+            <div class="bar-label">Path B: Domain depth &amp; client trust</div>
+            <div class="bar-track"><div class="bar-fill accent" style="width:49.0%"></div></div>
+            <div class="bar-val">49.0%</div>
+          </div>
+          <div class="bar-row">
+            <div class="bar-label">Path C: Physical-world hybrid roles</div>
+            <div class="bar-track"><div class="bar-fill accent" style="width:41.1%"></div></div>
+            <div class="bar-val">41.1%</div>
+          </div>
+          <div class="bar-row">
+            <div class="bar-label">Path A: Chasing AI tool tricks</div>
+            <div class="bar-track"><div class="bar-fill muted" style="width:10.0%"></div></div>
+            <div class="bar-val">10.0%</div>
+          </div>
+        <p class="chart-note">Share of runs where each path finished with the best outcome.</p>
+      </figure>
+      <figure class="chart">
+        <figcaption class="chart-title">Chance of being laid off within 24 months</figcaption>
+        
+          <div class="bar-row">
+            <div class="bar-label">Path A: Chasing AI tool tricks</div>
+            <div class="bar-track"><div class="bar-fill warn" style="width:85.5%"></div></div>
+            <div class="bar-val">34.2%</div>
+          </div>
+          <div class="bar-row">
+            <div class="bar-label">Path B: Domain depth &amp; client trust</div>
+            <div class="bar-track"><div class="bar-fill muted" style="width:40.8%"></div></div>
+            <div class="bar-val">16.3%</div>
+          </div>
+          <div class="bar-row">
+            <div class="bar-label">Path C: Physical-world hybrid roles</div>
+            <div class="bar-track"><div class="bar-fill accent" style="width:27.0%"></div></div>
+            <div class="bar-val">10.8%</div>
+          </div>
+        <p class="chart-note">Lower is better.</p>
+      </figure>
+        <h3>24-Month Career Strategy Comparison (30,000 Parallel Lives)</h3>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Career Strategy (24 Months)</th><th>30,000-Run Win Share</th><th>Median Ending Net Worth</th><th>24-Month Layoff Probability</th><th>Key Trade-Off</th></tr></thead>
+            <tbody><tr><td>Path B: Core Domain &amp; Client Trust (Winner)</td><td>49.0%</td><td>$189,291</td><td>16.3%</td><td>Uses AI as basic utility; compounds accountable ROI &amp; client ownership</td></tr><tr><td>Path C: Physical-World High-Touch Hybrid</td><td>41.1%</td><td>$163,368</td><td>10.8% (Lowest)</td><td>Absorbs -25% transition pay dip, $6,000 retraining &amp; 9-month ramp; 7.0/10 resilience</td></tr><tr><td>Path A: Chasing AI Tool &amp; Workflow Mastery</td><td>10.0%</td><td>Lowest (32.0% shortfall rate)</td><td>34.2% (Highest)</td><td>Spends $3,000/yr + 10 hrs/wk; short resume boost erased every 6 months</td></tr></tbody>
+          </table>
+        </div>
+      </section>
 
-      <h2>Simulation Setup &amp; Explicit Boundaries</h2>
-      <ul class="clean-list">
-        <li>Worker baseline: Age 30 white-collar professional earning $90,000/year at Month 0.</li><li>Technology cadence: Frontier AI vendors absorb prevailing prompt tricks and custom agent workflows into built-in default features roughly every 6 months.</li><li>Simulation scale: 200 autonomous market actors (hiring managers, recruiters, enterprise CFO buyers, frontier AI model vendors, AI course sellers, competing peers) × 3 independent models × 30,000 parallel 24-month trajectories.</li>
-      </ul>
-
-      <h2>Key Mechanisms &amp; Findings</h2>
-      
+      <section aria-labelledby="sec-detail">
+        <h2 id="sec-detail"><span class="sec-no">04</span>How it played out</h2>
+        
       <h3>1. Why Chasing AI Tool Tricks Produces a 34.2% Layoff Risk</h3>
       <p>Path A delivers a short-lived resume boost during Months 1–6. However, because frontier model vendors routinely absorb popular prompt patterns and multi-step agent wrappers into native features every six months, pure tool operators stay trapped on a depreciation treadmill while spending $3,000/year and 10 hours/week re-learning.</p><p>When enterprise budgets tighten, roles defined solely around operating interchangeable AI tools face a 34.2% layoff probability and a 32.0% shortfall rate.</p>
       <h3>2. Why 90% of Winning Lives Built Moats Outside the Screen</h3>
       <p>Simulated hiring managers and enterprise CFOs consistently separated resume screening from final offer/budget sign-off: AI keywords may pass automated recruiter filters, but decision-makers pay for verified ROI and a named owner willing to take accountability.</p><p>Path B cut layoff risk in half (16.3%) while capturing the highest median net worth ($189,291). Meanwhile, Path C absorbed an upfront 25% pay dip, $6,000 retraining cost, and 9-month ramp, yet emerged with the lowest layoff probability (10.8% — one-third of Path A) and highest resilience score (7.0/10).</p>
-
-      <h2>Representative Voices from the Multi-Agent Simulation</h2>
-      
+        
       <blockquote>
         <p>&ldquo;Resumes stuffed with AI buzzwords get filtered out. What we pay for is verifiable ROI and a named owner willing to sign off on the outcome.&rdquo;</p>
         <footer>&mdash; Simulated Enterprise CFO &amp; Hiring Manager</footer>
@@ -584,19 +682,21 @@
         <p>&ldquo;Every major model release is the best excuse to amplify career urgency and raise course prices.&rdquo;</p>
         <footer>&mdash; Simulated AI Course Seller</footer>
       </blockquote>
-
-      <section class="cta-box" aria-label="Interactive Report">
-        <div>
-          <strong>Inspect the Live Simulation</strong>
-          <p>Explore full agent dialogues, round-by-round timelines, and charts in Loka World Studio (no login required).</p>
-        </div>
-        <a class="lw-btn" href="https://lokaworld.vercel.app/?share=EEAd1G4g2sjxh-vVXCJtVM3RDIqF67P9QL6_q2Us6IU#studio?project=proj_6d15e710ae44" target="_blank" rel="noopener">Open Interactive Report &rarr;</a>
       </section>
 
-      <h2>Methodology &amp; Scope Disclosure</h2>
-      <p>Simulated in Loka World (proj_6d15e710ae44) across 200 autonomous market actors, 3 independent model runs, and 30,000 parallel 24-month trajectories starting from a $90,000 annual salary baseline.</p>
+      <section aria-labelledby="sec-method">
+        <h2 id="sec-method"><span class="sec-no">05</span>Method &amp; original report</h2>
+        <p>Simulated in Loka World (proj_6d15e710ae44) across 200 autonomous market actors, 3 independent model runs, and 30,000 parallel 24-month trajectories starting from a $90,000 annual salary baseline.</p>
+        <div class="cta-box">
+          <div>
+            <strong>Read the original simulation report</strong>
+            <p>Full agent dialogues, round-by-round timelines, and all charts in Loka World Studio. No login required. Project proj_6d15e710ae44.</p>
+          </div>
+          <a class="lw-btn" href="https://lokaworld.vercel.app/?share=EEAd1G4g2sjxh-vVXCJtVM3RDIqF67P9QL6_q2Us6IU#studio?project=proj_6d15e710ae44" target="_blank" rel="noopener">Open original report &#8599;</a>
+        </div>
+      </section>
 
-      <h2>More Simulation Reports</h2>
+      <h2>More simulation reports</h2>
       <ul class="related-list">
         <li><a href="/research/one-person-business-12-month-simulation"><span>If you start a one-person business with $5,000, what happens in 12 months?</span><span class="lw-mono">Read &rarr;</span></a></li><li><a href="/research/big-tech-junior-engineer-hiring-freeze-12-month-simulation"><span>If big tech stops hiring junior engineers because of AI, what happens in 12 months?</span><span class="lw-mono">Read &rarr;</span></a></li>
       </ul>

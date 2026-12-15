@@ -344,7 +344,7 @@
 
   .kpi-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+    grid-template-columns: repeat(2, 1fr);
     gap: 1px;
     background: var(--border);
     border: 1px solid var(--border);
@@ -447,6 +447,59 @@
   }
   .related-list a:hover { color: var(--accent); }
 
+  .src-link {
+    display: inline-block;
+    margin-top: 1.2rem;
+    font-family: var(--font-mono);
+    font-size: 0.72rem;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--ink);
+    text-decoration: none;
+    border-bottom: 1px solid var(--ink);
+    padding-bottom: 2px;
+  }
+  .src-link:hover { color: var(--accent); border-color: var(--accent); }
+  .sec-no {
+    font-family: var(--font-mono);
+    font-size: 0.8rem;
+    color: var(--ink-faint);
+    margin-right: 0.8rem;
+    vertical-align: middle;
+  }
+  .chart {
+    margin: 1.4rem 0 2rem;
+    padding: 1.3rem 1.4rem 1rem;
+    border: 1px solid var(--border);
+    background: var(--paper);
+  }
+  .chart-title {
+    font-family: var(--font-mono);
+    font-size: 0.7rem;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--ink);
+    margin-bottom: 1rem;
+  }
+  .bar-row {
+    display: grid;
+    grid-template-columns: 250px 1fr 120px;
+    gap: 0.9rem;
+    align-items: center;
+    margin-bottom: 0.7rem;
+    font-size: 0.85rem;
+  }
+  .bar-track { height: 12px; background: rgba(16, 17, 22, 0.06); }
+  .bar-fill { height: 100%; background: #9a9aa2; }
+  .bar-fill.accent { background: var(--accent); }
+  .bar-fill.warn { background: var(--warn); }
+  .bar-val { font-family: 'Inter Tight', var(--font-sans); font-weight: 600; text-align: right; }
+  .chart-note { margin: 0.6rem 0 0; font-size: 0.76rem; color: var(--ink-muted); }
+  @media (max-width: 640px) {
+    .bar-row { grid-template-columns: 1fr 90px; }
+    .bar-label { grid-column: 1 / -1; }
+  }
+
   /* Footer — matches .lw-footer dark theme */
   .lw-footer {
     background: var(--dark-bg);
@@ -521,21 +574,27 @@
       <header class="paper-head">
         <span class="report-tag">Solo Business &amp; AI</span>
         <h1 class="lw-display">If you start a one-person business with $5,000, what happens in 12 months?</h1>
-        <p class="paper-lead">Can a regular employee starting with $5,000, zero followers, and 15 spare hours per week build a one-person digital business that replaces an $80,000 salary in 12 months? Loka World ran 10,000 Monte Carlo trajectories across 200 autonomous market actors.</p>
         <div class="paper-meta">
           <span>Published 2026-12-15</span>
           <span>Run 2026-12-11</span>
-          <span>Project proj_c4af4326b885</span>
+          <span>200 market actors · 10,000 simulated lives</span>
         </div>
+        <a class="src-link" href="https://lokaworld.vercel.app/?share=_ZYOZvmEmkrg99Mk79qweluJWhOkhoTm9sjn1EnS54Y#studio?project=proj_c4af4326b885" target="_blank" rel="noopener">View original simulation report &#8599;</a>
       </header>
 
-      <section class="tldr-box" aria-label="Executive Summary">
-        <h2>Executive Summary</h2>
-        <p>Starting from $5,000 capital, 0 followers, and 15 spare hours/week alongside an $80,000 day job, Path C (custom SMB automation services productized after Month 10) won 90.2% of 10,000 simulated 12-month runs with a $84,570 median ending net worth. Pure Micro-SaaS won 5.4% ($73,310) due to 48-hour AI cloning, and paid digital templates finished last at 4.4% ($69,291). Even on the strongest path, directly replacing an $80,000 salary within 12 months scored at most 3.0 out of 10.</p>
+      <section aria-labelledby="sec-setup">
+        <h2 id="sec-setup"><span class="sec-no">01</span>What we assumed</h2>
+        <p>Can a regular employee starting with $5,000, zero followers, and 15 spare hours per week build a one-person digital business that replaces an $80,000 salary in 12 months? Loka World ran 10,000 Monte Carlo trajectories across 200 autonomous market actors.</p>
+        <ul class="clean-list">
+          <li>Founder starting state: $5,000 starting capital, 0 social media followers, 15 spare hours/week while keeping an $80,000/year full-time job (net savings included in ending net worth).</li><li>Market simulation: 200 autonomous AI market actors across 6 negotiation and reaction rounds (skeptical paid buyers, AI clone competitors, local SMB owners, platform distribution algorithms).</li><li>Outcome distribution: 10,000 parallel 12-month Monte Carlo trajectories (random seed 20261124).</li>
+        </ul>
       </section>
 
-      <section class="kpi-grid" aria-label="Headline Metrics">
-        
+      <section aria-labelledby="sec-answer">
+        <h2 id="sec-answer"><span class="sec-no">02</span>The bottom line</h2>
+        <div class="tldr-box"><p>Starting from $5,000 capital, 0 followers, and 15 spare hours/week alongside an $80,000 day job, Path C (custom SMB automation services productized after Month 10) won 90.2% of 10,000 simulated 12-month runs with a $84,570 median ending net worth. Pure Micro-SaaS won 5.4% ($73,310) due to 48-hour AI cloning, and paid digital templates finished last at 4.4% ($69,291). Even on the strongest path, directly replacing an $80,000 salary within 12 months scored at most 3.0 out of 10.</p></div>
+        <div class="kpi-grid">
+          
       <div class="kpi-card">
         <div class="kpi-val accent">90.2%</div>
         <div class="kpi-label">Win share for Path C (Custom Services → Product)</div>
@@ -552,32 +611,71 @@
         <div class="kpi-val neutral">49.2%</div>
         <div class="kpi-label">Of Path C failures occurred during Months 4–6 burnout</div>
       </div>
+        </div>
       </section>
 
-      <h2>12-Month Head-to-Head Comparison Across Three Solo Business Paths</h2>
-      <div class="table-wrap">
-        <table>
-          <thead><tr><th>Strategy Path</th><th>10,000-Run Win Share</th><th>Median Ending Net Worth</th><th>Typical Revenue / Traction</th><th>12-Mo Salary Replacement Score</th></tr></thead>
-          <tbody><tr><td>Path C: Custom SMB Automation → Productize (Winner)</td><td>90.2%</td><td>$84,570 (range $51,125–$103,266)</td><td>$2,500/mo service cash flow + $2,000/mo productized (30.6% rate)</td><td>3.0 / 10 (Highest, still steep)</td></tr><tr><td>Path A: Standalone Micro-SaaS Subscription</td><td>5.4%</td><td>$73,310</td><td>~$1,200/mo MRR; market friction 8.0/10</td><td>1.5 / 10</td></tr><tr><td>Path B: Content + Paid Digital Templates</td><td>4.4%</td><td>$69,291</td><td>~$900/mo template sales; cold-start throttled</td><td>1.0 / 10</td></tr></tbody>
-        </table>
-      </div>
+      <section aria-labelledby="sec-charts">
+        <h2 id="sec-charts"><span class="sec-no">03</span>Results in charts</h2>
+        
+      <figure class="chart">
+        <figcaption class="chart-title">Win share across 10,000 simulated 12-month runs</figcaption>
+        
+          <div class="bar-row">
+            <div class="bar-label">Path C: Custom services → product</div>
+            <div class="bar-track"><div class="bar-fill accent" style="width:90.2%"></div></div>
+            <div class="bar-val">90.2%</div>
+          </div>
+          <div class="bar-row">
+            <div class="bar-label">Path A: Micro-SaaS subscription</div>
+            <div class="bar-track"><div class="bar-fill muted" style="width:5.4%"></div></div>
+            <div class="bar-val">5.4%</div>
+          </div>
+          <div class="bar-row">
+            <div class="bar-label">Path B: Paid digital templates</div>
+            <div class="bar-track"><div class="bar-fill muted" style="width:4.4%"></div></div>
+            <div class="bar-val">4.4%</div>
+          </div>
+        <p class="chart-note">Share of runs where each path finished with the best outcome.</p>
+      </figure>
+      <figure class="chart">
+        <figcaption class="chart-title">Median ending net worth after 12 months</figcaption>
+        
+          <div class="bar-row">
+            <div class="bar-label">Path C: Custom services → product</div>
+            <div class="bar-track"><div class="bar-fill accent" style="width:84.6%"></div></div>
+            <div class="bar-val">$84,570</div>
+          </div>
+          <div class="bar-row">
+            <div class="bar-label">Path A: Micro-SaaS subscription</div>
+            <div class="bar-track"><div class="bar-fill muted" style="width:73.3%"></div></div>
+            <div class="bar-val">$73,310</div>
+          </div>
+          <div class="bar-row">
+            <div class="bar-label">Path B: Paid digital templates</div>
+            <div class="bar-track"><div class="bar-fill muted" style="width:69.3%"></div></div>
+            <div class="bar-val">$69,291</div>
+          </div>
+        <p class="chart-note">Includes the $5,000 starting capital and savings from the day job.</p>
+      </figure>
+        <h3>12-Month Head-to-Head Comparison Across Three Solo Business Paths</h3>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Strategy Path</th><th>10,000-Run Win Share</th><th>Median Ending Net Worth</th><th>Typical Revenue / Traction</th><th>12-Mo Salary Replacement Score</th></tr></thead>
+            <tbody><tr><td>Path C: Custom SMB Automation → Productize (Winner)</td><td>90.2%</td><td>$84,570 (range $51,125–$103,266)</td><td>$2,500/mo service cash flow + $2,000/mo productized (30.6% rate)</td><td>3.0 / 10 (Highest, still steep)</td></tr><tr><td>Path A: Standalone Micro-SaaS Subscription</td><td>5.4%</td><td>$73,310</td><td>~$1,200/mo MRR; market friction 8.0/10</td><td>1.5 / 10</td></tr><tr><td>Path B: Content + Paid Digital Templates</td><td>4.4%</td><td>$69,291</td><td>~$900/mo template sales; cold-start throttled</td><td>1.0 / 10</td></tr></tbody>
+          </table>
+        </div>
+      </section>
 
-      <h2>Simulation Setup &amp; Explicit Boundaries</h2>
-      <ul class="clean-list">
-        <li>Founder starting state: $5,000 starting capital, 0 social media followers, 15 spare hours/week while keeping an $80,000/year full-time job (net savings included in ending net worth).</li><li>Market simulation: 200 autonomous AI market actors across 6 negotiation and reaction rounds (skeptical paid buyers, AI clone competitors, local SMB owners, platform distribution algorithms).</li><li>Outcome distribution: 10,000 parallel 12-month Monte Carlo trajectories (random seed 20261124).</li>
-      </ul>
-
-      <h2>Key Mechanisms &amp; Findings</h2>
-      
+      <section aria-labelledby="sec-detail">
+        <h2 id="sec-detail"><span class="sec-no">04</span>How it played out</h2>
+        
       <h3>1. Why Micro-SaaS (5.4%) and Paid Templates (4.4%) Stall on Zero-Follower Cold Starts</h3>
       <p>Public micro-SaaS stories often assume an existing audience. When starting from zero followers, platform algorithms throttle outbound product links and skeptical buyers demand social proof plus refund guarantees before paying.</p><p>Inside the 200-agent market simulation, 44 to 49 out of 55 AI competitor agents chose to ship a cheaper cloned version of a simple Micro-SaaS within 48 hours of launch, compressing margins before a solo founder could build distribution.</p>
       <h3>2. Why Custom SMB Services → Productization Dominates (90.2% Win Share)</h3>
       <p>Across 54 simulated local shop and small-business owners, 50 to 53 stated they did not want another SaaS subscription — they wanted a working booking or workflow automation delivered by Friday.</p><p>Equally important, 51 out of 55 AI clone competitors refused to copy bespoke B2B client delivery because it requires client trust and messy integration. Founders who survived Months 4–6 and productized repeated workflows around Month 10 (30.6% productization rate) added $2,000/month in recurring product revenue, pushing top storyline net worth past $110,380.</p>
       <h3>3. The Real Bottleneck Is Months 4–6 Burnout, Not Coding Speed</h3>
       <p>Path C recorded a 27.4% failure/burnout rate, and 49.2% of those failures clustered between Months 4 and 6 when juggling a full-time job alongside bespoke client work. Avoiding mid-year burnout lifted Path C win probability from 71.6% to 97.2%.</p>
-
-      <h2>Representative Voices from the Multi-Agent Simulation</h2>
-      
+        
       <blockquote>
         <p>&ldquo;I do not want to buy another software subscription. I just need a working booking bot ready before Friday.&rdquo;</p>
         <footer>&mdash; Simulated Local SMB Owner (50–53 of 54 aligned)</footer>
@@ -586,19 +684,21 @@
         <p>&ldquo;If a solo tool gets traction with no moat, we can clone and undercut it in 48 hours. We will not touch bespoke local client delivery.&rdquo;</p>
         <footer>&mdash; Simulated AI Competitor Agent (44–49 of 55 on Micro-SaaS vs. 51 of 55 skipping Services)</footer>
       </blockquote>
-
-      <section class="cta-box" aria-label="Interactive Report">
-        <div>
-          <strong>Inspect the Live Simulation</strong>
-          <p>Explore full agent dialogues, round-by-round timelines, and charts in Loka World Studio (no login required).</p>
-        </div>
-        <a class="lw-btn" href="https://lokaworld.vercel.app/?share=_ZYOZvmEmkrg99Mk79qweluJWhOkhoTm9sjn1EnS54Y#studio?project=proj_c4af4326b885" target="_blank" rel="noopener">Open Interactive Report &rarr;</a>
       </section>
 
-      <h2>Methodology &amp; Scope Disclosure</h2>
-      <p>Simulated in Loka World (proj_c4af4326b885) using 200 autonomous market actors across 6 interactive rounds combined with 10,000 Monte Carlo 12-month runs. Results reflect modeled distributions under explicit starting constraints rather than guaranteed individual financial outcomes.</p>
+      <section aria-labelledby="sec-method">
+        <h2 id="sec-method"><span class="sec-no">05</span>Method &amp; original report</h2>
+        <p>Simulated in Loka World (proj_c4af4326b885) using 200 autonomous market actors across 6 interactive rounds combined with 10,000 Monte Carlo 12-month runs. Results reflect modeled distributions under explicit starting constraints rather than guaranteed individual financial outcomes.</p>
+        <div class="cta-box">
+          <div>
+            <strong>Read the original simulation report</strong>
+            <p>Full agent dialogues, round-by-round timelines, and all charts in Loka World Studio. No login required. Project proj_c4af4326b885.</p>
+          </div>
+          <a class="lw-btn" href="https://lokaworld.vercel.app/?share=_ZYOZvmEmkrg99Mk79qweluJWhOkhoTm9sjn1EnS54Y#studio?project=proj_c4af4326b885" target="_blank" rel="noopener">Open original report &#8599;</a>
+        </div>
+      </section>
 
-      <h2>More Simulation Reports</h2>
+      <h2>More simulation reports</h2>
       <ul class="related-list">
         <li><a href="/research/big-tech-junior-engineer-hiring-freeze-12-month-simulation"><span>If big tech stops hiring junior engineers because of AI, what happens in 12 months?</span><span class="lw-mono">Read &rarr;</span></a></li><li><a href="/research/ai-six-month-skill-reset-career-moat-24-month-simulation"><span>If AI makes your tool skills outdated every 6 months, what happens to your career in 2 years?</span><span class="lw-mono">Read &rarr;</span></a></li>
       </ul>

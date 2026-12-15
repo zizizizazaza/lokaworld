@@ -103,7 +103,59 @@
       }
     ],
     "methodologyNote": "Simulated in Loka World (proj_c4af4326b885) using 200 autonomous market actors across 6 interactive rounds combined with 10,000 Monte Carlo 12-month runs. Results reflect modeled distributions under explicit starting constraints rather than guaranteed individual financial outcomes.",
-    "scale": "200 market actors · 10,000 simulated lives"
+    "scale": "200 market actors · 10,000 simulated lives",
+    "charts": [
+      {
+        "title": "Win share across 10,000 simulated 12-month runs",
+        "note": "Share of runs where each path finished with the best outcome.",
+        "max": 100,
+        "bars": [
+          {
+            "label": "Path C: Custom services → product",
+            "value": 90.2,
+            "display": "90.2%",
+            "tone": "accent"
+          },
+          {
+            "label": "Path A: Micro-SaaS subscription",
+            "value": 5.4,
+            "display": "5.4%",
+            "tone": "muted"
+          },
+          {
+            "label": "Path B: Paid digital templates",
+            "value": 4.4,
+            "display": "4.4%",
+            "tone": "muted"
+          }
+        ]
+      },
+      {
+        "title": "Median ending net worth after 12 months",
+        "note": "Includes the $5,000 starting capital and savings from the day job.",
+        "max": 100000,
+        "bars": [
+          {
+            "label": "Path C: Custom services → product",
+            "value": 84570,
+            "display": "$84,570",
+            "tone": "accent"
+          },
+          {
+            "label": "Path A: Micro-SaaS subscription",
+            "value": 73310,
+            "display": "$73,310",
+            "tone": "muted"
+          },
+          {
+            "label": "Path B: Paid digital templates",
+            "value": 69291,
+            "display": "$69,291",
+            "tone": "muted"
+          }
+        ]
+      }
+    ]
   },
   {
     "slug": "big-tech-junior-engineer-hiring-freeze-12-month-simulation",
@@ -206,7 +258,40 @@
       }
     ],
     "methodologyNote": "Simulated in Loka World (proj_9a9127cd755e) using 203 autonomous industry actors (41% external ecosystem) across 6 negotiation rounds and a 12-month step-by-step state machine. All dollar ranges represent modeled enterprise-cohort aggregates under the 2026 70%–85% AI coding baseline.",
-    "scale": "203 industry actors · 12-month timeline"
+    "scale": "203 industry actors · 12-month timeline",
+    "charts": [
+      {
+        "title": "Where the gross payroll savings went (12 months)",
+        "note": "Bar length uses the midpoint of each modeled range; labels show the full range.",
+        "max": 300,
+        "bars": [
+          {
+            "label": "Gross payroll savings",
+            "value": 292.5,
+            "display": "$182.8M–$402.2M",
+            "tone": "muted"
+          },
+          {
+            "label": "Extra AI tool & compute bills",
+            "value": 202.5,
+            "display": "−$175M–$230M",
+            "tone": "warn"
+          },
+          {
+            "label": "Senior retention raises",
+            "value": 85,
+            "display": "−$60M–$110M",
+            "tone": "warn"
+          },
+          {
+            "label": "Net payroll savings left",
+            "value": 3.75,
+            "display": "$2M–$5.5M",
+            "tone": "accent"
+          }
+        ]
+      }
+    ]
   },
   {
     "slug": "ai-six-month-skill-reset-career-moat-24-month-simulation",
@@ -306,6 +391,58 @@
       }
     ],
     "methodologyNote": "Simulated in Loka World (proj_6d15e710ae44) across 200 autonomous market actors, 3 independent model runs, and 30,000 parallel 24-month trajectories starting from a $90,000 annual salary baseline.",
-    "scale": "200 market actors · 30,000 simulated lives"
+    "scale": "200 market actors · 30,000 simulated lives",
+    "charts": [
+      {
+        "title": "Win share across 30,000 simulated 24-month careers",
+        "note": "Share of runs where each path finished with the best outcome.",
+        "max": 100,
+        "bars": [
+          {
+            "label": "Path B: Domain depth & client trust",
+            "value": 49.0,
+            "display": "49.0%",
+            "tone": "accent"
+          },
+          {
+            "label": "Path C: Physical-world hybrid roles",
+            "value": 41.1,
+            "display": "41.1%",
+            "tone": "accent"
+          },
+          {
+            "label": "Path A: Chasing AI tool tricks",
+            "value": 10.0,
+            "display": "10.0%",
+            "tone": "muted"
+          }
+        ]
+      },
+      {
+        "title": "Chance of being laid off within 24 months",
+        "note": "Lower is better.",
+        "max": 40,
+        "bars": [
+          {
+            "label": "Path A: Chasing AI tool tricks",
+            "value": 34.2,
+            "display": "34.2%",
+            "tone": "warn"
+          },
+          {
+            "label": "Path B: Domain depth & client trust",
+            "value": 16.3,
+            "display": "16.3%",
+            "tone": "muted"
+          },
+          {
+            "label": "Path C: Physical-world hybrid roles",
+            "value": 10.8,
+            "display": "10.8%",
+            "tone": "accent"
+          }
+        ]
+      }
+    ]
   }
 ]

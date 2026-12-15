@@ -349,7 +349,7 @@ const SHARED_CSS = `
 
   .kpi-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+    grid-template-columns: repeat(2, 1fr);
     gap: 1px;
     background: var(--border);
     border: 1px solid var(--border);
@@ -451,6 +451,59 @@ const SHARED_CSS = `
     font-size: 0.95rem;
   }
   .related-list a:hover { color: var(--accent); }
+
+  .src-link {
+    display: inline-block;
+    margin-top: 1.2rem;
+    font-family: var(--font-mono);
+    font-size: 0.72rem;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--ink);
+    text-decoration: none;
+    border-bottom: 1px solid var(--ink);
+    padding-bottom: 2px;
+  }
+  .src-link:hover { color: var(--accent); border-color: var(--accent); }
+  .sec-no {
+    font-family: var(--font-mono);
+    font-size: 0.8rem;
+    color: var(--ink-faint);
+    margin-right: 0.8rem;
+    vertical-align: middle;
+  }
+  .chart {
+    margin: 1.4rem 0 2rem;
+    padding: 1.3rem 1.4rem 1rem;
+    border: 1px solid var(--border);
+    background: var(--paper);
+  }
+  .chart-title {
+    font-family: var(--font-mono);
+    font-size: 0.7rem;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--ink);
+    margin-bottom: 1rem;
+  }
+  .bar-row {
+    display: grid;
+    grid-template-columns: 250px 1fr 120px;
+    gap: 0.9rem;
+    align-items: center;
+    margin-bottom: 0.7rem;
+    font-size: 0.85rem;
+  }
+  .bar-track { height: 12px; background: rgba(16, 17, 22, 0.06); }
+  .bar-fill { height: 100%; background: #9a9aa2; }
+  .bar-fill.accent { background: var(--accent); }
+  .bar-fill.warn { background: var(--warn); }
+  .bar-val { font-family: 'Inter Tight', var(--font-sans); font-weight: 600; text-align: right; }
+  .chart-note { margin: 0.6rem 0 0; font-size: 0.76rem; color: var(--ink-muted); }
+  @media (max-width: 640px) {
+    .bar-row { grid-template-columns: 1fr 90px; }
+    .bar-label { grid-column: 1 / -1; }
+  }
 
   /* Footer — matches .lw-footer dark theme */
   .lw-footer {
@@ -691,6 +744,28 @@ function renderArticlePage(article, allArticles) {
     )
     .join('');
 
+  const chartsHtml = (article.charts || [])
+    .map((c) => {
+      const bars = c.bars
+        .map((b) => {
+          const pct = Math.max(1.5, Math.min(100, (b.value / c.max) * 100));
+          return `
+          <div class="bar-row">
+            <div class="bar-label">${escapeHtml(b.label)}</div>
+            <div class="bar-track"><div class="bar-fill ${escapeHtml(b.tone || 'muted')}" style="width:${pct.toFixed(1)}%"></div></div>
+            <div class="bar-val">${escapeHtml(b.display)}</div>
+          </div>`;
+        })
+        .join('');
+      return `
+      <figure class="chart">
+        <figcaption class="chart-title">${escapeHtml(c.title)}</figcaption>
+        ${bars}
+        <p class="chart-note">${escapeHtml(c.note || '')}</p>
+      </figure>`;
+    })
+    .join('');
+
   const relatedHtml = allArticles
     .filter((a) => a.slug !== article.slug)
     .map(
@@ -725,54 +800,61 @@ function renderArticlePage(article, allArticles) {
       <header class="paper-head">
         <span class="report-tag">${escapeHtml(article.category)}</span>
         <h1 class="lw-display">${escapeHtml(article.title)}</h1>
-        <p class="paper-lead">${escapeHtml(article.lead)}</p>
         <div class="paper-meta">
           <span>Published ${escapeHtml(article.datePublished)}</span>
           <span>Run ${escapeHtml(article.simulationDate)}</span>
-          <span>Project ${escapeHtml(article.projectId)}</span>
+          <span>${escapeHtml(article.scale || '')}</span>
         </div>
+        <a class="src-link" href="${escapeHtml(article.shareUrl)}" target="_blank" rel="noopener">View original simulation report &#8599;</a>
       </header>
 
-      <section class="tldr-box" aria-label="Executive Summary">
-        <h2>Executive Summary</h2>
-        <p>${escapeHtml(article.directAnswer)}</p>
+      <section aria-labelledby="sec-setup">
+        <h2 id="sec-setup"><span class="sec-no">01</span>What we assumed</h2>
+        <p>${escapeHtml(article.lead)}</p>
+        <ul class="clean-list">
+          ${assumptionsHtml}
+        </ul>
       </section>
 
-      <section class="kpi-grid" aria-label="Headline Metrics">
-        ${kpiHtml}
-      </section>
-
-      <h2>${escapeHtml(article.tableTitle)}</h2>
-      <div class="table-wrap">
-        <table>
-          <thead><tr>${tableHeadersHtml}</tr></thead>
-          <tbody>${tableRowsHtml}</tbody>
-        </table>
-      </div>
-
-      <h2>Simulation Setup &amp; Explicit Boundaries</h2>
-      <ul class="clean-list">
-        ${assumptionsHtml}
-      </ul>
-
-      <h2>Key Mechanisms &amp; Findings</h2>
-      ${findingsHtml}
-
-      <h2>Representative Voices from the Multi-Agent Simulation</h2>
-      ${quotesHtml}
-
-      <section class="cta-box" aria-label="Interactive Report">
-        <div>
-          <strong>Inspect the Live Simulation</strong>
-          <p>Explore full agent dialogues, round-by-round timelines, and charts in Loka World Studio (no login required).</p>
+      <section aria-labelledby="sec-answer">
+        <h2 id="sec-answer"><span class="sec-no">02</span>The bottom line</h2>
+        <div class="tldr-box"><p>${escapeHtml(article.directAnswer)}</p></div>
+        <div class="kpi-grid">
+          ${kpiHtml}
         </div>
-        <a class="lw-btn" href="${escapeHtml(article.shareUrl)}" target="_blank" rel="noopener">Open Interactive Report &rarr;</a>
       </section>
 
-      <h2>Methodology &amp; Scope Disclosure</h2>
-      <p>${escapeHtml(article.methodologyNote)}</p>
+      <section aria-labelledby="sec-charts">
+        <h2 id="sec-charts"><span class="sec-no">03</span>Results in charts</h2>
+        ${chartsHtml}
+        <h3>${escapeHtml(article.tableTitle)}</h3>
+        <div class="table-wrap">
+          <table>
+            <thead><tr>${tableHeadersHtml}</tr></thead>
+            <tbody>${tableRowsHtml}</tbody>
+          </table>
+        </div>
+      </section>
 
-      <h2>More Simulation Reports</h2>
+      <section aria-labelledby="sec-detail">
+        <h2 id="sec-detail"><span class="sec-no">04</span>How it played out</h2>
+        ${findingsHtml}
+        ${quotesHtml}
+      </section>
+
+      <section aria-labelledby="sec-method">
+        <h2 id="sec-method"><span class="sec-no">05</span>Method &amp; original report</h2>
+        <p>${escapeHtml(article.methodologyNote)}</p>
+        <div class="cta-box">
+          <div>
+            <strong>Read the original simulation report</strong>
+            <p>Full agent dialogues, round-by-round timelines, and all charts in Loka World Studio. No login required. Project ${escapeHtml(article.projectId)}.</p>
+          </div>
+          <a class="lw-btn" href="${escapeHtml(article.shareUrl)}" target="_blank" rel="noopener">Open original report &#8599;</a>
+        </div>
+      </section>
+
+      <h2>More simulation reports</h2>
       <ul class="related-list">
         ${relatedHtml}
       </ul>
