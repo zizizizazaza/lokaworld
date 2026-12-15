@@ -6,17 +6,33 @@
     "simulationDate": "2026-12-11",
     "projectId": "proj_c4af4326b885",
     "shareUrl": "https://lokaworld.vercel.app/?share=_ZYOZvmEmkrg99Mk79qweluJWhOkhoTm9sjn1EnS54Y#studio?project=proj_c4af4326b885",
-    "title": "One-Person Digital Business 12-Month Simulation: Micro-SaaS vs. Digital Templates vs. Custom Services",
-    "shortTitle": "One-Person Digital Business (12-Month Simulation)",
+    "title": "If you start a one-person business with $5,000, what happens in 12 months?",
+    "shortTitle": "If you start a one-person business with $5,000, what happens in 12 months?",
     "metaDescription": "Loka World simulated 10,000 parallel 12-month paths across 200 AI market actors starting from $5,000, 0 followers, and 15 spare hours/week. Productized SMB services won 90.2% vs. 5.4% for Micro-SaaS and 4.4% for templates.",
     "lead": "Can a regular employee starting with $5,000, zero followers, and 15 spare hours per week build a one-person digital business that replaces an $80,000 salary in 12 months? Loka World ran 10,000 Monte Carlo trajectories across 200 autonomous market actors.",
     "llmsSummary": "10,000-run simulation ($5K, 0 followers, 15 hrs/wk): Custom SMB automation-to-product won 90.2% ($84,570 median net worth) vs. Micro-SaaS 5.4% and templates 4.4%; full $80K salary replacement in 12 months scored at most 3.0/10.",
     "directAnswer": "Starting from $5,000 capital, 0 followers, and 15 spare hours/week alongside an $80,000 day job, Path C (custom SMB automation services productized after Month 10) won 90.2% of 10,000 simulated 12-month runs with a $84,570 median ending net worth. Pure Micro-SaaS won 5.4% ($73,310) due to 48-hour AI cloning, and paid digital templates finished last at 4.4% ($69,291). Even on the strongest path, directly replacing an $80,000 salary within 12 months scored at most 3.0 out of 10.",
     "kpis": [
-      { "value": "90.2%", "label": "Win share for Path C (Custom Services → Product)", "tone": "accent" },
-      { "value": "5.4% / 4.4%", "label": "Win share for Micro-SaaS / Digital Templates", "tone": "warn" },
-      { "value": "3.0 / 10", "label": "Highest 12-month full salary replacement score", "tone": "neutral" },
-      { "value": "49.2%", "label": "Of Path C failures occurred during Months 4–6 burnout", "tone": "neutral" }
+      {
+        "value": "90.2%",
+        "label": "Win share for Path C (Custom Services → Product)",
+        "tone": "accent"
+      },
+      {
+        "value": "5.4% / 4.4%",
+        "label": "Win share for Micro-SaaS / Digital Templates",
+        "tone": "warn"
+      },
+      {
+        "value": "3.0 / 10",
+        "label": "Highest 12-month full salary replacement score",
+        "tone": "neutral"
+      },
+      {
+        "value": "49.2%",
+        "label": "Of Path C failures occurred during Months 4–6 burnout",
+        "tone": "neutral"
+      }
     ],
     "assumptions": [
       "Founder starting state: $5,000 starting capital, 0 social media followers, 15 spare hours/week while keeping an $80,000/year full-time job (net savings included in ending net worth).",
@@ -24,11 +40,35 @@
       "Outcome distribution: 10,000 parallel 12-month Monte Carlo trajectories (random seed 20261124)."
     ],
     "tableTitle": "12-Month Head-to-Head Comparison Across Three Solo Business Paths",
-    "tableHeaders": ["Strategy Path", "10,000-Run Win Share", "Median Ending Net Worth", "Typical Revenue / Traction", "12-Mo Salary Replacement Score"],
+    "tableHeaders": [
+      "Strategy Path",
+      "10,000-Run Win Share",
+      "Median Ending Net Worth",
+      "Typical Revenue / Traction",
+      "12-Mo Salary Replacement Score"
+    ],
     "tableRows": [
-      ["Path C: Custom SMB Automation → Productize (Winner)", "90.2%", "$84,570 (range $51,125–$103,266)", "$2,500/mo service cash flow + $2,000/mo productized (30.6% rate)", "3.0 / 10 (Highest, still steep)"],
-      ["Path A: Standalone Micro-SaaS Subscription", "5.4%", "$73,310", "~$1,200/mo MRR; market friction 8.0/10", "1.5 / 10"],
-      ["Path B: Content + Paid Digital Templates", "4.4%", "$69,291", "~$900/mo template sales; cold-start throttled", "1.0 / 10"]
+      [
+        "Path C: Custom SMB Automation → Productize (Winner)",
+        "90.2%",
+        "$84,570 (range $51,125–$103,266)",
+        "$2,500/mo service cash flow + $2,000/mo productized (30.6% rate)",
+        "3.0 / 10 (Highest, still steep)"
+      ],
+      [
+        "Path A: Standalone Micro-SaaS Subscription",
+        "5.4%",
+        "$73,310",
+        "~$1,200/mo MRR; market friction 8.0/10",
+        "1.5 / 10"
+      ],
+      [
+        "Path B: Content + Paid Digital Templates",
+        "4.4%",
+        "$69,291",
+        "~$900/mo template sales; cold-start throttled",
+        "1.0 / 10"
+      ]
     ],
     "findings": [
       {
@@ -53,10 +93,17 @@
       }
     ],
     "quotes": [
-      { "actor": "Simulated Local SMB Owner (50–53 of 54 aligned)", "text": "I do not want to buy another software subscription. I just need a working booking bot ready before Friday." },
-      { "actor": "Simulated AI Competitor Agent (44–49 of 55 on Micro-SaaS vs. 51 of 55 skipping Services)", "text": "If a solo tool gets traction with no moat, we can clone and undercut it in 48 hours. We will not touch bespoke local client delivery." }
+      {
+        "actor": "Simulated Local SMB Owner (50–53 of 54 aligned)",
+        "text": "I do not want to buy another software subscription. I just need a working booking bot ready before Friday."
+      },
+      {
+        "actor": "Simulated AI Competitor Agent (44–49 of 55 on Micro-SaaS vs. 51 of 55 skipping Services)",
+        "text": "If a solo tool gets traction with no moat, we can clone and undercut it in 48 hours. We will not touch bespoke local client delivery."
+      }
     ],
-    "methodologyNote": "Simulated in Loka World (proj_c4af4326b885) using 200 autonomous market actors across 6 interactive rounds combined with 10,000 Monte Carlo 12-month runs. Results reflect modeled distributions under explicit starting constraints rather than guaranteed individual financial outcomes."
+    "methodologyNote": "Simulated in Loka World (proj_c4af4326b885) using 200 autonomous market actors across 6 interactive rounds combined with 10,000 Monte Carlo 12-month runs. Results reflect modeled distributions under explicit starting constraints rather than guaranteed individual financial outcomes.",
+    "scale": "200 market actors · 10,000 simulated lives"
   },
   {
     "slug": "big-tech-junior-engineer-hiring-freeze-12-month-simulation",
@@ -65,17 +112,33 @@
     "simulationDate": "2026-12-10",
     "projectId": "proj_9a9127cd755e",
     "shareUrl": "https://lokaworld.vercel.app/?share=X3Pmy_LRJS05r0A7SgedPx0_PpiHhwL2IfVenpdpysQ#studio?project=proj_9a9127cd755e",
-    "title": "If Big Tech Freezes 75% of Junior Engineer Hiring Because of AI: A 12-Month Multi-Agent Simulation",
-    "shortTitle": "Big Tech Junior Hiring Freeze (12-Month Simulation)",
+    "title": "If big tech stops hiring junior engineers because of AI, what happens in 12 months?",
+    "shortTitle": "If big tech stops hiring junior engineers because of AI, what happens in 12 months?",
     "metaDescription": "Loka World simulated 203 industry actors over 12 months after major tech companies freeze 75% of junior hiring. AI bills ($175M–$230M) and senior retention raises ($60M–$110M) wipe out 97%+ of gross payroll savings, pushing all-in engineering costs up 21.2%.",
     "lead": "If AI coding tools already handle 70%–85% of routine code and unit tests, and major tech companies freeze 75% of junior software engineer hiring, do they actually save money over the next 12 months? Loka World simulated 203 internal and external industry actors.",
     "llmsSummary": "203-actor 12-month simulation of a 75% big-tech junior hiring freeze: incremental AI bills ($175M–$230M) and senior retention raises ($60M–$110M) wipe out 97%+ of $182.8M–$402.2M gross savings, leaving $2M–$5.5M net while all-in engineering costs rise 21.2%.",
     "directAnswer": "In Loka World's 203-actor 12-month simulation (assuming AI coding tools handle 70%–85% of routine code and tests), freezing 75% of junior hiring creates a brief 3.5% cost dip in Month 2, then reverses sharply. By Month 12, incremental AI tool/compute bills ($175M–$230M) and senior engineer retention raises ($60M–$110M) consume over 97% of the $182.8M–$402.2M in gross payroll savings — leaving just $2M–$5.5M in net payroll savings while all-in engineering costs rise 21.2% and the mid-level talent pipeline shrinks 40.5%.",
     "kpis": [
-      { "value": "97%+", "label": "Of gross payroll savings wiped out by AI bills & senior raises", "tone": "warn" },
-      { "value": "+21.2%", "label": "All-in engineering cost increase by Month 12", "tone": "warn" },
-      { "value": "8,000–15,000", "label": "Displaced juniors hired by AI startups at 15%–40% discount", "tone": "accent" },
-      { "value": "-40.5%", "label": "Shrinkage in the internal mid-level engineering pipeline", "tone": "neutral" }
+      {
+        "value": "97%+",
+        "label": "Of gross payroll savings wiped out by AI bills & senior raises",
+        "tone": "warn"
+      },
+      {
+        "value": "+21.2%",
+        "label": "All-in engineering cost increase by Month 12",
+        "tone": "warn"
+      },
+      {
+        "value": "8,000–15,000",
+        "label": "Displaced juniors hired by AI startups at 15%–40% discount",
+        "tone": "accent"
+      },
+      {
+        "value": "-40.5%",
+        "label": "Shrinkage in the internal mid-level engineering pipeline",
+        "tone": "neutral"
+      }
     ],
     "assumptions": [
       "2026 baseline assumption: AI coding assistants already complete 70%–85% of routine feature implementation and unit tests.",
@@ -83,13 +146,43 @@
       "Simulated ecosystem: 203 industry actors (59% internal: CTOs, CFOs, senior engineers, SREs; 41% external ecosystem: CS graduates, AI-native startup founders, university CS departments) across 6 deep game-theory rounds and a 12-month state machine."
     ],
     "tableTitle": "12-Month Timeline of Second-Order Effects Inside Big Tech & External Ecosystem",
-    "tableHeaders": ["Timeline", "Internal Big Tech Impact", "External Ecosystem Reaction", "Net Financial Direction"],
+    "tableHeaders": [
+      "Timeline",
+      "Internal Big Tech Impact",
+      "External Ecosystem Reaction",
+      "Net Financial Direction"
+    ],
     "tableRows": [
-      ["Month 2 (Paper Honeymoon)", "Gross payroll savings hit books immediately; AI-generated PR volume floods senior review queues.", "Early graduate application pools tighten.", "All-in engineering cost dips -3.5% on paper"],
-      ["Month 4 (External Arbitrage)", "Senior bottlenecks begin slowing release cadence as junior support disappears.", "CS graduate software placement drops from 75%–80% to 55%–70%. AI-native startups hire 8,000–15,000 displaced juniors at a 15%–40% salary discount.", "Hidden review overhead accumulates"],
-      ["Month 6 (Cost Inflection)", "Senior code review workload surges +30%–60%, triggering $15,000–$30,000 retention raises per senior engineer.", "AI-native startups pair discounted juniors + AI tools + senior mentors to ship faster.", "All-in engineering costs cross above baseline"],
-      ["Month 10 (Reliability Drag)", "Review fatigue pushes production incidents up +10%–25%; senior voluntary attrition rises +5 to +12 percentage points.", "University CS undergraduate enrollment drops -8.1%; graduate enrollment falls -14.0%.", "Incident & attrition costs compound"],
-      ["Month 12 (Final Ledger)", "$182.8M–$402.2M gross savings offset by $175M–$230M AI bills and $60M–$110M senior retention raises; mid-level pipeline down 40.5%.", "Displaced junior cohort entrenches inside competing AI-native startups.", "Net payroll savings $2M–$5.5M; all-in cost +21.2%"]
+      [
+        "Month 2 (Paper Honeymoon)",
+        "Gross payroll savings hit books immediately; AI-generated PR volume floods senior review queues.",
+        "Early graduate application pools tighten.",
+        "All-in engineering cost dips -3.5% on paper"
+      ],
+      [
+        "Month 4 (External Arbitrage)",
+        "Senior bottlenecks begin slowing release cadence as junior support disappears.",
+        "CS graduate software placement drops from 75%–80% to 55%–70%. AI-native startups hire 8,000–15,000 displaced juniors at a 15%–40% salary discount.",
+        "Hidden review overhead accumulates"
+      ],
+      [
+        "Month 6 (Cost Inflection)",
+        "Senior code review workload surges +30%–60%, triggering $15,000–$30,000 retention raises per senior engineer.",
+        "AI-native startups pair discounted juniors + AI tools + senior mentors to ship faster.",
+        "All-in engineering costs cross above baseline"
+      ],
+      [
+        "Month 10 (Reliability Drag)",
+        "Review fatigue pushes production incidents up +10%–25%; senior voluntary attrition rises +5 to +12 percentage points.",
+        "University CS undergraduate enrollment drops -8.1%; graduate enrollment falls -14.0%.",
+        "Incident & attrition costs compound"
+      ],
+      [
+        "Month 12 (Final Ledger)",
+        "$182.8M–$402.2M gross savings offset by $175M–$230M AI bills and $60M–$110M senior retention raises; mid-level pipeline down 40.5%.",
+        "Displaced junior cohort entrenches inside competing AI-native startups.",
+        "Net payroll savings $2M–$5.5M; all-in cost +21.2%"
+      ]
     ],
     "findings": [
       {
@@ -107,9 +200,13 @@
       }
     ],
     "quotes": [
-      { "actor": "Simulated Big Tech CFO", "text": "The savings are booked in month one. The real bill lands in months six to twelve, and by then it costs more than before." }
+      {
+        "actor": "Simulated Big Tech CFO",
+        "text": "The savings are booked in month one. The real bill lands in months six to twelve, and by then it costs more than before."
+      }
     ],
-    "methodologyNote": "Simulated in Loka World (proj_9a9127cd755e) using 203 autonomous industry actors (41% external ecosystem) across 6 negotiation rounds and a 12-month step-by-step state machine. All dollar ranges represent modeled enterprise-cohort aggregates under the 2026 70%–85% AI coding baseline."
+    "methodologyNote": "Simulated in Loka World (proj_9a9127cd755e) using 203 autonomous industry actors (41% external ecosystem) across 6 negotiation rounds and a 12-month step-by-step state machine. All dollar ranges represent modeled enterprise-cohort aggregates under the 2026 70%–85% AI coding baseline.",
+    "scale": "203 industry actors · 12-month timeline"
   },
   {
     "slug": "ai-six-month-skill-reset-career-moat-24-month-simulation",
@@ -118,17 +215,33 @@
     "simulationDate": "2026-12-14",
     "projectId": "proj_6d15e710ae44",
     "shareUrl": "https://lokaworld.vercel.app/?share=EEAd1G4g2sjxh-vVXCJtVM3RDIqF67P9QL6_q2Us6IU#studio?project=proj_6d15e710ae44",
-    "title": "If AI Resets Tool & Workflow Skills Every 6 Months: Which Career Path Wins Over 24 Months?",
-    "shortTitle": "6-Month AI Skill Reset: Career Moat (24-Month Simulation)",
+    "title": "If AI makes your tool skills outdated every 6 months, what happens to your career in 2 years?",
+    "shortTitle": "If AI makes your tool skills outdated every 6 months, what happens to your career in 2 years?",
     "metaDescription": "Loka World simulated 30,000 parallel 24-month career paths across 3 models and 200 market actors. Owning client trust won 49.0% ($189,291 median net worth) and physical-world hybrid roles won 41.1% (10.8% layoff risk), while chasing AI tool tricks won just 10.0% (34.2% layoff risk).",
     "lead": "When frontier AI models upgrade roughly every six months and turn yesterday's prompt engineering and custom workflows into one-click defaults, which career path actually earns more and survives layoffs better over the next 24 months?",
     "llmsSummary": "30,000-run 24-month career simulation ($90K starting salary): Client trust & domain ownership won 49.0% ($189,291 median, 16.3% layoff risk); physical-world hybrid roles won 41.1% (10.8% lowest layoff risk); chasing AI tool tricks won only 10.0% (34.2% layoff risk).",
     "directAnswer": "Across 30,000 parallel 24-month lives (3 independent models × 200 market actors, starting from a 30-year-old earning $90,000/year), 90% of winning outcomes went to moats outside the screen. Path B (treating AI like electricity while focusing 80% on domain judgment and client trust) won 49.0% with $189,291 median ending net worth and 16.3% layoff risk. Path C (pivoting to physical-world, high-touch hybrid roles) won 41.1% with the lowest layoff probability at 10.8% (7.0/10 resilience). Path A (spending $3,000/year and 10 hours/week chasing AI tool tricks) finished last at 10.0% win share and a 34.2% layoff probability.",
     "kpis": [
-      { "value": "49.0%", "label": "Win share for Path B (Domain Depth & Client Trust)", "tone": "accent" },
-      { "value": "41.1%", "label": "Win share for Path C (Physical-World Hybrid; 10.8% layoff risk)", "tone": "accent" },
-      { "value": "10.0%", "label": "Win share for Path A (Chasing AI Tool & Prompt Tricks)", "tone": "warn" },
-      { "value": "34.2%", "label": "24-month layoff probability on Path A (highest of all paths)", "tone": "warn" }
+      {
+        "value": "49.0%",
+        "label": "Win share for Path B (Domain Depth & Client Trust)",
+        "tone": "accent"
+      },
+      {
+        "value": "41.1%",
+        "label": "Win share for Path C (Physical-World Hybrid; 10.8% layoff risk)",
+        "tone": "accent"
+      },
+      {
+        "value": "10.0%",
+        "label": "Win share for Path A (Chasing AI Tool & Prompt Tricks)",
+        "tone": "warn"
+      },
+      {
+        "value": "34.2%",
+        "label": "24-month layoff probability on Path A (highest of all paths)",
+        "tone": "warn"
+      }
     ],
     "assumptions": [
       "Worker baseline: Age 30 white-collar professional earning $90,000/year at Month 0.",
@@ -136,11 +249,35 @@
       "Simulation scale: 200 autonomous market actors (hiring managers, recruiters, enterprise CFO buyers, frontier AI model vendors, AI course sellers, competing peers) × 3 independent models × 30,000 parallel 24-month trajectories."
     ],
     "tableTitle": "24-Month Career Strategy Comparison (30,000 Parallel Lives)",
-    "tableHeaders": ["Career Strategy (24 Months)", "30,000-Run Win Share", "Median Ending Net Worth", "24-Month Layoff Probability", "Key Trade-Off"],
+    "tableHeaders": [
+      "Career Strategy (24 Months)",
+      "30,000-Run Win Share",
+      "Median Ending Net Worth",
+      "24-Month Layoff Probability",
+      "Key Trade-Off"
+    ],
     "tableRows": [
-      ["Path B: Core Domain & Client Trust (Winner)", "49.0%", "$189,291", "16.3%", "Uses AI as basic utility; compounds accountable ROI & client ownership"],
-      ["Path C: Physical-World High-Touch Hybrid", "41.1%", "$163,368", "10.8% (Lowest)", "Absorbs -25% transition pay dip, $6,000 retraining & 9-month ramp; 7.0/10 resilience"],
-      ["Path A: Chasing AI Tool & Workflow Mastery", "10.0%", "Lowest (32.0% shortfall rate)", "34.2% (Highest)", "Spends $3,000/yr + 10 hrs/wk; short resume boost erased every 6 months"]
+      [
+        "Path B: Core Domain & Client Trust (Winner)",
+        "49.0%",
+        "$189,291",
+        "16.3%",
+        "Uses AI as basic utility; compounds accountable ROI & client ownership"
+      ],
+      [
+        "Path C: Physical-World High-Touch Hybrid",
+        "41.1%",
+        "$163,368",
+        "10.8% (Lowest)",
+        "Absorbs -25% transition pay dip, $6,000 retraining & 9-month ramp; 7.0/10 resilience"
+      ],
+      [
+        "Path A: Chasing AI Tool & Workflow Mastery",
+        "10.0%",
+        "Lowest (32.0% shortfall rate)",
+        "34.2% (Highest)",
+        "Spends $3,000/yr + 10 hrs/wk; short resume boost erased every 6 months"
+      ]
     ],
     "findings": [
       {
@@ -159,9 +296,16 @@
       }
     ],
     "quotes": [
-      { "actor": "Simulated Enterprise CFO & Hiring Manager", "text": "Resumes stuffed with AI buzzwords get filtered out. What we pay for is verifiable ROI and a named owner willing to sign off on the outcome." },
-      { "actor": "Simulated AI Course Seller", "text": "Every major model release is the best excuse to amplify career urgency and raise course prices." }
+      {
+        "actor": "Simulated Enterprise CFO & Hiring Manager",
+        "text": "Resumes stuffed with AI buzzwords get filtered out. What we pay for is verifiable ROI and a named owner willing to sign off on the outcome."
+      },
+      {
+        "actor": "Simulated AI Course Seller",
+        "text": "Every major model release is the best excuse to amplify career urgency and raise course prices."
+      }
     ],
-    "methodologyNote": "Simulated in Loka World (proj_6d15e710ae44) across 200 autonomous market actors, 3 independent model runs, and 30,000 parallel 24-month trajectories starting from a $90,000 annual salary baseline."
+    "methodologyNote": "Simulated in Loka World (proj_6d15e710ae44) across 200 autonomous market actors, 3 independent model runs, and 30,000 parallel 24-month trajectories starting from a $90,000 annual salary baseline.",
+    "scale": "200 market actors · 30,000 simulated lives"
   }
 ]

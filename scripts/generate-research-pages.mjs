@@ -200,7 +200,7 @@ const SHARED_CSS = `
   .rc {
     display: flex;
     flex-direction: column;
-    min-height: 340px;
+    min-height: 280px;
     padding: 1.6rem 1.6rem 1.3rem;
     background: var(--paper-card);
     border: 1px solid var(--border);
@@ -233,9 +233,11 @@ const SHARED_CSS = `
     margin: 1.1rem 0 0;
     color: var(--ink);
   }
-  .rc-stat {
-    margin-top: auto;
-    padding-top: 1.6rem;
+  .rc-scale {
+    margin: auto 0 0;
+    padding-top: 1.4rem;
+    font-size: 0.82rem;
+    color: var(--ink-muted);
   }
   .rc-val {
     font-family: 'Inter Tight', var(--font-sans);
@@ -577,10 +579,7 @@ function renderIndexPage(articles) {
           <span class="rc-date">${escapeHtml(a.datePublished)}</span>
         </div>
         <h2 class="rc-title">${escapeHtml(a.shortTitle || a.title)}</h2>
-        <div class="rc-stat">
-          <div class="rc-val ${escapeHtml(heroKpi.tone || 'neutral')}">${escapeHtml(heroKpi.value)}</div>
-          <div class="rc-lbl">${escapeHtml(heroKpi.label)}</div>
-        </div>
+        <p class="rc-scale">${escapeHtml(a.scale || '')}</p>
         <div class="rc-foot">
           <span>Read report</span>
           <span class="rc-arrow">&rarr;</span>
