@@ -17,7 +17,7 @@
   <meta property="og:description" content="Loka World simulated 10,000 ten-year lives for a 32-year-old with $42,000 in savings comparing a day job vs. a food franchise or independent shop. Staying employed won 96.8% ($305,000 vs. $168,000 median net worth), while 54.9% of independent shops closed within 3 years." />
   <meta property="og:url" content="https://lokaworld.vercel.app/research/small-business-vs-day-job-10-year-simulation" />
   <meta name="twitter:card" content="summary_large_image" />
-  <script type="application/ld+json">{"@context":"https://schema.org","@type":"Article","headline":"If you start a small business, will you be richer in 10 years than keeping your job?","description":"Loka World simulated 10,000 ten-year lives for a 32-year-old with $42,000 in savings comparing a day job vs. a food franchise or independent shop. Staying employed won 96.8% ($305,000 vs. $168,000 median net worth), while 54.9% of independent shops closed within 3 years.","datePublished":"2026-12-15","dateModified":"2026-12-15","mainEntityOfPage":"https://lokaworld.vercel.app/research/small-business-vs-day-job-10-year-simulation","author":{"@type":"Organization","name":"Loka World Research","url":"https://lokaworld.vercel.app/"},"publisher":{"@type":"Organization","name":"Loka World","url":"https://lokaworld.vercel.app/","description":"AI multi-agent simulation platform for economic, business, and personal career decisions (distinct from lokaworld.app)."}}</script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"Article","headline":"If you start a small business, will you be richer in 10 years than keeping your job?","description":"Loka World simulated 10,000 ten-year lives for a 32-year-old with $42,000 in savings comparing a day job vs. a food franchise or independent shop. Staying employed won 96.8% ($305,000 vs. $168,000 median net worth), while 54.9% of independent shops closed within 3 years.","datePublished":"2026-12-15","dateModified":"2026-12-15","mainEntityOfPage":"https://lokaworld.vercel.app/research/small-business-vs-day-job-10-year-simulation","author":{"@type":"Organization","name":"Loka World Research","url":"https://lokaworld.vercel.app/"},"publisher":{"@type":"Organization","name":"Loka World","url":"https://lokaworld.vercel.app/","description":"AI multi-agent simulation platform for economic, business, and personal career decisions (distinct from lokaworld.app)."}},{"@type":"FAQPage","mainEntity":[{"@type":"Question","name":"Over 10 years, is opening a small food shop or keeping a day job more likely to make you richer?","acceptedAnswer":{"@type":"Answer","text":"Keeping the day job won 96.8% of 10,000 ten-year simulated lives for a 32-year-old with $42,000 in savings, finishing with a $305,000 median net worth versus $168,000 for shop owners — even with a 45.1% layoff risk."}},{"@type":"Question","name":"How often do independent shops and food franchises shut down within 3 years?","acceptedAnswer":{"@type":"Answer","text":"In the 200-actor market simulation, 54.9% of independent food shops and 31.1% of food franchises shut down within 3 years, with franchise owners working up to 84 hours per week (burnout 7.6/10)."}},{"@type":"Question","name":"Can the best independent shop owners still beat average employees?","acceptedAnswer":{"@type":"Answer","text":"Even at the top tail, the odds are steep: the top 10% of independent shop owners finished at $222,000 after 10 years, still below the worst 10% of employees ($239,000)."}}]}]}</script>
   <style>
   :root {
     --paper: #f4f3ef;
@@ -501,6 +501,12 @@
     .bar-label { grid-column: 1 / -1; }
   }
 
+  .faq-list { display: flex; flex-direction: column; }
+  .faq-item { padding: 1.1rem 0; border-bottom: 1px solid var(--border); }
+  .faq-item:last-child { border-bottom: none; }
+  .faq-item h3 { margin: 0 0 0.45rem; font-size: 1rem; font-weight: 600; color: var(--ink); }
+  .faq-item p { margin: 0; font-size: 0.94rem; color: var(--ink-muted); }
+
   /* Footer — matches .lw-footer dark theme */
   .lw-footer {
     background: var(--dark-bg);
@@ -676,8 +682,25 @@
       </blockquote>
       </section>
 
+      <section aria-labelledby="sec-faq">
+        <h2 id="sec-faq"><span class="sec-no">05</span>Frequently asked questions</h2>
+        <div class="faq-list">
+      <div class="faq-item">
+        <h3>Over 10 years, is opening a small food shop or keeping a day job more likely to make you richer?</h3>
+        <p>Keeping the day job won 96.8% of 10,000 ten-year simulated lives for a 32-year-old with $42,000 in savings, finishing with a $305,000 median net worth versus $168,000 for shop owners — even with a 45.1% layoff risk.</p>
+      </div>
+      <div class="faq-item">
+        <h3>How often do independent shops and food franchises shut down within 3 years?</h3>
+        <p>In the 200-actor market simulation, 54.9% of independent food shops and 31.1% of food franchises shut down within 3 years, with franchise owners working up to 84 hours per week (burnout 7.6/10).</p>
+      </div>
+      <div class="faq-item">
+        <h3>Can the best independent shop owners still beat average employees?</h3>
+        <p>Even at the top tail, the odds are steep: the top 10% of independent shop owners finished at $222,000 after 10 years, still below the worst 10% of employees ($239,000).</p>
+      </div></div>
+      </section>
+
       <section aria-labelledby="sec-method">
-        <h2 id="sec-method"><span class="sec-no">05</span>Method &amp; original report</h2>
+        <h2 id="sec-method"><span class="sec-no">06</span>Method &amp; original report</h2>
         <p>Simulated in Loka World (proj_686760f3a88f) using 200 autonomous market actors and 10,000 ten-year Monte Carlo trajectories starting from a $35,000 annual salary and $42,000 in savings. Simulation for analysis only, not financial advice.</p>
         <div class="cta-box">
           <div>

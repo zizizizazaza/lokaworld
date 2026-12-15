@@ -17,7 +17,7 @@
   <meta property="og:description" content="Loka World simulated 200 real-world institutions during a 30-day global cloud AI outage. Hospitals break within hours ($4.8B loss), bank fraud detection drops from 90% to 55%, phishing surges 300%, and total losses reach $25B–$33B vs. under $900M to rehearse manual backups." />
   <meta property="og:url" content="https://lokaworld.vercel.app/research/global-cloud-ai-offline-30-days-simulation" />
   <meta name="twitter:card" content="summary_large_image" />
-  <script type="application/ld+json">{"@context":"https://schema.org","@type":"Article","headline":"If every cloud AI service went offline for 30 days, what happens?","description":"Loka World simulated 200 real-world institutions during a 30-day global cloud AI outage. Hospitals break within hours ($4.8B loss), bank fraud detection drops from 90% to 55%, phishing surges 300%, and total losses reach $25B–$33B vs. under $900M to rehearse manual backups.","datePublished":"2026-12-15","dateModified":"2026-12-15","mainEntityOfPage":"https://lokaworld.vercel.app/research/global-cloud-ai-offline-30-days-simulation","author":{"@type":"Organization","name":"Loka World Research","url":"https://lokaworld.vercel.app/"},"publisher":{"@type":"Organization","name":"Loka World","url":"https://lokaworld.vercel.app/","description":"AI multi-agent simulation platform for economic, business, and personal career decisions (distinct from lokaworld.app)."}}</script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"Article","headline":"If every cloud AI service went offline for 30 days, what happens?","description":"Loka World simulated 200 real-world institutions during a 30-day global cloud AI outage. Hospitals break within hours ($4.8B loss), bank fraud detection drops from 90% to 55%, phishing surges 300%, and total losses reach $25B–$33B vs. under $900M to rehearse manual backups.","datePublished":"2026-12-15","dateModified":"2026-12-15","mainEntityOfPage":"https://lokaworld.vercel.app/research/global-cloud-ai-offline-30-days-simulation","author":{"@type":"Organization","name":"Loka World Research","url":"https://lokaworld.vercel.app/"},"publisher":{"@type":"Organization","name":"Loka World","url":"https://lokaworld.vercel.app/","description":"AI multi-agent simulation platform for economic, business, and personal career decisions (distinct from lokaworld.app)."}},{"@type":"FAQPage","mainEntity":[{"@type":"Question","name":"If global cloud AI goes offline for 30 days, which sector breaks first?","acceptedAnswer":{"@type":"Answer","text":"Hospitals and emergency rooms break within hours. Over 70% of US acute-care hospitals rely on AI scan triage to prioritize critical cases; without it, ER wait times double and healthcare suffers up to $4.8 billion in direct losses — the highest of any sector."}},{"@type":"Question","name":"What happens to banking fraud and cybersecurity when both sides lose AI?","acceptedAnswer":{"@type":"Answer","text":"Bank fraud detection drops from 90% to 55% on Day 1 ($3B–$4B loss) while human reviewers can cover only one-third of volume. By Day 7, phishing surges 300% and breach detection slows 3× to 5× because attackers need no approval committees."}},{"@type":"Question","name":"How much does a 30-day cloud AI outage cost compared to preparing manual backups?","acceptedAnswer":{"@type":"Answer","text":"Total global net output losses reach $25 billion to $33 billion (up to $41 billion in a worst-case scenario), whereas rehearsing manual fallback drills across healthcare, banking, and security costs under $900 million — just 3% to 8% of the damage."}}]}]}</script>
   <style>
   :root {
     --paper: #f4f3ef;
@@ -501,6 +501,12 @@
     .bar-label { grid-column: 1 / -1; }
   }
 
+  .faq-list { display: flex; flex-direction: column; }
+  .faq-item { padding: 1.1rem 0; border-bottom: 1px solid var(--border); }
+  .faq-item:last-child { border-bottom: none; }
+  .faq-item h3 { margin: 0 0 0.45rem; font-size: 1rem; font-weight: 600; color: var(--ink); }
+  .faq-item p { margin: 0; font-size: 0.94rem; color: var(--ink-muted); }
+
   /* Footer — matches .lw-footer dark theme */
   .lw-footer {
     background: var(--dark-bg);
@@ -671,8 +677,25 @@
       </blockquote>
       </section>
 
+      <section aria-labelledby="sec-faq">
+        <h2 id="sec-faq"><span class="sec-no">05</span>Frequently asked questions</h2>
+        <div class="faq-list">
+      <div class="faq-item">
+        <h3>If global cloud AI goes offline for 30 days, which sector breaks first?</h3>
+        <p>Hospitals and emergency rooms break within hours. Over 70% of US acute-care hospitals rely on AI scan triage to prioritize critical cases; without it, ER wait times double and healthcare suffers up to $4.8 billion in direct losses — the highest of any sector.</p>
+      </div>
+      <div class="faq-item">
+        <h3>What happens to banking fraud and cybersecurity when both sides lose AI?</h3>
+        <p>Bank fraud detection drops from 90% to 55% on Day 1 ($3B–$4B loss) while human reviewers can cover only one-third of volume. By Day 7, phishing surges 300% and breach detection slows 3× to 5× because attackers need no approval committees.</p>
+      </div>
+      <div class="faq-item">
+        <h3>How much does a 30-day cloud AI outage cost compared to preparing manual backups?</h3>
+        <p>Total global net output losses reach $25 billion to $33 billion (up to $41 billion in a worst-case scenario), whereas rehearsing manual fallback drills across healthcare, banking, and security costs under $900 million — just 3% to 8% of the damage.</p>
+      </div></div>
+      </section>
+
       <section aria-labelledby="sec-method">
-        <h2 id="sec-method"><span class="sec-no">05</span>Method &amp; original report</h2>
+        <h2 id="sec-method"><span class="sec-no">06</span>Method &amp; original report</h2>
         <p>Simulated in Loka World (proj_83522844d31e) across 200 real-world institutional and frontline actors over 11 rounds, 933 replies, 1,105 decisions, and 400 organizational actions spanning a 30-day outage.</p>
         <div class="cta-box">
           <div>

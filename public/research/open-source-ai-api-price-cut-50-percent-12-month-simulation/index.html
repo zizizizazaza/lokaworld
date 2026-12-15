@@ -17,7 +17,7 @@
   <meta property="og:description" content="Loka World simulated 502 AI industry actors over 12 months after a 50% open-source API price cut. Closed labs stay profitable ($7.2B gross profit), VCs pull back $72B first, and data center builders face $182.4B (76%) capex exposure." />
   <meta property="og:url" content="https://lokaworld.vercel.app/research/open-source-ai-api-price-cut-50-percent-12-month-simulation" />
   <meta name="twitter:card" content="summary_large_image" />
-  <script type="application/ld+json">{"@context":"https://schema.org","@type":"Article","headline":"If open-source AI cuts API prices another 50%, what happens in 12 months?","description":"Loka World simulated 502 AI industry actors over 12 months after a 50% open-source API price cut. Closed labs stay profitable ($7.2B gross profit), VCs pull back $72B first, and data center builders face $182.4B (76%) capex exposure.","datePublished":"2026-12-15","dateModified":"2026-12-15","mainEntityOfPage":"https://lokaworld.vercel.app/research/open-source-ai-api-price-cut-50-percent-12-month-simulation","author":{"@type":"Organization","name":"Loka World Research","url":"https://lokaworld.vercel.app/"},"publisher":{"@type":"Organization","name":"Loka World","url":"https://lokaworld.vercel.app/","description":"AI multi-agent simulation platform for economic, business, and personal career decisions (distinct from lokaworld.app)."}}</script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"Article","headline":"If open-source AI cuts API prices another 50%, what happens in 12 months?","description":"Loka World simulated 502 AI industry actors over 12 months after a 50% open-source API price cut. Closed labs stay profitable ($7.2B gross profit), VCs pull back $72B first, and data center builders face $182.4B (76%) capex exposure.","datePublished":"2026-12-15","dateModified":"2026-12-15","mainEntityOfPage":"https://lokaworld.vercel.app/research/open-source-ai-api-price-cut-50-percent-12-month-simulation","author":{"@type":"Organization","name":"Loka World Research","url":"https://lokaworld.vercel.app/"},"publisher":{"@type":"Organization","name":"Loka World","url":"https://lokaworld.vercel.app/","description":"AI multi-agent simulation platform for economic, business, and personal career decisions (distinct from lokaworld.app)."}},{"@type":"FAQPage","mainEntity":[{"@type":"Question","name":"If open-source AI slashes API prices by another 50%, do closed frontier labs go bankrupt first?","acceptedAnswer":{"@type":"Answer","text":"No. In Loka World’s 502-actor 12-month simulation, inference behaves as a variable cost, so closed frontier labs remain solvent with $14.4 billion in net API revenue and $7.2 billion in gross profit despite narrower margins."}},{"@type":"Question","name":"Who breaks first in an AI API price war?","acceptedAnswer":{"@type":"Answer","text":"Venture capital snaps first in Q1–Q2 (pulling $72 billion, down 30%) because investors have no long-term contract shield. AI app startups hit their gross margin trough in Month 3 (-26.8 points) as customers demand immediate discounts."}},{"@type":"Question","name":"Why do data center and GPU infrastructure builders take the heaviest financial hit?","acceptedAnswer":{"@type":"Answer","text":"A Month 4 token-volume bounce temporarily lifts GPU rental rates and masks the slowdown. By Month 12, cloud AI revenue growth falls 73%, GPU rents drop 24%, and 76% ($182.4 billion) of fixed compute capex faces cancellation or repricing."}}]}]}</script>
   <style>
   :root {
     --paper: #f4f3ef;
@@ -501,6 +501,12 @@
     .bar-label { grid-column: 1 / -1; }
   }
 
+  .faq-list { display: flex; flex-direction: column; }
+  .faq-item { padding: 1.1rem 0; border-bottom: 1px solid var(--border); }
+  .faq-item:last-child { border-bottom: none; }
+  .faq-item h3 { margin: 0 0 0.45rem; font-size: 1rem; font-weight: 600; color: var(--ink); }
+  .faq-item p { margin: 0; font-size: 0.94rem; color: var(--ink-muted); }
+
   /* Footer — matches .lw-footer dark theme */
   .lw-footer {
     background: var(--dark-bg);
@@ -666,8 +672,25 @@
       </blockquote>
       </section>
 
+      <section aria-labelledby="sec-faq">
+        <h2 id="sec-faq"><span class="sec-no">05</span>Frequently asked questions</h2>
+        <div class="faq-list">
+      <div class="faq-item">
+        <h3>If open-source AI slashes API prices by another 50%, do closed frontier labs go bankrupt first?</h3>
+        <p>No. In Loka World’s 502-actor 12-month simulation, inference behaves as a variable cost, so closed frontier labs remain solvent with $14.4 billion in net API revenue and $7.2 billion in gross profit despite narrower margins.</p>
+      </div>
+      <div class="faq-item">
+        <h3>Who breaks first in an AI API price war?</h3>
+        <p>Venture capital snaps first in Q1–Q2 (pulling $72 billion, down 30%) because investors have no long-term contract shield. AI app startups hit their gross margin trough in Month 3 (-26.8 points) as customers demand immediate discounts.</p>
+      </div>
+      <div class="faq-item">
+        <h3>Why do data center and GPU infrastructure builders take the heaviest financial hit?</h3>
+        <p>A Month 4 token-volume bounce temporarily lifts GPU rental rates and masks the slowdown. By Month 12, cloud AI revenue growth falls 73%, GPU rents drop 24%, and 76% ($182.4 billion) of fixed compute capex faces cancellation or repricing.</p>
+      </div></div>
+      </section>
+
       <section aria-labelledby="sec-method">
-        <h2 id="sec-method"><span class="sec-no">05</span>Method &amp; original report</h2>
+        <h2 id="sec-method"><span class="sec-no">06</span>Method &amp; original report</h2>
         <p>Simulated in Loka World (proj_21dc8cb21aac) using 502 independent industry actors across 12 rounds, 272 topics, 1,642 replies, 2,578 decisions, and 400 organizational actions over a 12-month horizon.</p>
         <div class="cta-box">
           <div>

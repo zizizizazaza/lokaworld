@@ -17,7 +17,7 @@
   <meta property="og:description" content="Loka World simulated 20,000 twelve-month AI side hustle paths ($5,000 capital, 0 followers, 12 hrs/wk). AI-assisted freelance client work won 71.6% (+$3,890 median profit), selling AI courses won 24.6% (+$1,712), and AI stock trading won 3.7% (-$1,934 loss)." />
   <meta property="og:url" content="https://lokaworld.vercel.app/research/ai-side-hustle-12-month-simulation" />
   <meta name="twitter:card" content="summary_large_image" />
-  <script type="application/ld+json">{"@context":"https://schema.org","@type":"Article","headline":"If you start an AI side hustle today, what happens in 12 months?","description":"Loka World simulated 20,000 twelve-month AI side hustle paths ($5,000 capital, 0 followers, 12 hrs/wk). AI-assisted freelance client work won 71.6% (+$3,890 median profit), selling AI courses won 24.6% (+$1,712), and AI stock trading won 3.7% (-$1,934 loss).","datePublished":"2026-12-15","dateModified":"2026-12-15","mainEntityOfPage":"https://lokaworld.vercel.app/research/ai-side-hustle-12-month-simulation","author":{"@type":"Organization","name":"Loka World Research","url":"https://lokaworld.vercel.app/"},"publisher":{"@type":"Organization","name":"Loka World","url":"https://lokaworld.vercel.app/","description":"AI multi-agent simulation platform for economic, business, and personal career decisions (distinct from lokaworld.app)."}}</script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"Article","headline":"If you start an AI side hustle today, what happens in 12 months?","description":"Loka World simulated 20,000 twelve-month AI side hustle paths ($5,000 capital, 0 followers, 12 hrs/wk). AI-assisted freelance client work won 71.6% (+$3,890 median profit), selling AI courses won 24.6% (+$1,712), and AI stock trading won 3.7% (-$1,934 loss).","datePublished":"2026-12-15","dateModified":"2026-12-15","mainEntityOfPage":"https://lokaworld.vercel.app/research/ai-side-hustle-12-month-simulation","author":{"@type":"Organization","name":"Loka World Research","url":"https://lokaworld.vercel.app/"},"publisher":{"@type":"Organization","name":"Loka World","url":"https://lokaworld.vercel.app/","description":"AI multi-agent simulation platform for economic, business, and personal career decisions (distinct from lokaworld.app)."}},{"@type":"FAQPage","mainEntity":[{"@type":"Question","name":"Which AI side hustle makes the most money in 12 months starting from zero followers?","acceptedAnswer":{"@type":"Answer","text":"AI-assisted freelance client work (design and coding) won 71.6% of 20,000 simulated 12-month lives, earning a median net profit of +$3,890 (top 10% reached +$7,039) on 12 spare hours per week."}},{"@type":"Question","name":"Why did selling AI courses have a 63.3% failure rate in the simulation?","acceptedAnswer":{"@type":"Answer","text":"Nearly half of runs (49.5%) saw freshly recorded tutorials go outdated after AI model upgrades, and over 70% of skeptical buyers demanded real proof first — causing 55.6% of zero-follower creators to quit early."}},{"@type":"Question","name":"Does AI-assisted retail stock trading work as a side hustle?","acceptedAnswer":{"@type":"Answer","text":"It finished last at a 3.7% win share and a -$1,934 median net loss after fees and emotional exits, with 41.6% halting active trading after drawdowns and logging the highest stress score (6.45/10)."}}]}]}</script>
   <style>
   :root {
     --paper: #f4f3ef;
@@ -501,6 +501,12 @@
     .bar-label { grid-column: 1 / -1; }
   }
 
+  .faq-list { display: flex; flex-direction: column; }
+  .faq-item { padding: 1.1rem 0; border-bottom: 1px solid var(--border); }
+  .faq-item:last-child { border-bottom: none; }
+  .faq-item h3 { margin: 0 0 0.45rem; font-size: 1rem; font-weight: 600; color: var(--ink); }
+  .faq-item p { margin: 0; font-size: 0.94rem; color: var(--ink-muted); }
+
   /* Footer — matches .lw-footer dark theme */
   .lw-footer {
     background: var(--dark-bg);
@@ -669,8 +675,25 @@
       </blockquote>
       </section>
 
+      <section aria-labelledby="sec-faq">
+        <h2 id="sec-faq"><span class="sec-no">05</span>Frequently asked questions</h2>
+        <div class="faq-list">
+      <div class="faq-item">
+        <h3>Which AI side hustle makes the most money in 12 months starting from zero followers?</h3>
+        <p>AI-assisted freelance client work (design and coding) won 71.6% of 20,000 simulated 12-month lives, earning a median net profit of +$3,890 (top 10% reached +$7,039) on 12 spare hours per week.</p>
+      </div>
+      <div class="faq-item">
+        <h3>Why did selling AI courses have a 63.3% failure rate in the simulation?</h3>
+        <p>Nearly half of runs (49.5%) saw freshly recorded tutorials go outdated after AI model upgrades, and over 70% of skeptical buyers demanded real proof first — causing 55.6% of zero-follower creators to quit early.</p>
+      </div>
+      <div class="faq-item">
+        <h3>Does AI-assisted retail stock trading work as a side hustle?</h3>
+        <p>It finished last at a 3.7% win share and a -$1,934 median net loss after fees and emotional exits, with 41.6% halting active trading after drawdowns and logging the highest stress score (6.45/10).</p>
+      </div></div>
+      </section>
+
       <section aria-labelledby="sec-method">
-        <h2 id="sec-method"><span class="sec-no">05</span>Method &amp; original report</h2>
+        <h2 id="sec-method"><span class="sec-no">06</span>Method &amp; original report</h2>
         <p>Simulated in Loka World (proj_a085b39535d8) across 200 autonomous market actors and 20,000 twelve-month parallel lives (2 independent models agreed). Simulation for educational analysis, not financial advice.</p>
         <div class="cta-box">
           <div>

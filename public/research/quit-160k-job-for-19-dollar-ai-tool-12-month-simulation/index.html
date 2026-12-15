@@ -17,7 +17,7 @@
   <meta property="og:description" content="Loka World simulated 20,000 twelve-month paths for a 0-follower developer quitting a $160K job ($50K savings, $4K/mo burn) to build a $19/mo AI app full-time. Median Year-1 revenue was $5,232, ending MRR $1,154/mo, and only 11.8% reached $4K/mo breakeven." />
   <meta property="og:url" content="https://lokaworld.vercel.app/research/quit-160k-job-for-19-dollar-ai-tool-12-month-simulation" />
   <meta name="twitter:card" content="summary_large_image" />
-  <script type="application/ld+json">{"@context":"https://schema.org","@type":"Article","headline":"If you quit a $160K job to build a $19/month AI tool, what happens in 12 months?","description":"Loka World simulated 20,000 twelve-month paths for a 0-follower developer quitting a $160K job ($50K savings, $4K/mo burn) to build a $19/mo AI app full-time. Median Year-1 revenue was $5,232, ending MRR $1,154/mo, and only 11.8% reached $4K/mo breakeven.","datePublished":"2026-12-15","dateModified":"2026-12-15","mainEntityOfPage":"https://lokaworld.vercel.app/research/quit-160k-job-for-19-dollar-ai-tool-12-month-simulation","author":{"@type":"Organization","name":"Loka World Research","url":"https://lokaworld.vercel.app/"},"publisher":{"@type":"Organization","name":"Loka World","url":"https://lokaworld.vercel.app/","description":"AI multi-agent simulation platform for economic, business, and personal career decisions (distinct from lokaworld.app)."}}</script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"Article","headline":"If you quit a $160K job to build a $19/month AI tool, what happens in 12 months?","description":"Loka World simulated 20,000 twelve-month paths for a 0-follower developer quitting a $160K job ($50K savings, $4K/mo burn) to build a $19/mo AI app full-time. Median Year-1 revenue was $5,232, ending MRR $1,154/mo, and only 11.8% reached $4K/mo breakeven.","datePublished":"2026-12-15","dateModified":"2026-12-15","mainEntityOfPage":"https://lokaworld.vercel.app/research/quit-160k-job-for-19-dollar-ai-tool-12-month-simulation","author":{"@type":"Organization","name":"Loka World Research","url":"https://lokaworld.vercel.app/"},"publisher":{"@type":"Organization","name":"Loka World","url":"https://lokaworld.vercel.app/","description":"AI multi-agent simulation platform for economic, business, and personal career decisions (distinct from lokaworld.app)."}},{"@type":"FAQPage","mainEntity":[{"@type":"Question","name":"How much does a 0-follower developer actually make in Year 1 after quitting a $160K job for a $19/month AI app?","acceptedAnswer":{"@type":"Answer","text":"Across 20,000 simulated 12-month paths ($50K savings, $4K/month burn, $0 ad budget), median cumulative Year-1 revenue was $5,232 (10th–90th: $1,620–$14,391) and ending MRR was $1,154/month (~61 paying users)."}},{"@type":"Question","name":"What percentage of full-time indie developers hit $4,000/month breakeven in Year 1?","acceptedAnswer":{"@type":"Answer","text":"Only 11.8% of simulated paths reached $4,000/month breakeven within 12 months, because $19/month pricing requires over 210 paying subscribers from zero-follower organic distribution."}},{"@type":"Question","name":"How much savings is left after 12 months compared to keeping the $160K job?","acceptedAnswer":{"@type":"Answer","text":"Quitting burned the $50,000 cushion down to a median of $8,234 (worst 10%: $4,470) with a 6.9/10 burnout score, whereas staying employed grew median savings to $165,683 (finishing ahead in 93.0% of runs)."}}]}]}</script>
   <style>
   :root {
     --paper: #f4f3ef;
@@ -501,6 +501,12 @@
     .bar-label { grid-column: 1 / -1; }
   }
 
+  .faq-list { display: flex; flex-direction: column; }
+  .faq-item { padding: 1.1rem 0; border-bottom: 1px solid var(--border); }
+  .faq-item:last-child { border-bottom: none; }
+  .faq-item h3 { margin: 0 0 0.45rem; font-size: 1rem; font-weight: 600; color: var(--ink); }
+  .faq-item p { margin: 0; font-size: 0.94rem; color: var(--ink-muted); }
+
   /* Footer — matches .lw-footer dark theme */
   .lw-footer {
     background: var(--dark-bg);
@@ -666,8 +672,25 @@
       </blockquote>
       </section>
 
+      <section aria-labelledby="sec-faq">
+        <h2 id="sec-faq"><span class="sec-no">05</span>Frequently asked questions</h2>
+        <div class="faq-list">
+      <div class="faq-item">
+        <h3>How much does a 0-follower developer actually make in Year 1 after quitting a $160K job for a $19/month AI app?</h3>
+        <p>Across 20,000 simulated 12-month paths ($50K savings, $4K/month burn, $0 ad budget), median cumulative Year-1 revenue was $5,232 (10th–90th: $1,620–$14,391) and ending MRR was $1,154/month (~61 paying users).</p>
+      </div>
+      <div class="faq-item">
+        <h3>What percentage of full-time indie developers hit $4,000/month breakeven in Year 1?</h3>
+        <p>Only 11.8% of simulated paths reached $4,000/month breakeven within 12 months, because $19/month pricing requires over 210 paying subscribers from zero-follower organic distribution.</p>
+      </div>
+      <div class="faq-item">
+        <h3>How much savings is left after 12 months compared to keeping the $160K job?</h3>
+        <p>Quitting burned the $50,000 cushion down to a median of $8,234 (worst 10%: $4,470) with a 6.9/10 burnout score, whereas staying employed grew median savings to $165,683 (finishing ahead in 93.0% of runs).</p>
+      </div></div>
+      </section>
+
       <section aria-labelledby="sec-method">
-        <h2 id="sec-method"><span class="sec-no">05</span>Method &amp; original report</h2>
+        <h2 id="sec-method"><span class="sec-no">06</span>Method &amp; original report</h2>
         <p>Simulated in Loka World (proj_128932d5cc00) across 200 behavioral agents and 20,000 twelve-month paths (both models agreed). Simulation, not a prediction or financial advice.</p>
         <div class="cta-box">
           <div>

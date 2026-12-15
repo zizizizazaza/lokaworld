@@ -17,7 +17,7 @@
   <meta property="og:description" content="Loka World simulated 30,000 six-month paths comparing a $10,000 weekend vibe-coded AI trading bot vs. buying an S&amp;P 500 ETF (VOO). Only 19.6% beat the S&amp;P 500, median balance fell to $9,009 vs. $10,299, and the worst 10% crashed to $3,092 (-69.1%)." />
   <meta property="og:url" content="https://lokaworld.vercel.app/research/vibe-coded-ai-trading-bot-6-month-simulation" />
   <meta name="twitter:card" content="summary_large_image" />
-  <script type="application/ld+json">{"@context":"https://schema.org","@type":"Article","headline":"If you put $10,000 into a weekend-coded AI trading bot, what happens in 6 months vs. the S&P 500?","description":"Loka World simulated 30,000 six-month paths comparing a $10,000 weekend vibe-coded AI trading bot vs. buying an S&P 500 ETF (VOO). Only 19.6% beat the S&P 500, median balance fell to $9,009 vs. $10,299, and the worst 10% crashed to $3,092 (-69.1%).","datePublished":"2026-12-15","dateModified":"2026-12-15","mainEntityOfPage":"https://lokaworld.vercel.app/research/vibe-coded-ai-trading-bot-6-month-simulation","author":{"@type":"Organization","name":"Loka World Research","url":"https://lokaworld.vercel.app/"},"publisher":{"@type":"Organization","name":"Loka World","url":"https://lokaworld.vercel.app/","description":"AI multi-agent simulation platform for economic, business, and personal career decisions (distinct from lokaworld.app)."}}</script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"Article","headline":"If you put $10,000 into a weekend-coded AI trading bot, what happens in 6 months vs. the S&P 500?","description":"Loka World simulated 30,000 six-month paths comparing a $10,000 weekend vibe-coded AI trading bot vs. buying an S&P 500 ETF (VOO). Only 19.6% beat the S&P 500, median balance fell to $9,009 vs. $10,299, and the worst 10% crashed to $3,092 (-69.1%).","datePublished":"2026-12-15","dateModified":"2026-12-15","mainEntityOfPage":"https://lokaworld.vercel.app/research/vibe-coded-ai-trading-bot-6-month-simulation","author":{"@type":"Organization","name":"Loka World Research","url":"https://lokaworld.vercel.app/"},"publisher":{"@type":"Organization","name":"Loka World","url":"https://lokaworld.vercel.app/","description":"AI multi-agent simulation platform for economic, business, and personal career decisions (distinct from lokaworld.app)."}},{"@type":"FAQPage","mainEntity":[{"@type":"Question","name":"Can a weekend vibe-coded AI trading bot beat the S&P 500 over 6 months?","acceptedAnswer":{"@type":"Answer","text":"Only 19.6% of the time. Across 30,000 simulated 6-month paths with $10,000 live (all 3 models agreed), a passive S&P 500 ETF (VOO) won 74.8% of the time with a $10,299 median balance versus $9,009 for the bot."}},{"@type":"Question","name":"What is the biggest risk of running an AI-coded trading bot on live money?","acceptedAnswer":{"@type":"Answer","text":"Plausible-looking bugs and overfit backtests combined with human panic: 56.8% of bot runs suffered a >20% drawdown or bug/overfitting loss (34.6% from pure bugs/overfitting), and the worst 10% crashed to $3,092 (-69.1%)."}},{"@type":"Question","name":"How much stress does running a live retail trading bot create?","acceptedAnswer":{"@type":"Answer","text":"Median stress reached 7.7 out of 10 compared to 2.5 out of 10 for passive VOO, and 45.3% of traders panicked on red days and pulled the plug mid-run."}}]}]}</script>
   <style>
   :root {
     --paper: #f4f3ef;
@@ -501,6 +501,12 @@
     .bar-label { grid-column: 1 / -1; }
   }
 
+  .faq-list { display: flex; flex-direction: column; }
+  .faq-item { padding: 1.1rem 0; border-bottom: 1px solid var(--border); }
+  .faq-item:last-child { border-bottom: none; }
+  .faq-item h3 { margin: 0 0 0.45rem; font-size: 1rem; font-weight: 600; color: var(--ink); }
+  .faq-item p { margin: 0; font-size: 0.94rem; color: var(--ink-muted); }
+
   /* Footer — matches .lw-footer dark theme */
   .lw-footer {
     background: var(--dark-bg);
@@ -670,8 +676,25 @@
       </blockquote>
       </section>
 
+      <section aria-labelledby="sec-faq">
+        <h2 id="sec-faq"><span class="sec-no">05</span>Frequently asked questions</h2>
+        <div class="faq-list">
+      <div class="faq-item">
+        <h3>Can a weekend vibe-coded AI trading bot beat the S&amp;P 500 over 6 months?</h3>
+        <p>Only 19.6% of the time. Across 30,000 simulated 6-month paths with $10,000 live (all 3 models agreed), a passive S&amp;P 500 ETF (VOO) won 74.8% of the time with a $10,299 median balance versus $9,009 for the bot.</p>
+      </div>
+      <div class="faq-item">
+        <h3>What is the biggest risk of running an AI-coded trading bot on live money?</h3>
+        <p>Plausible-looking bugs and overfit backtests combined with human panic: 56.8% of bot runs suffered a &gt;20% drawdown or bug/overfitting loss (34.6% from pure bugs/overfitting), and the worst 10% crashed to $3,092 (-69.1%).</p>
+      </div>
+      <div class="faq-item">
+        <h3>How much stress does running a live retail trading bot create?</h3>
+        <p>Median stress reached 7.7 out of 10 compared to 2.5 out of 10 for passive VOO, and 45.3% of traders panicked on red days and pulled the plug mid-run.</p>
+      </div></div>
+      </section>
+
       <section aria-labelledby="sec-method">
-        <h2 id="sec-method"><span class="sec-no">05</span>Method &amp; original report</h2>
+        <h2 id="sec-method"><span class="sec-no">06</span>Method &amp; original report</h2>
         <p>Simulated in Loka World (proj_a45058cebffc) using 200 behavioral actors and 30,000 six-month paths across 3 models (all 3 agreed). Simulation only — not financial advice.</p>
         <div class="cta-box">
           <div>

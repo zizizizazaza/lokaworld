@@ -17,7 +17,7 @@
   <meta property="og:description" content="Loka World simulated 10,000 parallel 12-month paths across 200 AI market actors starting from $5,000, 0 followers, and 15 spare hours/week. Productized SMB services won 90.2% vs. 5.4% for Micro-SaaS and 4.4% for templates." />
   <meta property="og:url" content="https://lokaworld.vercel.app/research/one-person-business-12-month-simulation" />
   <meta name="twitter:card" content="summary_large_image" />
-  <script type="application/ld+json">{"@context":"https://schema.org","@type":"Article","headline":"If you start a one-person business with $5,000, what happens in 12 months?","description":"Loka World simulated 10,000 parallel 12-month paths across 200 AI market actors starting from $5,000, 0 followers, and 15 spare hours/week. Productized SMB services won 90.2% vs. 5.4% for Micro-SaaS and 4.4% for templates.","datePublished":"2026-12-15","dateModified":"2026-12-15","mainEntityOfPage":"https://lokaworld.vercel.app/research/one-person-business-12-month-simulation","author":{"@type":"Organization","name":"Loka World Research","url":"https://lokaworld.vercel.app/"},"publisher":{"@type":"Organization","name":"Loka World","url":"https://lokaworld.vercel.app/","description":"AI multi-agent simulation platform for economic, business, and personal career decisions (distinct from lokaworld.app)."}}</script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"Article","headline":"If you start a one-person business with $5,000, what happens in 12 months?","description":"Loka World simulated 10,000 parallel 12-month paths across 200 AI market actors starting from $5,000, 0 followers, and 15 spare hours/week. Productized SMB services won 90.2% vs. 5.4% for Micro-SaaS and 4.4% for templates.","datePublished":"2026-12-15","dateModified":"2026-12-15","mainEntityOfPage":"https://lokaworld.vercel.app/research/one-person-business-12-month-simulation","author":{"@type":"Organization","name":"Loka World Research","url":"https://lokaworld.vercel.app/"},"publisher":{"@type":"Organization","name":"Loka World","url":"https://lokaworld.vercel.app/","description":"AI multi-agent simulation platform for economic, business, and personal career decisions (distinct from lokaworld.app)."}},{"@type":"FAQPage","mainEntity":[{"@type":"Question","name":"Can a one-person digital business replace an $80,000 salary in 12 months starting from zero followers?","acceptedAnswer":{"@type":"Answer","text":"Rarely within 12 months. Across 10,000 simulated lives starting from $5,000, 0 followers, and 15 spare hours/week, even the strongest path (productized SMB services) scored at most 3.0 out of 10 on full $80,000 salary replacement within Year 1."}},{"@type":"Question","name":"Is Micro-SaaS or custom SMB automation better for a solo founder starting with $5,000?","acceptedAnswer":{"@type":"Answer","text":"Custom SMB automation services that later productize won 90.2% of 10,000 runs ($84,570 median ending net worth), compared to 5.4% for standalone Micro-SaaS ($73,310) and 4.4% for paid digital templates ($69,291)."}},{"@type":"Question","name":"Why did standalone Micro-SaaS lose so often in the simulation?","acceptedAnswer":{"@type":"Answer","text":"Two bottlenecks combined: platform algorithms throttled zero-follower product links, and 44 to 49 out of 55 simulated AI competitors cloned and undercut simple Micro-SaaS tools within 48 hours — whereas 51 of 55 refused to copy bespoke client services."}}]}]}</script>
   <style>
   :root {
     --paper: #f4f3ef;
@@ -501,6 +501,12 @@
     .bar-label { grid-column: 1 / -1; }
   }
 
+  .faq-list { display: flex; flex-direction: column; }
+  .faq-item { padding: 1.1rem 0; border-bottom: 1px solid var(--border); }
+  .faq-item:last-child { border-bottom: none; }
+  .faq-item h3 { margin: 0 0 0.45rem; font-size: 1rem; font-weight: 600; color: var(--ink); }
+  .faq-item p { margin: 0; font-size: 0.94rem; color: var(--ink-muted); }
+
   /* Footer — matches .lw-footer dark theme */
   .lw-footer {
     background: var(--dark-bg);
@@ -687,8 +693,25 @@
       </blockquote>
       </section>
 
+      <section aria-labelledby="sec-faq">
+        <h2 id="sec-faq"><span class="sec-no">05</span>Frequently asked questions</h2>
+        <div class="faq-list">
+      <div class="faq-item">
+        <h3>Can a one-person digital business replace an $80,000 salary in 12 months starting from zero followers?</h3>
+        <p>Rarely within 12 months. Across 10,000 simulated lives starting from $5,000, 0 followers, and 15 spare hours/week, even the strongest path (productized SMB services) scored at most 3.0 out of 10 on full $80,000 salary replacement within Year 1.</p>
+      </div>
+      <div class="faq-item">
+        <h3>Is Micro-SaaS or custom SMB automation better for a solo founder starting with $5,000?</h3>
+        <p>Custom SMB automation services that later productize won 90.2% of 10,000 runs ($84,570 median ending net worth), compared to 5.4% for standalone Micro-SaaS ($73,310) and 4.4% for paid digital templates ($69,291).</p>
+      </div>
+      <div class="faq-item">
+        <h3>Why did standalone Micro-SaaS lose so often in the simulation?</h3>
+        <p>Two bottlenecks combined: platform algorithms throttled zero-follower product links, and 44 to 49 out of 55 simulated AI competitors cloned and undercut simple Micro-SaaS tools within 48 hours — whereas 51 of 55 refused to copy bespoke client services.</p>
+      </div></div>
+      </section>
+
       <section aria-labelledby="sec-method">
-        <h2 id="sec-method"><span class="sec-no">05</span>Method &amp; original report</h2>
+        <h2 id="sec-method"><span class="sec-no">06</span>Method &amp; original report</h2>
         <p>Simulated in Loka World (proj_c4af4326b885) using 200 autonomous market actors across 6 interactive rounds combined with 10,000 Monte Carlo 12-month runs. Results reflect modeled distributions under explicit starting constraints rather than guaranteed individual financial outcomes.</p>
         <div class="cta-box">
           <div>

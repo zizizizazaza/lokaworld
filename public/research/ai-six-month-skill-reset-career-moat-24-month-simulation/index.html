@@ -17,7 +17,7 @@
   <meta property="og:description" content="Loka World simulated 30,000 parallel 24-month career paths across 3 models and 200 market actors. Owning client trust won 49.0% ($189,291 median net worth) and physical-world hybrid roles won 41.1% (10.8% layoff risk), while chasing AI tool tricks won just 10.0% (34.2% layoff risk)." />
   <meta property="og:url" content="https://lokaworld.vercel.app/research/ai-six-month-skill-reset-career-moat-24-month-simulation" />
   <meta name="twitter:card" content="summary_large_image" />
-  <script type="application/ld+json">{"@context":"https://schema.org","@type":"Article","headline":"If AI makes your tool skills outdated every 6 months, what happens to your career in 2 years?","description":"Loka World simulated 30,000 parallel 24-month career paths across 3 models and 200 market actors. Owning client trust won 49.0% ($189,291 median net worth) and physical-world hybrid roles won 41.1% (10.8% layoff risk), while chasing AI tool tricks won just 10.0% (34.2% layoff risk).","datePublished":"2026-12-15","dateModified":"2026-12-15","mainEntityOfPage":"https://lokaworld.vercel.app/research/ai-six-month-skill-reset-career-moat-24-month-simulation","author":{"@type":"Organization","name":"Loka World Research","url":"https://lokaworld.vercel.app/"},"publisher":{"@type":"Organization","name":"Loka World","url":"https://lokaworld.vercel.app/","description":"AI multi-agent simulation platform for economic, business, and personal career decisions (distinct from lokaworld.app)."}}</script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"Article","headline":"If AI makes your tool skills outdated every 6 months, what happens to your career in 2 years?","description":"Loka World simulated 30,000 parallel 24-month career paths across 3 models and 200 market actors. Owning client trust won 49.0% ($189,291 median net worth) and physical-world hybrid roles won 41.1% (10.8% layoff risk), while chasing AI tool tricks won just 10.0% (34.2% layoff risk).","datePublished":"2026-12-15","dateModified":"2026-12-15","mainEntityOfPage":"https://lokaworld.vercel.app/research/ai-six-month-skill-reset-career-moat-24-month-simulation","author":{"@type":"Organization","name":"Loka World Research","url":"https://lokaworld.vercel.app/"},"publisher":{"@type":"Organization","name":"Loka World","url":"https://lokaworld.vercel.app/","description":"AI multi-agent simulation platform for economic, business, and personal career decisions (distinct from lokaworld.app)."}},{"@type":"FAQPage","mainEntity":[{"@type":"Question","name":"Is learning AI prompt engineering and tool workflows a durable career moat?","acceptedAnswer":{"@type":"Answer","text":"Not on its own. In 30,000 simulated 24-month careers where frontier models absorb popular workflows every 6 months, spending $3,000/year and 10 hours/week chasing AI tool tricks won only 10.0% of runs and carried a 34.2% layoff probability."}},{"@type":"Question","name":"Which career strategy earned the most over 24 months in the simulation?","acceptedAnswer":{"@type":"Answer","text":"Treating AI as a basic utility while focusing 80% of energy on core domain judgment and client trust (Path B) won 49.0% of 30,000 runs, reaching $189,291 median ending net worth and cutting layoff risk in half to 16.3%."}},{"@type":"Question","name":"Which career path had the lowest layoff risk over 2 years?","acceptedAnswer":{"@type":"Answer","text":"Pivoting to physical-world, high-touch hybrid roles (Path C) delivered the lowest 24-month layoff probability at 10.8% (one-third of Path A) and the highest resilience score (7.0/10), winning 41.1% of runs despite an upfront 25% pay dip and 9-month ramp."}}]}]}</script>
   <style>
   :root {
     --paper: #f4f3ef;
@@ -501,6 +501,12 @@
     .bar-label { grid-column: 1 / -1; }
   }
 
+  .faq-list { display: flex; flex-direction: column; }
+  .faq-item { padding: 1.1rem 0; border-bottom: 1px solid var(--border); }
+  .faq-item:last-child { border-bottom: none; }
+  .faq-item h3 { margin: 0 0 0.45rem; font-size: 1rem; font-weight: 600; color: var(--ink); }
+  .faq-item p { margin: 0; font-size: 0.94rem; color: var(--ink-muted); }
+
   /* Footer — matches .lw-footer dark theme */
   .lw-footer {
     background: var(--dark-bg);
@@ -685,8 +691,25 @@
       </blockquote>
       </section>
 
+      <section aria-labelledby="sec-faq">
+        <h2 id="sec-faq"><span class="sec-no">05</span>Frequently asked questions</h2>
+        <div class="faq-list">
+      <div class="faq-item">
+        <h3>Is learning AI prompt engineering and tool workflows a durable career moat?</h3>
+        <p>Not on its own. In 30,000 simulated 24-month careers where frontier models absorb popular workflows every 6 months, spending $3,000/year and 10 hours/week chasing AI tool tricks won only 10.0% of runs and carried a 34.2% layoff probability.</p>
+      </div>
+      <div class="faq-item">
+        <h3>Which career strategy earned the most over 24 months in the simulation?</h3>
+        <p>Treating AI as a basic utility while focusing 80% of energy on core domain judgment and client trust (Path B) won 49.0% of 30,000 runs, reaching $189,291 median ending net worth and cutting layoff risk in half to 16.3%.</p>
+      </div>
+      <div class="faq-item">
+        <h3>Which career path had the lowest layoff risk over 2 years?</h3>
+        <p>Pivoting to physical-world, high-touch hybrid roles (Path C) delivered the lowest 24-month layoff probability at 10.8% (one-third of Path A) and the highest resilience score (7.0/10), winning 41.1% of runs despite an upfront 25% pay dip and 9-month ramp.</p>
+      </div></div>
+      </section>
+
       <section aria-labelledby="sec-method">
-        <h2 id="sec-method"><span class="sec-no">05</span>Method &amp; original report</h2>
+        <h2 id="sec-method"><span class="sec-no">06</span>Method &amp; original report</h2>
         <p>Simulated in Loka World (proj_6d15e710ae44) across 200 autonomous market actors, 3 independent model runs, and 30,000 parallel 24-month trajectories starting from a $90,000 annual salary baseline.</p>
         <div class="cta-box">
           <div>

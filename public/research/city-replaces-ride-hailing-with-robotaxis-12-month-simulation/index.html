@@ -17,7 +17,7 @@
   <meta property="og:description" content="Loka World simulated a 5-million-person city replacing 60,000 ride-hailing drivers with 50%-cheaper robotaxis overnight. Riders save $1.07B/yr, but food delivery pay falls 8%–18%, downtown parking loses half its occupancy, and 55%–70% of drivers still have not recovered their income at Month 12." />
   <meta property="og:url" content="https://lokaworld.vercel.app/research/city-replaces-ride-hailing-with-robotaxis-12-month-simulation" />
   <meta name="twitter:card" content="summary_large_image" />
-  <script type="application/ld+json">{"@context":"https://schema.org","@type":"Article","headline":"If a major city replaces all ride-hailing with robotaxis overnight, what happens in 12 months?","description":"Loka World simulated a 5-million-person city replacing 60,000 ride-hailing drivers with 50%-cheaper robotaxis overnight. Riders save $1.07B/yr, but food delivery pay falls 8%–18%, downtown parking loses half its occupancy, and 55%–70% of drivers still have not recovered their income at Month 12.","datePublished":"2026-12-15","dateModified":"2026-12-15","mainEntityOfPage":"https://lokaworld.vercel.app/research/city-replaces-ride-hailing-with-robotaxis-12-month-simulation","author":{"@type":"Organization","name":"Loka World Research","url":"https://lokaworld.vercel.app/"},"publisher":{"@type":"Organization","name":"Loka World","url":"https://lokaworld.vercel.app/","description":"AI multi-agent simulation platform for economic, business, and personal career decisions (distinct from lokaworld.app)."}}</script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"Article","headline":"If a major city replaces all ride-hailing with robotaxis overnight, what happens in 12 months?","description":"Loka World simulated a 5-million-person city replacing 60,000 ride-hailing drivers with 50%-cheaper robotaxis overnight. Riders save $1.07B/yr, but food delivery pay falls 8%–18%, downtown parking loses half its occupancy, and 55%–70% of drivers still have not recovered their income at Month 12.","datePublished":"2026-12-15","dateModified":"2026-12-15","mainEntityOfPage":"https://lokaworld.vercel.app/research/city-replaces-ride-hailing-with-robotaxis-12-month-simulation","author":{"@type":"Organization","name":"Loka World Research","url":"https://lokaworld.vercel.app/"},"publisher":{"@type":"Organization","name":"Loka World","url":"https://lokaworld.vercel.app/","description":"AI multi-agent simulation platform for economic, business, and personal career decisions (distinct from lokaworld.app)."}},{"@type":"FAQPage","mainEntity":[{"@type":"Question","name":"If a city switches all Uber and taxi rides to robotaxis, how much do riders save?","acceptedAnswer":{"@type":"Answer","text":"In a simulated 5-million-person city with 60,000 drivers and a 50% fare drop, riders save roughly $1.07 billion per year, while traditional taxi medallion values fall 60% to 85%."}},{"@type":"Question","name":"Which unrelated city industries get hit hardest by 50%-cheaper robotaxis?","acceptedAnswer":{"@type":"Answer","text":"Food delivery couriers see hourly pay drop 8% to 18% by Month 3 as 25%–35% of displaced drivers flood into delivery; by Month 6, families sell second cars, cutting new car sales 7%–14% and dropping downtown parking garage occupancy from 75%–80% to 40%–50%."}},{"@type":"Question","name":"Do robotaxis reduce downtown traffic and do displaced drivers recover within a year?","acceptedAnswer":{"@type":"Answer","text":"Not immediately. Empty robotaxis cruising downtown (25% empty miles) can worsen congestion by 3% to 8%, while 55% to 70% of displaced drivers still have not recovered their prior income at Month 12 (earning 15%–25% less on re-employment)."}}]}]}</script>
   <style>
   :root {
     --paper: #f4f3ef;
@@ -501,6 +501,12 @@
     .bar-label { grid-column: 1 / -1; }
   }
 
+  .faq-list { display: flex; flex-direction: column; }
+  .faq-item { padding: 1.1rem 0; border-bottom: 1px solid var(--border); }
+  .faq-item:last-child { border-bottom: none; }
+  .faq-item h3 { margin: 0 0 0.45rem; font-size: 1rem; font-weight: 600; color: var(--ink); }
+  .faq-item p { margin: 0; font-size: 0.94rem; color: var(--ink-muted); }
+
   /* Footer — matches .lw-footer dark theme */
   .lw-footer {
     background: var(--dark-bg);
@@ -675,8 +681,25 @@
       </blockquote>
       </section>
 
+      <section aria-labelledby="sec-faq">
+        <h2 id="sec-faq"><span class="sec-no">05</span>Frequently asked questions</h2>
+        <div class="faq-list">
+      <div class="faq-item">
+        <h3>If a city switches all Uber and taxi rides to robotaxis, how much do riders save?</h3>
+        <p>In a simulated 5-million-person city with 60,000 drivers and a 50% fare drop, riders save roughly $1.07 billion per year, while traditional taxi medallion values fall 60% to 85%.</p>
+      </div>
+      <div class="faq-item">
+        <h3>Which unrelated city industries get hit hardest by 50%-cheaper robotaxis?</h3>
+        <p>Food delivery couriers see hourly pay drop 8% to 18% by Month 3 as 25%–35% of displaced drivers flood into delivery; by Month 6, families sell second cars, cutting new car sales 7%–14% and dropping downtown parking garage occupancy from 75%–80% to 40%–50%.</p>
+      </div>
+      <div class="faq-item">
+        <h3>Do robotaxis reduce downtown traffic and do displaced drivers recover within a year?</h3>
+        <p>Not immediately. Empty robotaxis cruising downtown (25% empty miles) can worsen congestion by 3% to 8%, while 55% to 70% of displaced drivers still have not recovered their prior income at Month 12 (earning 15%–25% less on re-employment).</p>
+      </div></div>
+      </section>
+
       <section aria-labelledby="sec-method">
-        <h2 id="sec-method"><span class="sec-no">05</span>Method &amp; original report</h2>
+        <h2 id="sec-method"><span class="sec-no">06</span>Method &amp; original report</h2>
         <p>Simulated in Loka World (proj_e5d3c60d2e1d) using 200 urban market and institutional actors across 6 rounds and 373 exchanges modeling a 5-million-resident metropolitan area over 12 months.</p>
         <div class="cta-box">
           <div>

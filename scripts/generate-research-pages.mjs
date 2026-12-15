@@ -506,6 +506,12 @@ const SHARED_CSS = `
     .bar-label { grid-column: 1 / -1; }
   }
 
+  .faq-list { display: flex; flex-direction: column; }
+  .faq-item { padding: 1.1rem 0; border-bottom: 1px solid var(--border); }
+  .faq-item:last-child { border-bottom: none; }
+  .faq-item h3 { margin: 0 0 0.45rem; font-size: 1rem; font-weight: 600; color: var(--ink); }
+  .faq-item p { margin: 0; font-size: 0.94rem; color: var(--ink-muted); }
+
   /* Footer — matches .lw-footer dark theme */
   .lw-footer {
     background: var(--dark-bg);
@@ -687,8 +693,7 @@ function renderIndexPage(articles) {
 
 function renderArticlePage(article, allArticles) {
   const canonicalUrl = `${SITE_URL}/research/${article.slug}`;
-  const jsonLd = {
-    '@context': 'https://schema.org',
+  const articleSchema = {
     '@type': 'Article',
     headline: article.title,
     description: article.metaDescription,
@@ -706,6 +711,23 @@ function renderArticlePage(article, allArticles) {
       url: `${SITE_URL}/`,
       description: 'AI multi-agent simulation platform for economic, business, and personal career decisions (distinct from lokaworld.app).',
     },
+  };
+  const faqSchema = (article.faqs && article.faqs.length)
+    ? {
+        '@type': 'FAQPage',
+        mainEntity: article.faqs.map((f) => ({
+          '@type': 'Question',
+          name: f.q,
+          acceptedAnswer: {
+            '@type': 'Answer',
+            text: f.a,
+          },
+        })),
+      }
+    : null;
+  const jsonLd = {
+    '@context': 'https://schema.org',
+    '@graph': faqSchema ? [articleSchema, faqSchema] : [articleSchema],
   };
 
   const kpiHtml = article.kpis
@@ -765,6 +787,16 @@ function renderArticlePage(article, allArticles) {
         <p class="chart-note">${escapeHtml(c.note || '')}</p>
       </figure>`;
     })
+    .join('');
+
+  const faqsHtml = (article.faqs || [])
+    .map(
+      (f) => `
+      <div class="faq-item">
+        <h3>${escapeHtml(f.q)}</h3>
+        <p>${escapeHtml(f.a)}</p>
+      </div>`
+    )
     .join('');
 
   const relatedHtml = allArticles
@@ -843,8 +875,13 @@ function renderArticlePage(article, allArticles) {
         ${quotesHtml}
       </section>
 
+      <section aria-labelledby="sec-faq">
+        <h2 id="sec-faq"><span class="sec-no">05</span>Frequently asked questions</h2>
+        <div class="faq-list">${faqsHtml}</div>
+      </section>
+
       <section aria-labelledby="sec-method">
-        <h2 id="sec-method"><span class="sec-no">05</span>Method &amp; original report</h2>
+        <h2 id="sec-method"><span class="sec-no">06</span>Method &amp; original report</h2>
         <p>${escapeHtml(article.methodologyNote)}</p>
         <div class="cta-box">
           <div>
