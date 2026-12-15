@@ -14,10 +14,21 @@ from ..services.report_agent import ReportAgent, ReportManager, ReportStatus
 from ..services.simulation_manager import SimulationManager
 from ..models.project import ProjectManager
 from ..models.task import TaskManager, TaskStatus
+from ..utils.auth import internal_or_admin_guard
 from ..utils.logger import get_logger
 from ..utils.locale import t, get_locale, set_locale
 
 logger = get_logger('mirofish.api.report')
+
+
+@report_bp.before_request
+def _require_internal_or_admin():
+    """Lock /api/report/* to internal self-calls and admins.
+
+    The frontend reads reports exclusively through /api/project/<id>/*;
+    raw MiroFish report endpoints are orchestration-internal only.
+    """
+    return internal_or_admin_guard()
 
 
 # ============== 报告生成接口 ==============

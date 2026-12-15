@@ -397,6 +397,7 @@ def workflow_analyze_personal():
 
 
 @workflow_bp.route("/refine", methods=["POST"])
+@login_required
 def workflow_refine():
     """
     Apply a user's free-text instruction to an existing DAG.
@@ -611,6 +612,7 @@ def workflow_analyze_topic():
 
 
 @workflow_bp.route("/<workflow_id>", methods=["GET"])
+@login_required
 def workflow_get(workflow_id: str):
     """Retrieve a cached DAG by id. Mostly a debugging helper for M1."""
     dag = _cache_get_dag(workflow_id)
@@ -726,6 +728,38 @@ def workflow_run():
         return jsonify({"success": False, "error": str(e)}), 500
 
 
+def _is_safe_id(value: str) -> bool:
+    """Reject empty strings or path-traversal tokens in URL ID segments."""
+    if not value or len(value) > 128:
+        return False
+    return "/" not in value and "\\" not in value and ".." not in value and value not in (".", "..")
+
+
+def _check_run_ownership_or_403(run_id: str):
+    """Verify the authenticated user owns `run_id` (admins/internal bypass)."""
+    from ..utils.auth import is_admin_request, is_internal_request
+    if is_internal_request() or is_admin_request():
+        return None
+    try:
+        from ..db import session_scope
+        from ..models_db import Project
+        with session_scope() as s:
+            row = (
+                s.query(Project)
+                .filter(Project.run_id == run_id)
+                .order_by(Project.created_at.desc())
+                .first()
+            )
+            if row is None or row.owner_id is None:
+                return None
+            if row.owner_id != getattr(g, "user_id", None):
+                return jsonify({"success": False, "error": "not your run"}), 403
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"run ownership check failed for {run_id}: {e}")
+        return jsonify({"success": False, "error": "authorization check unavailable"}), 503
+    return None
+
+
 @workflow_bp.route("/run/<run_id>/status", methods=["GET"])
 @login_required
 def workflow_run_status(run_id: str):
@@ -736,6 +770,11 @@ def workflow_run_status(run_id: str):
     If status == "awaiting_decision", `pending_decision` is populated
     with the options + agent votes for the frontend to show.
     """
+    if not _is_safe_id(run_id):
+        return jsonify({"success": False, "error": "invalid run_id"}), 400
+    guard = _check_run_ownership_or_403(run_id)
+    if guard is not None:
+        return guard
     status = read_run_status(run_id)
     if status is None:
         return jsonify({"success": False, "error": "run not found"}), 404
@@ -754,11 +793,13 @@ def _read_run_artifact(run_id: str, filename: str):
       2. uploads/projects/<project_id>/  (run completed; need project_id from status)
     Returns parsed JSON dict, or None if not found.
     """
-    uploads = _Path(__file__).resolve().parents[2] / "uploads" / "projects"
+    if not _is_safe_id(run_id):
+        return None
+    uploads = (_Path(__file__).resolve().parents[2] / "uploads" / "projects").resolve()
 
     # 1) in-progress tmp dir
-    tmp_path = uploads / f"_run_{run_id}" / filename
-    if tmp_path.exists():
+    tmp_path = (uploads / f"_run_{run_id}" / filename).resolve()
+    if uploads in tmp_path.parents and tmp_path.exists():
         try:
             return _json.loads(tmp_path.read_text(encoding="utf-8"))
         except Exception:
@@ -767,9 +808,9 @@ def _read_run_artifact(run_id: str, filename: str):
     # 2) completed project dir — look up project_id from status file
     status = read_run_status(run_id)
     project_id = (status or {}).get("project_id")
-    if project_id:
-        proj_path = uploads / project_id / filename
-        if proj_path.exists():
+    if project_id and _is_safe_id(str(project_id)):
+        proj_path = (uploads / str(project_id) / filename).resolve()
+        if uploads in proj_path.parents and proj_path.exists():
             try:
                 return _json.loads(proj_path.read_text(encoding="utf-8"))
             except Exception:
@@ -786,15 +827,17 @@ def _run_dir(run_id: str):
     in-progress dir first, because the executor only renames `_run_<id>` onto
     `<project_id>` when the last node closes.
     """
-    uploads = _Path(__file__).resolve().parents[2] / "uploads" / "projects"
-    tmp = uploads / f"_run_{run_id}"
-    if tmp.exists():
+    if not _is_safe_id(run_id):
+        return None
+    uploads = (_Path(__file__).resolve().parents[2] / "uploads" / "projects").resolve()
+    tmp = (uploads / f"_run_{run_id}").resolve()
+    if tmp.parent == uploads and tmp.exists():
         return tmp
     status = read_run_status(run_id)
     pid = (status or {}).get("project_id")
-    if pid:
-        d = uploads / pid
-        if d.exists():
+    if pid and _is_safe_id(str(pid)):
+        d = (uploads / str(pid)).resolve()
+        if d.parent == uploads and d.exists():
             return d
     return None
 
@@ -818,6 +861,11 @@ def workflow_run_trace(run_id: str):
     uploaded material, so it is not exposed to share-token readers the way the
     report and /data are.
     """
+    if not _is_safe_id(run_id):
+        return jsonify({"success": False, "error": "invalid run_id"}), 400
+    guard = _check_run_ownership_or_403(run_id)
+    if guard is not None:
+        return guard
     from ..utils import trace as _trace
     d = _run_dir(run_id)
     if d is None or not (d / _trace.TRACE_NAME).exists():
@@ -853,6 +901,11 @@ def workflow_run_trace_blob(run_id: str):
     text is fetched only when somebody opens that event, which is what keeps
     the once-a-second poll cheap.
     """
+    if not _is_safe_id(run_id):
+        return jsonify({"success": False, "error": "invalid run_id"}), 400
+    guard = _check_run_ownership_or_403(run_id)
+    if guard is not None:
+        return guard
     from ..utils import trace as _trace
     d = _run_dir(run_id)
     if d is None:
@@ -876,6 +929,11 @@ def workflow_run_graph(run_id: str):
 
     Returns 200 with {"data": <graphData>} when available, else 404.
     """
+    if not _is_safe_id(run_id):
+        return jsonify({"success": False, "error": "invalid run_id"}), 400
+    guard = _check_run_ownership_or_403(run_id)
+    if guard is not None:
+        return guard
     data = _read_run_artifact(run_id, "02b_graph_data.json")
     if data is None:
         return jsonify({"success": False, "error": "graph not ready yet"}), 404
@@ -887,6 +945,11 @@ def workflow_run_graph(run_id: str):
 def workflow_run_entities(run_id: str):
     """Same idea — return 02_entities.json once entity_extraction is done.
     Useful for sidebar lists on the simulation screen."""
+    if not _is_safe_id(run_id):
+        return jsonify({"success": False, "error": "invalid run_id"}), 400
+    guard = _check_run_ownership_or_403(run_id)
+    if guard is not None:
+        return guard
     data = _read_run_artifact(run_id, "02_entities.json")
     if data is None:
         return jsonify({"success": False, "error": "entities not ready yet"}), 404
@@ -934,6 +997,8 @@ def workflow_run_timeline(run_id: str):
 
     Returns 404 if the run is unknown (never started or already evicted).
     """
+    if not _is_safe_id(run_id):
+        return jsonify({"success": False, "error": "invalid run_id"}), 400
     # Dual-auth: a share token for the completed project that owns this run
     # (read-only shared viewer) OR the normal login. Mirrors project /data.
     if not _share_grants_run(run_id):
@@ -941,6 +1006,9 @@ def workflow_run_timeline(run_id: str):
         guard = _verify_or_401()
         if guard is not None:
             return guard
+        own_guard = _check_run_ownership_or_403(run_id)
+        if own_guard is not None:
+            return own_guard
     try:
         cursor = int(request.args.get("cursor", "0") or "0")
     except (TypeError, ValueError):
@@ -963,6 +1031,11 @@ def workflow_run_decision_get(run_id: str):
     payload so the frontend's decision panel doesn't have to parse
     around run-state fields.
     """
+    if not _is_safe_id(run_id):
+        return jsonify({"success": False, "error": "invalid run_id"}), 400
+    guard = _check_run_ownership_or_403(run_id)
+    if guard is not None:
+        return guard
     status = read_run_status(run_id)
     if status is None:
         return jsonify({"success": False, "error": "run not found"}), 404
@@ -980,6 +1053,11 @@ def workflow_run_decision_post(run_id: str):
       node_id: str, required — must match the pending decision's node
       choice:  str, required — one of the option ids (A, B, C, ...)
     """
+    if not _is_safe_id(run_id):
+        return jsonify({"success": False, "error": "invalid run_id"}), 400
+    guard = _check_run_ownership_or_403(run_id)
+    if guard is not None:
+        return guard
     try:
         body = request.get_json(silent=True) or {}
         node_id = (body.get("node_id") or "").strip()

@@ -260,10 +260,13 @@ class NodeContext:
             p.write_text(str(content), encoding="utf-8")
 
     def _i18n_headers(self) -> Dict[str, str]:
-        """Forward the run's locale on every internal call so downstream
-        endpoints' background threads emit messages in the same language
-        the user sees."""
-        return {'Accept-Language': self.locale or 'zh'}
+        """Forward the run's locale + internal service secret on every
+        internal self-HTTP call so downstream endpoints authenticate the
+        loopback call and emit messages in the same language."""
+        from ..utils.auth import internal_auth_headers
+        headers = internal_auth_headers()
+        headers['Accept-Language'] = self.locale or 'zh'
+        return headers
 
     def get(self, route: str, **kwargs) -> Dict:
         merged_headers = self._i18n_headers()
@@ -602,6 +605,7 @@ def handle_ontology_generation(ctx: NodeContext, node: WorkflowNode) -> None:
         r = requests.post(
             f"{ctx.backend_url}/api/graph/ontology/generate",
             files=files, data=data, timeout=600,
+            headers=ctx._i18n_headers(),
         )
     _raise_with_body(r, "/api/graph/ontology/generate")
     body = r.json()

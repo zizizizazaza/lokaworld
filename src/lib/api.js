@@ -172,7 +172,9 @@ export async function authFetch(input, init = {}) {
 export async function authFetchJson(input, init = {}) {
   const res = await authFetch(input, init);
   if (!res.ok) {
-    throw new Error(`${res.status} ${res.statusText}`);
+    const err = new Error(`${res.status} ${res.statusText}`);
+    err.status = res.status;
+    throw err;
   }
   return res.json();
 }

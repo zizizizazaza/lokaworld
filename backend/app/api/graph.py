@@ -14,6 +14,7 @@ from ..services.ontology_generator import OntologyGenerator
 from ..services.graph_builder import GraphBuilderService
 from ..services.text_processor import TextProcessor
 from ..utils.file_parser import FileParser
+from ..utils.auth import internal_or_admin_guard
 from ..utils.logger import get_logger
 from ..utils.locale import t, get_locale, set_locale
 from ..models.task import TaskManager, TaskStatus
@@ -21,6 +22,16 @@ from ..models.project import ProjectManager, ProjectStatus
 
 # 获取日志器
 logger = get_logger('mirofish.api')
+
+
+@graph_bp.before_request
+def _require_internal_or_admin():
+    """Lock /api/graph/* to internal self-calls and admins.
+
+    The frontend never calls /api/graph/* directly — only pipeline_runner and
+    workflow_nodes do via X-Internal-Secret.
+    """
+    return internal_or_admin_guard()
 
 
 def allowed_file(filename: str) -> bool:

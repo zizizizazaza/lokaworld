@@ -2,6 +2,7 @@
 MiroFish Backend - Flask应用工厂
 """
 
+import json
 import os
 import warnings
 
@@ -9,8 +10,9 @@ import warnings
 # 需要在所有其他导入之前设置
 warnings.filterwarnings("ignore", message=".*resource_tracker.*")
 
-from flask import Flask, request
+from flask import Flask, jsonify, request
 from flask_cors import CORS
+from werkzeug.exceptions import HTTPException
 
 from .config import Config
 from .utils.logger import setup_logger, get_logger
@@ -112,7 +114,52 @@ def create_app(config_class=Config):
     def log_response(response):
         logger = get_logger('mirofish.request')
         logger.debug(f"响应: {response.status_code}")
+
+        # Baseline security headers on every response.
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+
+        # Never leak Python tracebacks or raw internal exception strings in
+        # production responses (full details are already logged server-side).
+        expose_details = (
+            app.debug
+            or os.environ.get("EXPOSE_ERROR_DETAILS", "0") == "1"
+        )
+        if not expose_details and response.is_json and response.status_code >= 400:
+            try:
+                payload = response.get_json(silent=True)
+                if isinstance(payload, dict):
+                    changed = False
+                    if "traceback" in payload:
+                        payload.pop("traceback", None)
+                        changed = True
+                    if response.status_code >= 500 and "error" in payload:
+                        payload["error"] = "Internal server error"
+                        changed = True
+                    if changed:
+                        response.set_data(json.dumps(payload, ensure_ascii=False))
+            except Exception:
+                pass
+
         return response
+
+    @app.errorhandler(Exception)
+    def handle_unexpected_error(err):
+        if isinstance(err, HTTPException):
+            return jsonify({
+                "success": False,
+                "error": err.description if err.code and err.code < 500 else "Internal server error",
+            }), err.code or 500
+        logger.error(f"Unhandled exception on {request.method} {request.path}: {err}", exc_info=True)
+        expose_details = (
+            app.debug
+            or os.environ.get("EXPOSE_ERROR_DETAILS", "0") == "1"
+        )
+        return jsonify({
+            "success": False,
+            "error": str(err) if expose_details else "Internal server error",
+        }), 500
     
     # 初始化数据库（账户体系 + 项目归属表 + 邀请码表）
     try:

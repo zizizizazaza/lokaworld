@@ -948,11 +948,11 @@ export function createStudio(onExit, onProfile) {
   async function loadRealDiscussion(pid) {
     try {
       const { authFetchJson } = await import('../lib/api.js');
-      const sims = await authFetchJson(`/api/simulation/list?project_id=${encodeURIComponent(pid)}`);
+      const sims = await authFetchJson(withShareToken(`/api/simulation/list?project_id=${encodeURIComponent(pid)}`));
       const rows = (sims && sims.data && (sims.data.simulations || sims.data)) || [];
       const sid = (Array.isArray(rows) ? (rows[0] || {}) : rows).simulation_id;
       if (!sid) return false;
-      const res = await authFetchJson(`/api/simulation/${encodeURIComponent(sid)}/actions?limit=2000`);
+      const res = await authFetchJson(withShareToken(`/api/simulation/${encodeURIComponent(sid)}/actions?limit=2000`));
       const actions = (res && res.data && res.data.actions) || [];
       if (!actions.length) return false;
       return rebuildRoundsFromActions(actions);
@@ -3936,11 +3936,11 @@ export function createStudio(onExit, onProfile) {
       if (!pid || !liveOn()) return false;
       try {
         const { authFetchJson } = await import('../lib/api.js');
-        const sims = await authFetchJson(`/api/simulation/list?project_id=${encodeURIComponent(pid)}`);
+        const sims = await authFetchJson(withShareToken(`/api/simulation/list?project_id=${encodeURIComponent(pid)}`));
         const rows = (sims && sims.data && (sims.data.simulations || sims.data)) || [];
         const sid = (Array.isArray(rows) ? (rows[0] || {}) : rows).simulation_id;
         if (!sid) return false;
-        const res = await authFetchJson(`/api/simulation/${encodeURIComponent(sid)}/profiles?platform=reddit`);
+        const res = await authFetchJson(withShareToken(`/api/simulation/${encodeURIComponent(sid)}/profiles?platform=reddit`));
         const profiles = (res && res.data && res.data.profiles) || [];
         if (!profiles.length) return false;
         return mergeProfilesIntoAgents(profiles) > 0;
@@ -7252,6 +7252,9 @@ export function createStudio(onExit, onProfile) {
     // stuck on this tab.
     wireTabs();
     wireProgress();
+    // /trace is login/owner-only (it carries raw prompts & uploaded material).
+    // Avoid firing doomed 401 polls when an anonymous visitor views a shared link.
+    if (isShareMode() && !isLoggedIn()) return paintObNotice('private', false);
     // Nothing to ask about yet — this is the one case that needs a re-check.
     if (!keyed) return paintObNotice('waiting', true);
 
@@ -7296,6 +7299,8 @@ export function createStudio(onExit, onProfile) {
         'The run has started. Its trace appears here within a few seconds.'],
       legacy: ['This run has no recorded trace',
         'It finished before the observatory shipped. Runs started from now on are recorded.'],
+      private: ['Run trace is owner-only',
+        'Sign in as the run owner to inspect model prompts and tool traces.'],
       error: ['Run trace unavailable',
         'The trace could not be read. The run itself is unaffected.'],
     };
@@ -7324,6 +7329,7 @@ export function createStudio(onExit, onProfile) {
     const first = new Promise((r) => { resolveFirst = r; });
 
     followTrace(target, (batch, info) => {
+      if (info.unauthorized) { resolveFirst('private'); return; }
       if (!info.instrumented) { resolveFirst('legacy'); return; }
       events.push(...batch);
       if (!events.length) return;

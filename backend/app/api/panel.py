@@ -18,12 +18,28 @@ try:  # in-app
     from ..services import org_builder as ob
     from ..services import org_panel as op
     from ..services.scoping import resolve_angle
+    from ..utils.auth import internal_or_admin_guard as _panel_auth_guard
 except ImportError:  # standalone (tests)
     import org_builder as ob
     import org_panel as op
     from scoping import resolve_angle
+    _panel_auth_guard = None
 
 panel_bp = Blueprint("panel", __name__)
+
+
+@panel_bp.before_request
+def _require_panel_auth():
+    """Guard /api/panel/* in production (admin token or internal secret).
+
+    Standalone unit tests (test_api_panel.py) load panel.py outside the
+    app package or inject PANEL_COMPLETE_FN directly.
+    """
+    if _panel_auth_guard is None:
+        return None
+    if current_app.config.get("PANEL_COMPLETE_FN") is not None:
+        return None
+    return _panel_auth_guard()
 
 
 def _resolve_complete(model=None):

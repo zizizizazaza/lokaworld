@@ -13,11 +13,82 @@ from ..services.zep_entity_reader import ZepEntityReader
 from ..services.oasis_profile_generator import OasisProfileGenerator
 from ..services.simulation_manager import SimulationManager, SimulationStatus
 from ..services.simulation_runner import SimulationRunner, RunnerStatus
+from ..utils.auth import (
+    internal_or_admin_guard,
+    is_admin_request,
+    is_internal_request,
+    resolve_share_token_project_id,
+    verify_project_access,
+    _verify_or_401,
+)
 from ..utils.logger import get_logger
 from ..utils.locale import t, get_locale, set_locale
 from ..models.project import ProjectManager
 
 logger = get_logger('mirofish.api.simulation')
+
+# Only these three read-only endpoints are called by the frontend Studio UI
+# (src/screens/studio.js). Everything else under /api/simulation/* (create,
+# prepare, start, stop, history, config, script download, interview, etc.)
+# is strictly internal-only / admin-only.
+_PUBLIC_READ_ENDPOINTS = frozenset({
+    'simulation.list_simulations',
+    'simulation.get_simulation_actions',
+    'simulation.get_simulation_profiles',
+})
+
+
+@simulation_bp.before_request
+def _guard_simulation_api():
+    """Enforce authentication and least-privilege access on /api/simulation/*."""
+    if request.method == 'OPTIONS':
+        return None
+    if is_internal_request() or is_admin_request():
+        return None
+
+    endpoint = request.endpoint or ''
+    if endpoint not in _PUBLIC_READ_ENDPOINTS or request.method != 'GET':
+        return internal_or_admin_guard()
+
+    if endpoint == 'simulation.list_simulations':
+        project_id = (request.args.get('project_id') or '').strip()
+        if not project_id:
+            # Never allow non-admin callers to dump all simulations across projects.
+            return jsonify({
+                "success": False,
+                "error": "project_id is required",
+                "code": "project_id_required",
+            }), 400
+        return verify_project_access(project_id, allow_share=True, require_owner=True)
+
+    # For /<simulation_id>/actions and /<simulation_id>/profiles:
+    # Require either a valid share token or a valid login BEFORE looking up the
+    # simulation on disk so unauthenticated callers cannot probe simulation IDs.
+    share_pid = resolve_share_token_project_id()
+    if not share_pid:
+        guard = _verify_or_401()
+        if guard is not None:
+            return guard
+
+    sim_id = (request.view_args or {}).get('simulation_id') or ''
+    if not sim_id or '/' in sim_id or '\\' in sim_id or '..' in sim_id:
+        return jsonify({"success": False, "error": "invalid simulation_id"}), 400
+
+    sim = SimulationManager().get_simulation(sim_id)
+    if sim is None or not getattr(sim, 'project_id', None):
+        return jsonify({"success": False, "error": "simulation not found"}), 404
+
+    if share_pid:
+        if share_pid != sim.project_id:
+            return jsonify({
+                "success": False,
+                "error": "share token does not match this simulation",
+                "code": "share_mismatch",
+            }), 403
+        return None
+
+    from ..utils.auth import check_project_ownership_or_403
+    return check_project_ownership_or_403(sim.project_id)
 
 
 # Interview prompt 优化前缀 —— ENGLISH ONLY.

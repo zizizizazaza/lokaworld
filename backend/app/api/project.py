@@ -19,13 +19,17 @@ import threading
 import time
 import uuid
 from pathlib import Path
-from flask import g, jsonify, request, send_file
+from flask import abort, g, jsonify, request, send_file
 
 from . import project_bp
 from ..config import Config
 from ..services.pipeline_runner import run_full_pipeline
 from ..services import chart_aggregator, data_adapter
-from ..utils.auth import login_required
+from ..utils.auth import (
+    login_required,
+    resolve_share_token_project_id,
+    verify_project_access,
+)
 from ..utils.logger import get_logger
 
 logger = get_logger('mirofish.project')
@@ -49,9 +53,16 @@ def _uploads_dir() -> Path:
     return root
 
 
-def _project_dir(project_id: str) -> Path:
-    d = _uploads_dir() / project_id
-    d.mkdir(parents=True, exist_ok=True)
+def _project_dir(project_id: str, *, create: bool = True) -> Path:
+    pid = (project_id or "").strip()
+    if not pid or len(pid) > 128 or "/" in pid or "\\" in pid or ".." in pid or pid in (".", ".."):
+        abort(400, description="invalid project_id")
+    root = _uploads_dir().resolve()
+    d = (root / pid).resolve()
+    if d.parent != root:
+        abort(400, description="invalid project_id")
+    if create:
+        d.mkdir(parents=True, exist_ok=True)
     return d
 
 
@@ -59,7 +70,14 @@ def _status_path(run_id: str) -> Path:
     """Per-run status file. We write this every time progress changes so
     the status endpoint can be served by reading a file instead of racing
     with the worker thread."""
-    return _uploads_dir() / f"_run_{run_id}.status.json"
+    rid = (run_id or "").strip()
+    if not rid or len(rid) > 128 or "/" in rid or "\\" in rid or ".." in rid or rid in (".", ".."):
+        abort(400, description="invalid run_id")
+    root = _uploads_dir().resolve()
+    p = (root / f"_run_{rid}.status.json").resolve()
+    if p.parent != root:
+        abort(400, description="invalid run_id")
+    return p
 
 
 def _write_status(run_id: str, status: dict) -> None:
@@ -657,29 +675,8 @@ def project_share_get(project_id: str):
 
 
 def _accept_share_or_login():
-    """If the request carries `?share=<token>` and that token matches an
-    existing project's share_token AND that project is completed, set
-    g.share_project_id and return None (treat as authorised, read-only).
-    Otherwise return None — the caller is expected to fall through to
-    the regular @login_required path via _require_auth_or_share()."""
-    raw = (request.args.get("share") or "").strip()
-    if not raw or len(raw) < 12 or len(raw) > 80:
-        return None
-    try:
-        from ..db import session_scope
-        from ..models_db import Project
-        with session_scope() as s:
-            p = (s.query(Project)
-                  .filter(Project.share_token == raw)
-                  .first())
-            if p is None or p.status != "completed":
-                return None
-            # Stash on g so the endpoint knows we're in share mode
-            g.share_project_id = p.id
-            return p.id
-    except Exception as e:
-        logger.warning(f"share-token resolve failed: {e}")
-        return None
+    """Backward-compatible wrapper around auth.resolve_share_token_project_id."""
+    return resolve_share_token_project_id()
 
 
 @project_bp.route('/<project_id>/data', methods=['GET'])
@@ -700,27 +697,10 @@ def project_data(project_id: str):
             raw:        { ... pointers to file names if the frontend needs originals }
         }
     """
-    # Dual-auth: either a valid Privy login (handled inline so we can
-    # also accept share tokens) OR ?share=<token> matching a completed
-    # project. Login-only used to be enforced by @login_required, but
-    # we now want to allow anonymous reads via share links — so we do
-    # the check ourselves and only fall through to login on miss.
-    share_pid = _accept_share_or_login()
-    if share_pid:
-        # Share tokens are scoped to one project; an attacker handing
-        # us "share=<valid-token>" but `<project_id>` in the URL of a
-        # different project must not bypass auth.
-        if share_pid != project_id:
-            return jsonify({"success": False, "error": "share token does "
-                            "not match this project"}), 403
-    else:
-        # Fall back to the regular login flow. We import here to avoid
-        # decorating the handler (since we want conditional auth).
-        from ..utils.auth import _verify_or_401
-        guard = _verify_or_401()
-        if guard is not None:
-            return guard
-    d = _project_dir(project_id)
+    guard = verify_project_access(project_id, allow_share=True, require_owner=True)
+    if guard is not None:
+        return guard
+    d = _project_dir(project_id, create=False)
     if not d.exists() or not any(d.iterdir()):
         return jsonify({"success": False, "error": "project has no data yet"}), 404
 
@@ -958,7 +938,10 @@ def project_data(project_id: str):
 @project_bp.route('/<project_id>/report_md', methods=['GET'])
 def project_report_md(project_id: str):
     """Raw markdown report, suitable for download."""
-    md_path = _project_dir(project_id) / "05c_report.md"
+    guard = verify_project_access(project_id, allow_share=True, require_owner=True)
+    if guard is not None:
+        return guard
+    md_path = _project_dir(project_id, create=False) / "05c_report.md"
     if not md_path.exists():
         return jsonify({"success": False, "error": "no report yet"}), 404
     return send_file(md_path, mimetype='text/markdown', as_attachment=False)
@@ -983,12 +966,11 @@ def project_trace(project_id: str):
     uploaded material, so it is not exposed to share-token readers the way the
     report and /data are.
     """
-    from ..utils.auth import _verify_or_401
-    guard = _verify_or_401()
+    guard = verify_project_access(project_id, allow_share=False, require_owner=True)
     if guard is not None:
         return guard
 
-    d = _project_dir(project_id)
+    d = _project_dir(project_id, create=False)
     from ..utils import trace as _trace
     if not (d / _trace.TRACE_NAME).exists():
         # No trace is the normal state for every run made before the
@@ -1029,8 +1011,7 @@ def project_trace_blob(project_id: str):
     prompt or response is fetched only when someone opens that event. That is
     what keeps the once-a-second poll cheap.
     """
-    from ..utils.auth import _verify_or_401
-    guard = _verify_or_401()
+    guard = verify_project_access(project_id, allow_share=False, require_owner=True)
     if guard is not None:
         return guard
     try:
@@ -1040,7 +1021,7 @@ def project_trace_blob(project_id: str):
         return jsonify({"success": False, "error": "bad range"}), 400
     from ..utils import trace as _trace
     return jsonify({"success": True,
-                    "text": _trace.read_blob(_project_dir(project_id), off, ln)})
+                    "text": _trace.read_blob(_project_dir(project_id, create=False), off, ln)})
 
 
 @project_bp.route('/<project_id>/report.pdf', methods=['GET'])
@@ -1053,17 +1034,10 @@ def project_report_pdf(project_id: str):
     client-side html2canvas exporter.
     """
     # Same dual auth as /data: share-token readers may download the PDF too.
-    share_pid = _accept_share_or_login()
-    if share_pid:
-        if share_pid != project_id:
-            return jsonify({"success": False, "error": "share token does "
-                            "not match this project"}), 403
-    else:
-        from ..utils.auth import _verify_or_401
-        guard = _verify_or_401()
-        if guard is not None:
-            return guard
-    d = _project_dir(project_id)
+    guard = verify_project_access(project_id, allow_share=True, require_owner=True)
+    if guard is not None:
+        return guard
+    d = _project_dir(project_id, create=False)
     if not (d / "05c_report.md").exists():
         return jsonify({"success": False, "error": "no report yet"}), 404
     from ..services.report_pdf import ensure_report_pdf, report_pdf_filename
@@ -1078,11 +1052,10 @@ def project_report_pdf(project_id: str):
 @project_bp.route('/<project_id>/report/video/script', methods=['GET', 'POST'])
 def project_report_video_script(project_id: str):
     """Step 1: generate, read, or save an editable storyboard script (~1:30)."""
-    from ..utils.auth import _verify_or_401
-    guard = _verify_or_401()
+    guard = verify_project_access(project_id, allow_share=False, require_owner=True)
     if guard is not None:
         return guard
-    d = _project_dir(project_id)
+    d = _project_dir(project_id, create=False)
     if not (d / "05c_report.md").exists():
         return jsonify({"success": False, "error": "no report yet"}), 404
     from ..services.report_video import (
@@ -1122,11 +1095,10 @@ def project_report_video_script(project_id: str):
 @project_bp.route('/<project_id>/report/video', methods=['POST'])
 def project_report_video_start(project_id: str):
     """Step 2: kick off (or return cached/running) async explainer video render from script."""
-    from ..utils.auth import _verify_or_401
-    guard = _verify_or_401()
+    guard = verify_project_access(project_id, allow_share=False, require_owner=True)
     if guard is not None:
         return guard
-    d = _project_dir(project_id)
+    d = _project_dir(project_id, create=False)
     if not (d / "05c_report.md").exists():
         return jsonify({"success": False, "error": "no report yet"}), 404
     body = request.get_json(silent=True) or {}
@@ -1145,16 +1117,10 @@ def project_report_video_start(project_id: str):
 @project_bp.route('/<project_id>/report/video/status', methods=['GET'])
 def project_report_video_status(project_id: str):
     """Poll explainer video generation progress / availability."""
-    share_pid = _accept_share_or_login()
-    if share_pid:
-        if share_pid != project_id:
-            return jsonify({"success": False, "error": "share token does not match this project"}), 403
-    else:
-        from ..utils.auth import _verify_or_401
-        guard = _verify_or_401()
-        if guard is not None:
-            return guard
-    d = _project_dir(project_id)
+    guard = verify_project_access(project_id, allow_share=True, require_owner=True)
+    if guard is not None:
+        return guard
+    d = _project_dir(project_id, create=False)
     if not (d / "05c_report.md").exists():
         return jsonify({"success": False, "error": "no report yet"}), 404
     from ..services.report_video import get_video_status
@@ -1164,16 +1130,10 @@ def project_report_video_status(project_id: str):
 @project_bp.route('/<project_id>/report.mp4', methods=['GET'])
 def project_report_video_file(project_id: str):
     """Stream or download the generated explainer video (05e_report.mp4)."""
-    share_pid = _accept_share_or_login()
-    if share_pid:
-        if share_pid != project_id:
-            return jsonify({"success": False, "error": "share token does not match this project"}), 403
-    else:
-        from ..utils.auth import _verify_or_401
-        guard = _verify_or_401()
-        if guard is not None:
-            return guard
-    d = _project_dir(project_id)
+    guard = verify_project_access(project_id, allow_share=True, require_owner=True)
+    if guard is not None:
+        return guard
+    d = _project_dir(project_id, create=False)
     from ..services.report_video import VIDEO_FILENAME, report_video_filename
     mp4 = d / VIDEO_FILENAME
     if not mp4.exists():
@@ -1210,24 +1170,20 @@ def _read_chat_messages(d: Path) -> list:
 @project_bp.route('/<project_id>/chat', methods=['GET'])
 def get_project_chat(project_id: str):
     # Same dual auth as /data: share-token readers may replay the chat too.
-    share_pid = _accept_share_or_login()
-    if share_pid:
-        if share_pid != project_id:
-            return jsonify({"success": False, "error": "share token does "
-                            "not match this project"}), 403
-    else:
-        from ..utils.auth import _verify_or_401
-        guard = _verify_or_401()
-        if guard is not None:
-            return guard
+    guard = verify_project_access(project_id, allow_share=True, require_owner=True)
+    if guard is not None:
+        return guard
     return jsonify({"success": True,
-                    "data": {"messages": _read_chat_messages(_project_dir(project_id))}})
+                    "data": {"messages": _read_chat_messages(_project_dir(project_id, create=False))}})
 
 
 @project_bp.route('/<project_id>/chat', methods=['POST'])
 @login_required
 def append_project_chat(project_id: str):
-    d = _project_dir(project_id)
+    guard = verify_project_access(project_id, allow_share=False, require_owner=True)
+    if guard is not None:
+        return guard
+    d = _project_dir(project_id, create=False)
     if not d.exists():
         return jsonify({"success": False, "error": "project not found"}), 404
     body = request.get_json(silent=True) or {}
@@ -1267,7 +1223,7 @@ def project_delete(project_id: str):
     except Exception as e:
         logger.warning(f"project_delete DB failed for {project_id}: {e}")
         return jsonify({"success": False, "error": "delete failed"}), 500
-    d = _project_dir(project_id)
+    d = _project_dir(project_id, create=False)
     try:
         if d.exists():
             import shutil

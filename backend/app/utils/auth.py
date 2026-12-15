@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import hmac
 import os
+import secrets
 import time
 from functools import wraps
 from typing import Any, Dict, Optional
@@ -289,3 +290,170 @@ def admin_required(fn):
         return fn(*args, **kwargs)
 
     return wrapped
+
+
+# ──────────────────────────────────────────────────────────────────────
+# Internal service-to-service secret + shared authorization helpers.
+#
+# Backend orchestration (pipeline_runner.py, workflow_nodes.py) self-calls
+# the lower-level MiroFish endpoints (/api/graph/*, /api/simulation/*,
+# /api/report/*) over localhost. We MUST NOT trust remote_addr alone
+# (reverse proxies on the same host also present 127.0.0.1), so internal
+# calls carry a process-scoped cryptographic `X-Internal-Secret` header.
+# Multi-worker deployments can share a fixed value via INTERNAL_API_SECRET.
+# ──────────────────────────────────────────────────────────────────────
+
+_PROCESS_INTERNAL_SECRET = secrets.token_urlsafe(32)
+
+
+def get_internal_secret() -> str:
+    """Return the active internal API secret (env override or process-random)."""
+    return (os.environ.get("INTERNAL_API_SECRET") or "").strip() or _PROCESS_INTERNAL_SECRET
+
+
+def internal_auth_headers() -> Dict[str, str]:
+    """Headers to attach to internal backend self-HTTP calls."""
+    return {"X-Internal-Secret": get_internal_secret()}
+
+
+def is_internal_request() -> bool:
+    """True when the request carries the matching X-Internal-Secret header."""
+    provided = (request.headers.get("X-Internal-Secret") or "").strip()
+    if not provided:
+        return False
+    return hmac.compare_digest(provided, get_internal_secret())
+
+
+def is_admin_request() -> bool:
+    """True when the request carries a valid X-Admin-Token header."""
+    return check_admin_token(request.headers.get("X-Admin-Token", ""))
+
+
+def internal_or_admin_guard():
+    """Return None if the request is an internal self-call or carries a valid
+    admin token; otherwise return a 403 Flask response tuple."""
+    if request.method == "OPTIONS":
+        return None
+    if is_internal_request() or is_admin_request():
+        return None
+    return jsonify({
+        "success": False,
+        "error": "forbidden",
+        "code": "internal_only",
+    }), 403
+
+
+def internal_or_admin_required(fn):
+    """Decorator: 403 unless the request is internal or carries X-Admin-Token."""
+
+    @wraps(fn)
+    def wrapped(*args, **kwargs):
+        guard = internal_or_admin_guard()
+        if guard is not None:
+            return guard
+        return fn(*args, **kwargs)
+
+    return wrapped
+
+
+def resolve_share_token_project_id() -> Optional[str]:
+    """If the request carries a valid share token (via `?share=<token>` or
+    `X-Share-Token` header) matching a completed project, stash
+    `g.share_project_id` and return that project's id. Otherwise None."""
+    raw = (
+        request.args.get("share")
+        or request.headers.get("X-Share-Token")
+        or ""
+    ).strip()
+    if not raw or len(raw) < 12 or len(raw) > 80:
+        return None
+    try:
+        from ..db import session_scope
+        from ..models_db import Project
+        with session_scope() as s:
+            p = (
+                s.query(Project)
+                .filter(Project.share_token == raw)
+                .first()
+            )
+            if p is None or p.status != "completed":
+                return None
+            g.share_project_id = p.id
+            return p.id
+    except Exception as e:
+        logger.warning(f"share-token resolve failed: {e}")
+        return None
+
+
+def check_project_ownership_or_403(project_id: str):
+    """Verify the currently-authenticated user (`g.user_id`) owns `project_id`.
+
+    Returns None if allowed (owner matches, admin/internal caller, or legacy
+    project with owner_id NULL / no DB row), else a 403 response tuple.
+    """
+    if is_internal_request() or is_admin_request():
+        return None
+    try:
+        from ..db import session_scope
+        from ..models_db import Project
+        with session_scope() as s:
+            p = s.get(Project, project_id)
+            if p is None:
+                p = s.get(Project, f"run_{project_id}")
+            if p is None or p.owner_id is None:
+                return None
+            user_id = getattr(g, "user_id", None)
+            if p.owner_id != user_id:
+                return jsonify({
+                    "success": False,
+                    "error": "you don't own this project",
+                    "code": "forbidden",
+                }), 403
+    except Exception as e:
+        logger.warning(f"project ownership check failed for {project_id}: {e}")
+        return jsonify({
+            "success": False,
+            "error": "authorization check unavailable",
+            "code": "auth_check_failed",
+        }), 503
+    return None
+
+
+def verify_project_access(
+    project_id: str,
+    *,
+    allow_share: bool = False,
+    require_owner: bool = True,
+):
+    """Unified authorization check for project-scoped endpoints.
+
+    - Internal self-calls & valid admin tokens: always allowed.
+    - If `allow_share` is True and a valid share token is supplied: must match
+      `project_id` (else 403).
+    - Otherwise: requires a valid Privy login (`_verify_or_401`), plus
+      ownership check when `require_owner` is True.
+
+    Returns None if authorized, else a Flask (response, status) tuple.
+    """
+    if request.method == "OPTIONS":
+        return None
+    if is_internal_request() or is_admin_request():
+        return None
+
+    if allow_share:
+        share_pid = resolve_share_token_project_id()
+        if share_pid:
+            if share_pid != project_id:
+                return jsonify({
+                    "success": False,
+                    "error": "share token does not match this project",
+                    "code": "share_mismatch",
+                }), 403
+            return None
+
+    guard = _verify_or_401()
+    if guard is not None:
+        return guard
+    if require_owner:
+        return check_project_ownership_or_403(project_id)
+    return None

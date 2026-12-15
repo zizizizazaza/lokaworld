@@ -51,8 +51,17 @@ export async function followTrace(target, onEvents, opts = {}) {
     try {
       res = await authFetchJson(`${base}?after=${after}`);
     } catch (e) {
-      // A hiccup mid-run must not end the follow: the run is still going and
-      // the offset is still valid, so the next tick simply asks again.
+      // Auth rejections (401/403 — e.g. anonymous viewer opening a shared
+      // link, since /trace is owner/login-only) and 404 will never succeed on
+      // retry. Stop immediately instead of hammering the backend every 4s.
+      const st = e && e.status;
+      if (st === 401 || st === 403 || st === 404) {
+        const unauthorized = st === 401 || st === 403;
+        onEvents([], { done: true, instrumented: false, unauthorized });
+        return { done: true, instrumented: false, unauthorized, total };
+      }
+      // A transient hiccup mid-run must not end the follow: the run is still
+      // going and the offset is still valid, so the next tick simply asks again.
       res = null;
     }
 

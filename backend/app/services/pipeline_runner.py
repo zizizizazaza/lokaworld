@@ -84,12 +84,22 @@ class PipelineSession:
             path.write_text(str(content), encoding="utf-8")
 
     def get(self, route: str, **kwargs) -> Dict:
-        r = requests.get(f"{self.backend_url}{route}", timeout=120, **kwargs)
+        from ..utils.auth import internal_auth_headers
+        headers = internal_auth_headers()
+        if isinstance(kwargs.get("headers"), dict):
+            headers.update(kwargs.pop("headers"))
+        r = requests.get(f"{self.backend_url}{route}", timeout=120, headers=headers, **kwargs)
         r.raise_for_status()
         return r.json()
 
     def post_json(self, route: str, body: Dict) -> Dict:
-        r = requests.post(f"{self.backend_url}{route}", json=body, timeout=600)
+        from ..utils.auth import internal_auth_headers
+        r = requests.post(
+            f"{self.backend_url}{route}",
+            json=body,
+            timeout=600,
+            headers=internal_auth_headers(),
+        )
         r.raise_for_status()
         return r.json()
 
@@ -201,8 +211,10 @@ def run_full_pipeline(
         with open(doc_path, "rb") as f:
             files = {"files": (doc_path.name, f, "application/octet-stream")}
             data = {"simulation_requirement": requirement, "project_name": project_name}
+            from ..utils.auth import internal_auth_headers
             r = requests.post(f"{backend_url}/api/graph/ontology/generate",
-                              files=files, data=data, timeout=600)
+                              files=files, data=data, timeout=600,
+                              headers=internal_auth_headers())
         r.raise_for_status()
         body = r.json()
         if not body.get("success"):

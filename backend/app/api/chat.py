@@ -8,14 +8,30 @@ This keeps the server simple and lets each panel decide its own context.
 
 import json
 
-from flask import Response, jsonify, request, stream_with_context
+from flask import Response, current_app, jsonify, request, stream_with_context
 
 from . import chat_bp
+from ..utils.auth import _verify_or_401, is_admin_request, is_internal_request
 from ..utils.llm_client import LLMClient
 from ..utils.locale import get_locale
 from ..utils.logger import get_logger
 
 logger = get_logger('mirofish.chat')
+
+_MAX_CHAT_MESSAGES = 60
+_MAX_CONTEXT_CHARS = 100_000
+_MAX_SYSTEM_CHARS = 16_000
+_MAX_MESSAGE_CHARS = 24_000
+
+
+@chat_bp.before_request
+def _require_chat_auth():
+    """Require authenticated user (or internal/admin) for /api/chat/*."""
+    if request.method == 'OPTIONS':
+        return None
+    if is_internal_request() or is_admin_request():
+        return None
+    return _verify_or_401()
 
 
 def _build_messages(data):
@@ -24,8 +40,8 @@ def _build_messages(data):
     Returns (messages, error_response_tuple_or_None).
     """
     messages = data.get('messages') or []
-    context = (data.get('context') or '').strip()
-    system_override = (data.get('system') or '').strip()
+    context = (data.get('context') or '').strip()[:_MAX_CONTEXT_CHARS]
+    system_override = (data.get('system') or '').strip()[:_MAX_SYSTEM_CHARS]
 
     if not isinstance(messages, list) or not messages:
         return None, (jsonify({
@@ -34,11 +50,13 @@ def _build_messages(data):
         }), 400)
 
     cleaned = []
-    for m in messages:
+    for m in messages[-_MAX_CHAT_MESSAGES:]:
+        if not isinstance(m, dict):
+            continue
         role = m.get('role')
         content = m.get('content')
         if role in ('user', 'assistant') and isinstance(content, str) and content.strip():
-            cleaned.append({"role": role, "content": content})
+            cleaned.append({"role": role, "content": content[:_MAX_MESSAGE_CHARS]})
     if not cleaned:
         return None, (jsonify({
             "success": False,
@@ -120,7 +138,7 @@ def chat():
         logger.error(f"chat endpoint failed: {e}", exc_info=True)
         return jsonify({
             "success": False,
-            "error": str(e)
+            "error": str(e) if current_app.debug else "Internal server error"
         }), 500
 
 
@@ -157,7 +175,8 @@ def chat_stream():
             yield f"data: {json.dumps({'done': True})}\n\n"
         except Exception as e:
             logger.error(f"chat stream failed: {e}", exc_info=True)
-            yield f"data: {json.dumps({'error': str(e)})}\n\n"
+            err_msg = str(e) if current_app.debug else "Chat generation failed"
+            yield f"data: {json.dumps({'error': err_msg})}\n\n"
 
     headers = {
         'Content-Type': 'text/event-stream',
