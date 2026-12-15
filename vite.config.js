@@ -8,6 +8,21 @@ import { defineConfig } from 'vite';
 const backendTarget = process.env.VITE_BACKEND_URL || 'http://localhost:5001';
 
 export default defineConfig({
+  plugins: [
+    {
+      name: 'research-clean-urls',
+      configureServer(server) {
+        server.middlewares.use((req, _res, next) => {
+          if (req.url && /^\/research(\/[a-z0-9-]+)?\/?(\?.*)?$/.test(req.url)) {
+            const [pathname, query = ''] = req.url.split('?');
+            const clean = pathname.replace(/\/$/, '');
+            req.url = `${clean}/index.html${query ? `?${query}` : ''}`;
+          }
+          next();
+        });
+      },
+    },
+  ],
   resolve: {
     // 3d-force-graph + three-spritetext + three-render-objects each pull
     // their own `three` import — without dedupe Vite ends up shipping two
