@@ -1,0 +1,1419 @@
+[
+  {
+    "slug": "one-person-business-12-month-simulation",
+    "category": "Solo Business & AI",
+    "datePublished": "2026-12-15",
+    "simulationDate": "2026-12-11",
+    "projectId": "proj_c4af4326b885",
+    "shareUrl": "https://lokaworld.vercel.app/?share=_ZYOZvmEmkrg99Mk79qweluJWhOkhoTm9sjn1EnS54Y#studio?project=proj_c4af4326b885",
+    "title": "If you start a one-person business with $5,000, what happens in 12 months?",
+    "shortTitle": "If you start a one-person business with $5,000, what happens in 12 months?",
+    "scale": "200 market actors · 10,000 simulated lives",
+    "metaDescription": "Loka World simulated 10,000 parallel 12-month paths across 200 AI market actors starting from $5,000, 0 followers, and 15 spare hours/week. Productized SMB services won 90.2% vs. 5.4% for Micro-SaaS and 4.4% for templates.",
+    "lead": "Can a regular employee starting with $5,000, zero followers, and 15 spare hours per week build a one-person digital business that replaces an $80,000 salary in 12 months? Loka World ran 10,000 Monte Carlo trajectories across 200 autonomous market actors.",
+    "llmsSummary": "10,000-run simulation ($5K, 0 followers, 15 hrs/wk): Custom SMB automation-to-product won 90.2% ($84,570 median net worth) vs. Micro-SaaS 5.4% and templates 4.4%; full $80K salary replacement in 12 months scored at most 3.0/10.",
+    "directAnswer": "Starting from $5,000 capital, 0 followers, and 15 spare hours/week alongside an $80,000 day job, Path C (custom SMB automation services productized after Month 10) won 90.2% of 10,000 simulated 12-month runs with a $84,570 median ending net worth. Pure Micro-SaaS won 5.4% ($73,310) due to 48-hour AI cloning, and paid digital templates finished last at 4.4% ($69,291). Even on the strongest path, directly replacing an $80,000 salary within 12 months scored at most 3.0 out of 10.",
+    "kpis": [
+      {
+        "value": "90.2%",
+        "label": "Win share for Path C (Custom Services → Product)",
+        "tone": "accent"
+      },
+      {
+        "value": "5.4% / 4.4%",
+        "label": "Win share for Micro-SaaS / Digital Templates",
+        "tone": "warn"
+      },
+      {
+        "value": "3.0 / 10",
+        "label": "Highest 12-month full salary replacement score",
+        "tone": "neutral"
+      },
+      {
+        "value": "49.2%",
+        "label": "Of Path C failures occurred during Months 4–6 burnout",
+        "tone": "neutral"
+      }
+    ],
+    "assumptions": [
+      "Founder starting state: $5,000 starting capital, 0 social media followers, 15 spare hours/week while keeping an $80,000/year full-time job (net savings included in ending net worth).",
+      "Market simulation: 200 autonomous AI market actors across 6 negotiation and reaction rounds (skeptical paid buyers, AI clone competitors, local SMB owners, platform distribution algorithms).",
+      "Outcome distribution: 10,000 parallel 12-month Monte Carlo trajectories (random seed 20261124)."
+    ],
+    "charts": [
+      {
+        "title": "Win share across 10,000 simulated 12-month runs",
+        "note": "Share of runs where each path finished with the best outcome.",
+        "max": 100,
+        "bars": [
+          {
+            "label": "Path C: Custom services → product",
+            "value": 90.2,
+            "display": "90.2%",
+            "tone": "accent"
+          },
+          {
+            "label": "Path A: Micro-SaaS subscription",
+            "value": 5.4,
+            "display": "5.4%",
+            "tone": "muted"
+          },
+          {
+            "label": "Path B: Paid digital templates",
+            "value": 4.4,
+            "display": "4.4%",
+            "tone": "muted"
+          }
+        ]
+      },
+      {
+        "title": "Median ending net worth after 12 months",
+        "note": "Includes the $5,000 starting capital and savings from the day job.",
+        "max": 100000,
+        "bars": [
+          {
+            "label": "Path C: Custom services → product",
+            "value": 84570,
+            "display": "$84,570",
+            "tone": "accent"
+          },
+          {
+            "label": "Path A: Micro-SaaS subscription",
+            "value": 73310,
+            "display": "$73,310",
+            "tone": "muted"
+          },
+          {
+            "label": "Path B: Paid digital templates",
+            "value": 69291,
+            "display": "$69,291",
+            "tone": "muted"
+          }
+        ]
+      }
+    ],
+    "tableTitle": "12-Month Head-to-Head Comparison Across Three Solo Business Paths",
+    "tableHeaders": [
+      "Strategy Path",
+      "10,000-Run Win Share",
+      "Median Ending Net Worth",
+      "Typical Revenue / Traction",
+      "12-Mo Salary Replacement Score"
+    ],
+    "tableRows": [
+      [
+        "Path C: Custom SMB Automation → Productize (Winner)",
+        "90.2%",
+        "$84,570 (range $51,125–$103,266)",
+        "$2,500/mo service cash flow + $2,000/mo productized (30.6% rate)",
+        "3.0 / 10 (Highest, still steep)"
+      ],
+      [
+        "Path A: Standalone Micro-SaaS Subscription",
+        "5.4%",
+        "$73,310",
+        "~$1,200/mo MRR; market friction 8.0/10",
+        "1.5 / 10"
+      ],
+      [
+        "Path B: Content + Paid Digital Templates",
+        "4.4%",
+        "$69,291",
+        "~$900/mo template sales; cold-start throttled",
+        "1.0 / 10"
+      ]
+    ],
+    "findings": [
+      {
+        "heading": "1. Why Micro-SaaS (5.4%) and Paid Templates (4.4%) Stall on Zero-Follower Cold Starts",
+        "paragraphs": [
+          "Public micro-SaaS stories often assume an existing audience. When starting from zero followers, platform algorithms throttle outbound product links and skeptical buyers demand social proof plus refund guarantees before paying.",
+          "Inside the 200-agent market simulation, 44 to 49 out of 55 AI competitor agents chose to ship a cheaper cloned version of a simple Micro-SaaS within 48 hours of launch, compressing margins before a solo founder could build distribution."
+        ]
+      },
+      {
+        "heading": "2. Why Custom SMB Services → Productization Dominates (90.2% Win Share)",
+        "paragraphs": [
+          "Across 54 simulated local shop and small-business owners, 50 to 53 stated they did not want another SaaS subscription — they wanted a working booking or workflow automation delivered by Friday.",
+          "Equally important, 51 out of 55 AI clone competitors refused to copy bespoke B2B client delivery because it requires client trust and messy integration. Founders who survived Months 4–6 and productized repeated workflows around Month 10 (30.6% productization rate) added $2,000/month in recurring product revenue, pushing top storyline net worth past $110,380."
+        ]
+      },
+      {
+        "heading": "3. The Real Bottleneck Is Months 4–6 Burnout, Not Coding Speed",
+        "paragraphs": [
+          "Path C recorded a 27.4% failure/burnout rate, and 49.2% of those failures clustered between Months 4 and 6 when juggling a full-time job alongside bespoke client work. Avoiding mid-year burnout lifted Path C win probability from 71.6% to 97.2%."
+        ]
+      }
+    ],
+    "quotes": [
+      {
+        "actor": "Simulated Local SMB Owner (50–53 of 54 aligned)",
+        "text": "I do not want to buy another software subscription. I just need a working booking bot ready before Friday."
+      },
+      {
+        "actor": "Simulated AI Competitor Agent (44–49 of 55 on Micro-SaaS vs. 51 of 55 skipping Services)",
+        "text": "If a solo tool gets traction with no moat, we can clone and undercut it in 48 hours. We will not touch bespoke local client delivery."
+      }
+    ],
+    "methodologyNote": "Simulated in Loka World (proj_c4af4326b885) using 200 autonomous market actors across 6 interactive rounds combined with 10,000 Monte Carlo 12-month runs. Results reflect modeled distributions under explicit starting constraints rather than guaranteed individual financial outcomes.",
+    "faqs": [
+      {
+        "q": "Can a one-person digital business replace an $80,000 salary in 12 months starting from zero followers?",
+        "a": "Rarely within 12 months. Across 10,000 simulated lives starting from $5,000, 0 followers, and 15 spare hours/week, even the strongest path (productized SMB services) scored at most 3.0 out of 10 on full $80,000 salary replacement within Year 1."
+      },
+      {
+        "q": "Is Micro-SaaS or custom SMB automation better for a solo founder starting with $5,000?",
+        "a": "Custom SMB automation services that later productize won 90.2% of 10,000 runs ($84,570 median ending net worth), compared to 5.4% for standalone Micro-SaaS ($73,310) and 4.4% for paid digital templates ($69,291)."
+      },
+      {
+        "q": "Why did standalone Micro-SaaS lose so often in the simulation?",
+        "a": "Two bottlenecks combined: platform algorithms throttled zero-follower product links, and 44 to 49 out of 55 simulated AI competitors cloned and undercut simple Micro-SaaS tools within 48 hours — whereas 51 of 55 refused to copy bespoke client services."
+      }
+    ]
+  },
+  {
+    "slug": "ai-six-month-skill-reset-career-moat-24-month-simulation",
+    "category": "Career Strategy & AI",
+    "datePublished": "2026-12-15",
+    "simulationDate": "2026-12-14",
+    "projectId": "proj_6d15e710ae44",
+    "shareUrl": "https://lokaworld.vercel.app/?share=EEAd1G4g2sjxh-vVXCJtVM3RDIqF67P9QL6_q2Us6IU#studio?project=proj_6d15e710ae44",
+    "title": "If AI makes your tool skills outdated every 6 months, what happens to your career in 2 years?",
+    "shortTitle": "If AI makes your tool skills outdated every 6 months, what happens to your career in 2 years?",
+    "scale": "200 market actors · 30,000 simulated lives",
+    "metaDescription": "Loka World simulated 30,000 parallel 24-month career paths across 3 models and 200 market actors. Owning client trust won 49.0% ($189,291 median net worth) and physical-world hybrid roles won 41.1% (10.8% layoff risk), while chasing AI tool tricks won just 10.0% (34.2% layoff risk).",
+    "lead": "When frontier AI models upgrade roughly every six months and turn yesterday's prompt engineering and custom workflows into one-click defaults, which career path actually earns more and survives layoffs better over the next 24 months?",
+    "llmsSummary": "30,000-run 24-month career simulation ($90K starting salary): Client trust & domain ownership won 49.0% ($189,291 median, 16.3% layoff risk); physical-world hybrid roles won 41.1% (10.8% lowest layoff risk); chasing AI tool tricks won only 10.0% (34.2% layoff risk).",
+    "directAnswer": "Across 30,000 parallel 24-month lives (3 independent models × 200 market actors, starting from a 30-year-old earning $90,000/year), 90% of winning outcomes went to moats outside the screen. Path B (treating AI like electricity while focusing 80% on domain judgment and client trust) won 49.0% with $189,291 median ending net worth and 16.3% layoff risk. Path C (pivoting to physical-world, high-touch hybrid roles) won 41.1% with the lowest layoff probability at 10.8% (7.0/10 resilience). Path A (spending $3,000/year and 10 hours/week chasing AI tool tricks) finished last at 10.0% win share and a 34.2% layoff probability.",
+    "kpis": [
+      {
+        "value": "49.0%",
+        "label": "Win share for Path B (Domain Depth & Client Trust)",
+        "tone": "accent"
+      },
+      {
+        "value": "41.1%",
+        "label": "Win share for Path C (Physical-World Hybrid; 10.8% layoff risk)",
+        "tone": "accent"
+      },
+      {
+        "value": "10.0%",
+        "label": "Win share for Path A (Chasing AI Tool & Prompt Tricks)",
+        "tone": "warn"
+      },
+      {
+        "value": "34.2%",
+        "label": "24-month layoff probability on Path A (highest of all paths)",
+        "tone": "warn"
+      }
+    ],
+    "assumptions": [
+      "Worker baseline: Age 30 white-collar professional earning $90,000/year at Month 0.",
+      "Technology cadence: Frontier AI vendors absorb prevailing prompt tricks and custom agent workflows into built-in default features roughly every 6 months.",
+      "Simulation scale: 200 autonomous market actors (hiring managers, recruiters, enterprise CFO buyers, frontier AI model vendors, AI course sellers, competing peers) × 3 independent models × 30,000 parallel 24-month trajectories."
+    ],
+    "charts": [
+      {
+        "title": "Win share across 30,000 simulated 24-month careers",
+        "note": "Share of runs where each path finished with the best outcome.",
+        "max": 100,
+        "bars": [
+          {
+            "label": "Path B: Domain depth & client trust",
+            "value": 49.0,
+            "display": "49.0%",
+            "tone": "accent"
+          },
+          {
+            "label": "Path C: Physical-world hybrid roles",
+            "value": 41.1,
+            "display": "41.1%",
+            "tone": "accent"
+          },
+          {
+            "label": "Path A: Chasing AI tool tricks",
+            "value": 10.0,
+            "display": "10.0%",
+            "tone": "muted"
+          }
+        ]
+      },
+      {
+        "title": "Chance of being laid off within 24 months",
+        "note": "Lower is better.",
+        "max": 40,
+        "bars": [
+          {
+            "label": "Path A: Chasing AI tool tricks",
+            "value": 34.2,
+            "display": "34.2%",
+            "tone": "warn"
+          },
+          {
+            "label": "Path B: Domain depth & client trust",
+            "value": 16.3,
+            "display": "16.3%",
+            "tone": "muted"
+          },
+          {
+            "label": "Path C: Physical-world hybrid roles",
+            "value": 10.8,
+            "display": "10.8%",
+            "tone": "accent"
+          }
+        ]
+      }
+    ],
+    "tableTitle": "24-Month Career Strategy Comparison (30,000 Parallel Lives)",
+    "tableHeaders": [
+      "Career Strategy (24 Months)",
+      "30,000-Run Win Share",
+      "Median Ending Net Worth",
+      "24-Month Layoff Probability",
+      "Key Trade-Off"
+    ],
+    "tableRows": [
+      [
+        "Path B: Core Domain & Client Trust (Winner)",
+        "49.0%",
+        "$189,291",
+        "16.3%",
+        "Uses AI as basic utility; compounds accountable ROI & client ownership"
+      ],
+      [
+        "Path C: Physical-World High-Touch Hybrid",
+        "41.1%",
+        "$163,368",
+        "10.8% (Lowest)",
+        "Absorbs -25% transition pay dip, $6,000 retraining & 9-month ramp; 7.0/10 resilience"
+      ],
+      [
+        "Path A: Chasing AI Tool & Workflow Mastery",
+        "10.0%",
+        "Lowest (32.0% shortfall rate)",
+        "34.2% (Highest)",
+        "Spends $3,000/yr + 10 hrs/wk; short resume boost erased every 6 months"
+      ]
+    ],
+    "findings": [
+      {
+        "heading": "1. Why Chasing AI Tool Tricks Produces a 34.2% Layoff Risk",
+        "paragraphs": [
+          "Path A delivers a short-lived resume boost during Months 1–6. However, because frontier model vendors routinely absorb popular prompt patterns and multi-step agent wrappers into native features every six months, pure tool operators stay trapped on a depreciation treadmill while spending $3,000/year and 10 hours/week re-learning.",
+          "When enterprise budgets tighten, roles defined solely around operating interchangeable AI tools face a 34.2% layoff probability and a 32.0% shortfall rate."
+        ]
+      },
+      {
+        "heading": "2. Why 90% of Winning Lives Built Moats Outside the Screen",
+        "paragraphs": [
+          "Simulated hiring managers and enterprise CFOs consistently separated resume screening from final offer/budget sign-off: AI keywords may pass automated recruiter filters, but decision-makers pay for verified ROI and a named owner willing to take accountability.",
+          "Path B cut layoff risk in half (16.3%) while capturing the highest median net worth ($189,291). Meanwhile, Path C absorbed an upfront 25% pay dip, $6,000 retraining cost, and 9-month ramp, yet emerged with the lowest layoff probability (10.8% — one-third of Path A) and highest resilience score (7.0/10)."
+        ]
+      }
+    ],
+    "quotes": [
+      {
+        "actor": "Simulated Enterprise CFO & Hiring Manager",
+        "text": "Resumes stuffed with AI buzzwords get filtered out. What we pay for is verifiable ROI and a named owner willing to sign off on the outcome."
+      },
+      {
+        "actor": "Simulated AI Course Seller",
+        "text": "Every major model release is the best excuse to amplify career urgency and raise course prices."
+      }
+    ],
+    "methodologyNote": "Simulated in Loka World (proj_6d15e710ae44) across 200 autonomous market actors, 3 independent model runs, and 30,000 parallel 24-month trajectories starting from a $90,000 annual salary baseline.",
+    "faqs": [
+      {
+        "q": "Is learning AI prompt engineering and tool workflows a durable career moat?",
+        "a": "Not on its own. In 30,000 simulated 24-month careers where frontier models absorb popular workflows every 6 months, spending $3,000/year and 10 hours/week chasing AI tool tricks won only 10.0% of runs and carried a 34.2% layoff probability."
+      },
+      {
+        "q": "Which career strategy earned the most over 24 months in the simulation?",
+        "a": "Treating AI as a basic utility while focusing 80% of energy on core domain judgment and client trust (Path B) won 49.0% of 30,000 runs, reaching $189,291 median ending net worth and cutting layoff risk in half to 16.3%."
+      },
+      {
+        "q": "Which career path had the lowest layoff risk over 2 years?",
+        "a": "Pivoting to physical-world, high-touch hybrid roles (Path C) delivered the lowest 24-month layoff probability at 10.8% (one-third of Path A) and the highest resilience score (7.0/10), winning 41.1% of runs despite an upfront 25% pay dip and 9-month ramp."
+      }
+    ]
+  },
+  {
+    "slug": "open-source-ai-api-price-cut-50-percent-12-month-simulation",
+    "category": "AI Industry & Cloud",
+    "datePublished": "2026-12-15",
+    "simulationDate": "2026-12-12",
+    "projectId": "proj_21dc8cb21aac",
+    "shareUrl": "https://lokaworld.vercel.app/?share=WKjmFdN8MGDbUQgg9cIn_jILGapK5VLJM0Fs2VrHcv8#studio?project=proj_21dc8cb21aac",
+    "title": "If open-source AI cuts API prices another 50%, what happens in 12 months?",
+    "shortTitle": "If open-source AI cuts API prices another 50%, what happens in 12 months?",
+    "scale": "502 industry actors · 12-month timeline",
+    "metaDescription": "Loka World simulated 502 AI industry actors over 12 months after a 50% open-source API price cut. Closed labs stay profitable ($7.2B gross profit), VCs pull back $72B first, and data center builders face $182.4B (76%) capex exposure.",
+    "lead": "Enterprise AI token usage surged 89% while average API prices fell 47% and total spend flatlined, with 70% of enterprises already routing across multiple providers. If open-weight labs slash frontier API prices by another 50% overnight, who breaks first over the next 12 months?",
+    "llmsSummary": "502-actor 12-month AI API price war simulation: Closed labs survive ($14.4B net revenue, $7.2B gross profit); AI startups hit a Month 3 margin trough (-26.8 pts); VCs snap first (-30%, $72B pullback); data center builders take the heaviest hit ($182.4B / 76% fixed capex exposed).",
+    "directAnswer": "Everyone assumes closed frontier labs break first — the 502-actor simulation finds the exact opposite. Because inference scales as a variable cost, closed labs keep $14.4 billion in net API revenue and $7.2 billion in gross profit. Instead, venture investors snap first in Q1–Q2 (pulling $72 billion, -30%), AI app startups hit a Month 3 margin trough (-26.8 margin points), and data center builders absorb the heaviest structural blow: $182.4 billion (76%) of fixed compute capex faces cancellation or repricing by Month 12.",
+    "kpis": [
+      {
+        "value": "$182.4B",
+        "label": "Committed data center capex exposed to repricing (76%)",
+        "tone": "warn"
+      },
+      {
+        "value": "$72B",
+        "label": "Venture capital pulled off the table in Q1–Q2 (-30%)",
+        "tone": "warn"
+      },
+      {
+        "value": "$7.2B",
+        "label": "Gross profit retained by closed frontier labs",
+        "tone": "accent"
+      },
+      {
+        "value": "67%",
+        "label": "Share of total token volume captured by open-weight clouds on 13% of spend",
+        "tone": "accent"
+      }
+    ],
+    "assumptions": [
+      "Starting market baseline: Enterprise token volume up 89%, unit API prices down 47%, total enterprise spend flat, and 70% of enterprise buyers already running multi-model routers.",
+      "Price shock: Open-weight and budget inference providers cut frontier-grade API prices by another 50% overnight.",
+      "Simulation scale: 502 independent actors (closed frontier labs, open-weight providers, GPU/data center builders, enterprise CIOs, AI app founders, venture investors) across 12 rounds, 272 topics, 1,642 replies, and 2,578 decisions over 12 months."
+    ],
+    "charts": [
+      {
+        "title": "Where the shock hits hardest across the AI stack (12 months)",
+        "note": "Share of each segment's volume, capex, or deployment affected by Month 12.",
+        "max": 100,
+        "bars": [
+          {
+            "label": "Data center capex exposed to repricing",
+            "value": 76,
+            "display": "76% ($182.4B)",
+            "tone": "warn"
+          },
+          {
+            "label": "Cloud AI revenue growth collapse",
+            "value": 73,
+            "display": "-73%",
+            "tone": "warn"
+          },
+          {
+            "label": "Token volume captured by open-weight",
+            "value": 67,
+            "display": "67% (13% spend)",
+            "tone": "accent"
+          },
+          {
+            "label": "AI venture deployment pullback (Q1–Q2)",
+            "value": 30,
+            "display": "-30% ($72B)",
+            "tone": "warn"
+          }
+        ]
+      }
+    ],
+    "tableTitle": "12-Month Impact Across Every Layer of the AI Stack (502 Actors)",
+    "tableHeaders": [
+      "Industry Layer",
+      "Breaking Point / Timing",
+      "12-Month Quantitative Impact",
+      "Core Reason"
+    ],
+    "tableRows": [
+      [
+        "Data Center & GPU Builders",
+        "Month 4 false boom → Month 12 hit",
+        "$182.4B (76%) fixed capex exposed; cloud AI growth -73%; GPU rents -24%",
+        "Locked into multi-year fixed contracts priced at yesterday's anchor"
+      ],
+      [
+        "Venture Capital (VC)",
+        "Snaps first in Q1–Q2",
+        "Deployment drops 30% ($72B pulled off the table)",
+        "No long-term contract shield; immediate quarterly valuation markdowns"
+      ],
+      [
+        "AI Application Startups",
+        "Month 3 margin trough",
+        "Gross margins drop -26.8 points below baseline",
+        "Enterprise buyers immediately turn cheaper upstream APIs into price-cut demands"
+      ],
+      [
+        "Closed Frontier Labs",
+        "Margin compression, stays solvent",
+        "$14.4B net API revenue; $7.2B gross profit",
+        "Inference scales as a variable cost; higher usage partially offsets lower unit price"
+      ],
+      [
+        "Open-Weight & Enterprise Buyers",
+        "Structural winners",
+        "Open-weight takes 67% of volume on 13% of spend; 70% multi-model buyers keep savings",
+        "Zero switching cost turns token price wars into buyer surplus"
+      ]
+    ],
+    "findings": [
+      {
+        "heading": "1. Why Closed Frontier Labs Survive While VCs Snap First",
+        "paragraphs": [
+          "Because inference compute scales as a variable cost, closed labs flex compute downward or absorb higher demand without collapsing into negative cash flow — ending the year with $14.4 billion in net API revenue and $7.2 billion in gross profit.",
+          "Venture investors have no contract floor. Facing immediate quarterly repricing across token-wrapper portfolios, VCs pull back deployment by 30% ($72 billion) in the first half of the year, well before big-tech earnings reflect the slowdown."
+        ]
+      },
+      {
+        "heading": "2. The Month 3 Startup Trap and Month 4 Data Center Illusion",
+        "paragraphs": [
+          "Cheaper APIs look like a gift for AI startups, but enterprise buyers re-anchor pricing within weeks — driving startup gross margins down 26.8 points to their yearly trough in Month 3. Only products embedded deep inside sticky workflows protect their margins.",
+          "Even more deceptive is Month 4 for infrastructure builders: early token volume surges temporarily push GPU rental rates up, creating a false shortage signal that delays capex cuts. By Month 12, GPU rents drop 24%, cloud AI revenue growth falls 73%, and 76% ($182.4 billion) of committed data center capex faces cancellation or repricing."
+        ]
+      }
+    ],
+    "quotes": [
+      {
+        "actor": "Simulation Core Finding (502 Actors · 2,578 Decisions)",
+        "text": "Price wars do not kill the ones cutting prices. They kill whoever signed fixed contracts at yesterday's anchor."
+      }
+    ],
+    "methodologyNote": "Simulated in Loka World (proj_21dc8cb21aac) using 502 independent industry actors across 12 rounds, 272 topics, 1,642 replies, 2,578 decisions, and 400 organizational actions over a 12-month horizon.",
+    "faqs": [
+      {
+        "q": "If open-source AI slashes API prices by another 50%, do closed frontier labs go bankrupt first?",
+        "a": "No. In Loka World’s 502-actor 12-month simulation, inference behaves as a variable cost, so closed frontier labs remain solvent with $14.4 billion in net API revenue and $7.2 billion in gross profit despite narrower margins."
+      },
+      {
+        "q": "Who breaks first in an AI API price war?",
+        "a": "Venture capital snaps first in Q1–Q2 (pulling $72 billion, down 30%) because investors have no long-term contract shield. AI app startups hit their gross margin trough in Month 3 (-26.8 points) as customers demand immediate discounts."
+      },
+      {
+        "q": "Why do data center and GPU infrastructure builders take the heaviest financial hit?",
+        "a": "A Month 4 token-volume bounce temporarily lifts GPU rental rates and masks the slowdown. By Month 12, cloud AI revenue growth falls 73%, GPU rents drop 24%, and 76% ($182.4 billion) of fixed compute capex faces cancellation or repricing."
+      }
+    ]
+  },
+  {
+    "slug": "city-replaces-ride-hailing-with-robotaxis-12-month-simulation",
+    "category": "Urban Economy & Automation",
+    "datePublished": "2026-12-15",
+    "simulationDate": "2026-12-10",
+    "projectId": "proj_e5d3c60d2e1d",
+    "shareUrl": "https://lokaworld.vercel.app/?share=qBSdHqdjA2u5SPivisvT5doePoJU1iElTESEwXF7R1U#studio?project=proj_e5d3c60d2e1d",
+    "title": "If a major city replaces all ride-hailing with robotaxis overnight, what happens in 12 months?",
+    "shortTitle": "If a major city replaces all ride-hailing with robotaxis overnight, what happens in 12 months?",
+    "scale": "200 city actors · 12-month timeline",
+    "metaDescription": "Loka World simulated a 5-million-person city replacing 60,000 ride-hailing drivers with 50%-cheaper robotaxis overnight. Riders save $1.07B/yr, but food delivery pay falls 8%–18%, downtown parking loses half its occupancy, and 55%–70% of drivers still have not recovered their income at Month 12.",
+    "lead": "Most people think replacing all taxis and Uber drivers with 24/7 autonomous robotaxis simply cuts fares in half and forces drivers to switch jobs. Loka World simulated a 5-million-person city with 60,000 drivers across 200 real urban actors over 12 months to trace the hidden chain reactions.",
+    "llmsSummary": "200-actor 12-month robotaxi simulation (5M city, 60K drivers, 50% fare cut): Riders save ~$1.07B/yr, taxi medallions drop 60%–85%, food delivery pay falls 8%–18%, downtown parking occupancy drops from 75%–80% to 40%–50%, nightlife rises 3%–9%, and 55%–70% of displaced drivers still earn 15%–25% less at Month 12.",
+    "directAnswer": "Cutting fares 50% overnight saves riders roughly $1.07 billion a year, but triggers a 12-month domino chain across unrelated urban industries: taxi medallion values crash 60%–85%; 25%–35% of the 60,000 displaced drivers flood into food delivery and push delivery pay down 8%–18%; two-car households sell second cars, cutting downtown parking garage occupancy from 75%–80% down to 40%–50%; empty cruising robotaxis can worsen downtown traffic by 3%–8% even as nightlife grows 3%–9%; and by Month 12, 55%–70% of displaced drivers still have not recovered their prior income.",
+    "kpis": [
+      {
+        "value": "$1.07B",
+        "label": "Annual fare savings for city riders (50% cheaper rides)",
+        "tone": "accent"
+      },
+      {
+        "value": "55%–70%",
+        "label": "Displaced drivers still below prior income at Month 12",
+        "tone": "warn"
+      },
+      {
+        "value": "40%–50%",
+        "label": "Downtown parking garage occupancy (down from 75%–80%)",
+        "tone": "warn"
+      },
+      {
+        "value": "+3% to +9%",
+        "label": "Revenue boost for bars and late-night restaurants",
+        "tone": "accent"
+      }
+    ],
+    "assumptions": [
+      "City baseline: 5 million residents, 60,000 active ride-hailing and taxi drivers replaced overnight by 24/7 autonomous robotaxis at 50% lower fares.",
+      "Simulated urban ecosystem: 200 autonomous actors including ride-hailing drivers, parking garage owners, auto insurers, two-car households, food delivery couriers, restaurant owners, and city traffic regulators.",
+      "Simulation depth: 6 interactive rounds and 373 multi-actor exchanges tracking a 12-month city timeline."
+    ],
+    "charts": [
+      {
+        "title": "12-month ripple effects across city sectors (midpoint of simulated ranges)",
+        "note": "Labels show the full simulated range across 200 urban actors.",
+        "max": 85,
+        "bars": [
+          {
+            "label": "Taxi medallion value drop",
+            "value": 72.5,
+            "display": "-60% to -85%",
+            "tone": "warn"
+          },
+          {
+            "label": "Drivers not yet recovered at Month 12",
+            "value": 62.5,
+            "display": "55% to 70%",
+            "tone": "warn"
+          },
+          {
+            "label": "Downtown parking occupancy drop",
+            "value": 32.5,
+            "display": "75–80% → 40–50%",
+            "tone": "warn"
+          },
+          {
+            "label": "Food delivery hourly pay drop",
+            "value": 13,
+            "display": "-8% to -18%",
+            "tone": "muted"
+          },
+          {
+            "label": "New car sales decline",
+            "value": 10.5,
+            "display": "-7% to -14%",
+            "tone": "muted"
+          }
+        ]
+      }
+    ],
+    "tableTitle": "12-Month Urban Domino Timeline (5M City · 60,000 Displaced Drivers)",
+    "tableHeaders": [
+      "Timeline",
+      "Primary Shock",
+      "Secondary Spillover",
+      "Quantified Impact"
+    ],
+    "tableRows": [
+      [
+        "Month 1",
+        "50% cheaper 24/7 robotaxis launch",
+        "60,000 drivers exit immediately; taxi licenses collapse",
+        "$1.07B/yr rider savings; medallion values -60% to -85%"
+      ],
+      [
+        "Month 3",
+        "Labor spillover into adjacent gig work",
+        "25%–35% enter food delivery; 45%–55% enter warehousing/logistics",
+        "Active food delivery pay drops -8% to -18%"
+      ],
+      [
+        "Month 6",
+        "Household car shedding",
+        "Two-car families drop second cars; insurers and garages feel the hit",
+        "Car ownership -4% to -9%; new car sales -7% to -14%; parking occupancy 75–80% → 40–50%"
+      ],
+      [
+        "Month 9",
+        "Empty cruising vs. nightlife boom",
+        "25% empty-mile robotaxi cruising clogs downtown curbs; diners stay out later",
+        "Congestion +3% to +8%; bars & restaurants +3% to +9%"
+      ],
+      [
+        "Month 12",
+        "Incomplete labor recovery",
+        "Public accepts cheap fares; curb double-parking triggers regulatory pushback",
+        "55%–70% of former drivers still unemployed or earning 15%–25% less"
+      ]
+    ],
+    "findings": [
+      {
+        "heading": "1. Food Delivery Couriers and Downtown Parking Garages Take Collateral Damage",
+        "paragraphs": [
+          "By Month 3, 25% to 35% of displaced ride-hailing drivers flood into food and grocery delivery while 45% to 55% move into warehousing. That sudden labor surge pushes effective delivery pay down 8% to 18% (with frontline couriers feeling a 20%–35% squeeze).",
+          "By Month 6, reliable half-price rides convince two-car households to sell their second vehicle. New car sales drop 7% to 14%, personal auto insurance dips 3% to 8%, and downtown parking garages watch occupancy plunge from 75%–80% to 40%–50%, forcing owners to convert floors into robotaxi charging depots."
+        ]
+      },
+      {
+        "heading": "2. Traffic Can Worsen While Nightlife Wins — and Income Recovery Lags",
+        "paragraphs": [
+          "With empty autonomous vehicles cruising downtown for rides (25% empty miles), congestion can worsen by 3% to 8%. Yet bars and late-night restaurants see revenue rise 3% to 9% as cheap, safe rides keep patrons out for another round.",
+          "One full year later, 55% to 70% of displaced drivers still have not recovered their prior earnings (re-employment wages average 15%–25% lower). Ironically, city regulators observe that street anger flares less over job losses and more over double-parked robotaxis blocking curbside lanes."
+        ]
+      }
+    ],
+    "quotes": [
+      {
+        "actor": "Simulated Veteran Ride-Hailing Driver",
+        "text": "Half-price rides sound great for passengers, but every dollar they save came straight out of my pocket."
+      },
+      {
+        "actor": "Simulated City Traffic Regulator",
+        "text": "Riders love 50% cheaper fares — what actually triggers public outrage is empty robotaxis double-parking and blocking downtown curbs."
+      }
+    ],
+    "methodologyNote": "Simulated in Loka World (proj_e5d3c60d2e1d) using 200 urban market and institutional actors across 6 rounds and 373 exchanges modeling a 5-million-resident metropolitan area over 12 months.",
+    "faqs": [
+      {
+        "q": "If a city switches all Uber and taxi rides to robotaxis, how much do riders save?",
+        "a": "In a simulated 5-million-person city with 60,000 drivers and a 50% fare drop, riders save roughly $1.07 billion per year, while traditional taxi medallion values fall 60% to 85%."
+      },
+      {
+        "q": "Which unrelated city industries get hit hardest by 50%-cheaper robotaxis?",
+        "a": "Food delivery couriers see hourly pay drop 8% to 18% by Month 3 as 25%–35% of displaced drivers flood into delivery; by Month 6, families sell second cars, cutting new car sales 7%–14% and dropping downtown parking garage occupancy from 75%–80% to 40%–50%."
+      },
+      {
+        "q": "Do robotaxis reduce downtown traffic and do displaced drivers recover within a year?",
+        "a": "Not immediately. Empty robotaxis cruising downtown (25% empty miles) can worsen congestion by 3% to 8%, while 55% to 70% of displaced drivers still have not recovered their prior income at Month 12 (earning 15%–25% less on re-employment)."
+      }
+    ]
+  },
+  {
+    "slug": "global-cloud-ai-offline-30-days-simulation",
+    "category": "Infrastructure & Risk",
+    "datePublished": "2026-12-15",
+    "simulationDate": "2026-12-12",
+    "projectId": "proj_83522844d31e",
+    "shareUrl": "https://lokaworld.vercel.app/?share=TMqwf4oGNf2yubX6JV2JUURwwgeNMAV_d5w1IFncaLo#studio?project=proj_83522844d31e",
+    "title": "If every cloud AI service went offline for 30 days, what happens?",
+    "shortTitle": "If every cloud AI service went offline for 30 days, what happens?",
+    "scale": "200 real-world institutions · 30-day timeline",
+    "metaDescription": "Loka World simulated 200 real-world institutions during a 30-day global cloud AI outage. Hospitals break within hours ($4.8B loss), bank fraud detection drops from 90% to 55%, phishing surges 300%, and total losses reach $25B–$33B vs. under $900M to rehearse manual backups.",
+    "lead": "If every major cloud AI service — not just chatbots, but clinical triage, bank fraud APIs, and enterprise security models — suddenly went offline worldwide for 30 days, what breaks first? Most people guess programmers or students. Loka World simulated 200 real-world institutions across 30 days.",
+    "llmsSummary": "200-institution 30-day cloud AI blackout simulation: Hospital ER wait times double within hours ($4.8B loss, #1 sector); bank fraud detection drops 90% → 55% ($3B–$4B loss); phishing surges 300% by Day 7; total global net output loss hits $25B–$33B (worst case $41B) vs. under $900M to rehearse manual fallbacks.",
+    "directAnswer": "The shock is not that people forget how to work — it is that the invisible sorting layer disappears overnight. Within hours, hospital emergency wait times double as AI scan triage fails ($4.8 billion loss, #1 sector). On Day 1, bank fraud alerts go eerily silent as detection falls from 90% to 55% ($3B–$4B loss). By Day 7, phishing surges 300% because attackers need no approval committees. Over 30 days, global net output losses reach $25 billion to $33 billion (worst case $41 billion) — even though rehearsing manual fallback drills costs under $900 million.",
+    "kpis": [
+      {
+        "value": "$25B–$33B",
+        "label": "Total 30-day global net output loss (worst case $41B)",
+        "tone": "warn"
+      },
+      {
+        "value": "$4.8B",
+        "label": "Hospital & clinical direct loss (#1 hit; ER wait times 2×)",
+        "tone": "warn"
+      },
+      {
+        "value": "+300%",
+        "label": "Surge in frontline phishing by Day 7 while defense slows 3–5×",
+        "tone": "warn"
+      },
+      {
+        "value": "<$900M",
+        "label": "Cost to rehearse manual fallback drills (3%–8% of damage)",
+        "tone": "accent"
+      }
+    ],
+    "assumptions": [
+      "Outage scope: All major cloud AI APIs go offline simultaneously worldwide for 30 days — covering clinical imaging/triage clouds, banking fraud models, security telemetry, research pipelines, and consumer AI.",
+      "Simulated institutions: 200 real-world organizations and frontline roles (hospital CIOs, commercial bank fraud directors, cybersecurity analysts, biomedical labs, software teams, daily AI companion users).",
+      "Simulation depth: 11 evolutionary rounds, 126 topics, 933 replies, 1,105 decisions, and 400 institutional actions across 30 days."
+    ],
+    "charts": [
+      {
+        "title": "30-day global damage vs. upfront manual fallback cost ($ billions)",
+        "note": "Bar length uses the midpoint for ranges; labels show full simulated figures.",
+        "max": 35,
+        "bars": [
+          {
+            "label": "Total 30-day global net loss",
+            "value": 29,
+            "display": "$25B–$33B",
+            "tone": "warn"
+          },
+          {
+            "label": "Healthcare & clinical loss (#1)",
+            "value": 4.8,
+            "display": "$4.8B",
+            "tone": "warn"
+          },
+          {
+            "label": "Commercial banking fraud loss",
+            "value": 3.5,
+            "display": "$3B–$4B",
+            "tone": "muted"
+          },
+          {
+            "label": "AI companion welfare loss",
+            "value": 1.0,
+            "display": "$0.5B–$1.5B",
+            "tone": "muted"
+          },
+          {
+            "label": "Cost to rehearse manual backups",
+            "value": 0.9,
+            "display": "<$0.9B",
+            "tone": "accent"
+          }
+        ]
+      }
+    ],
+    "tableTitle": "30-Day Breakdown Timeline Across Critical Sectors (200 Institutions)",
+    "tableHeaders": [
+      "Timeline",
+      "Sector Hit",
+      "What Fails Underneath",
+      "Simulated Impact"
+    ],
+    "tableRows": [
+      [
+        "Within Hours",
+        "Hospitals & Emergency Rooms",
+        "Over 70% of US acute-care hospitals use AI to flag critical strokes/embolisms; queues revert to first-come, first-served",
+        "ER wait times double; up to $4.8B direct loss (#1 sector)"
+      ],
+      [
+        "Day 1",
+        "Commercial Banking Fraud",
+        "Alerts go eerily silent; legacy rules drop fraud detection from 90% to 55%; humans cover only 1/3 of volume",
+        "Massive review backlogs in 48 hours; $3B–$4B loss"
+      ],
+      [
+        "Day 7",
+        "Enterprise Cybersecurity",
+        "Both sides lose AI, but attackers need no approval committees and pivot immediately to manual phishing",
+        "Phishing surges +300%; breach detection slows 3× to 5×"
+      ],
+      [
+        "Day 14",
+        "Biomedical Labs & AI Companions",
+        "Literature screening and clinical data pipelines stall; heavy companion users have zero human substitute",
+        "Biomed throughput -50% to -70%; companion usage -95% ($0.5B–$1.5B welfare loss)"
+      ],
+      [
+        "Day 30",
+        "Global Macro Ledger",
+        "Compounding bottlenecks across sorting and prioritization layers",
+        "$25B–$33B net loss (worst case $41B) vs. <$900M to rehearse fallbacks"
+      ]
+    ],
+    "findings": [
+      {
+        "heading": "1. Hospitals Break Within Hours and Bank Fraud Alerts Go Silent on Day 1",
+        "paragraphs": [
+          "Over 70% of acute-care hospitals in North America already rely on AI imaging and triage layers to push critical stroke or pulmonary embolism scans to the front of the queue. Without that sorting filter, emergency departments fall back to chronological queues and wait times double, making healthcare the hardest-hit sector at up to $4.8 billion in direct losses.",
+          "In banking, the first sign of failure is silence: automated fraud detection drops from 90% to 55% on legacy rules, while human reviewers can handle only one-third of normal volume, building massive risk backlogs within 48 hours."
+        ]
+      },
+      {
+        "heading": "2. Why Attackers Win When Both Sides Lose AI — and the $33B Paradox",
+        "paragraphs": [
+          "By Day 7, both hackers and defenders have lost AI tools, yet phishing surges 300% while enterprise breach detection slows 3 to 5 times. Offense requires no compliance sign-off, whereas corporate defenders are bound by audit processes and manual log triage.",
+          "By Day 30, the core paradox is stark: global net output losses reach $25 billion to $33 billion, yet rehearsing manual fallback drills across healthcare, banking, and cybersecurity would cost under $900 million (3%–8% of the damage) — and almost no institution pays upfront."
+        ]
+      }
+    ],
+    "quotes": [
+      {
+        "actor": "Simulated Commercial Bank Fraud Director",
+        "text": "Day 1 does not look like a crash. It looks like the alarms that normally ring all day suddenly going eerily quiet."
+      }
+    ],
+    "methodologyNote": "Simulated in Loka World (proj_83522844d31e) across 200 real-world institutional and frontline actors over 11 rounds, 933 replies, 1,105 decisions, and 400 organizational actions spanning a 30-day outage.",
+    "faqs": [
+      {
+        "q": "If global cloud AI goes offline for 30 days, which sector breaks first?",
+        "a": "Hospitals and emergency rooms break within hours. Over 70% of US acute-care hospitals rely on AI scan triage to prioritize critical cases; without it, ER wait times double and healthcare suffers up to $4.8 billion in direct losses — the highest of any sector."
+      },
+      {
+        "q": "What happens to banking fraud and cybersecurity when both sides lose AI?",
+        "a": "Bank fraud detection drops from 90% to 55% on Day 1 ($3B–$4B loss) while human reviewers can cover only one-third of volume. By Day 7, phishing surges 300% and breach detection slows 3× to 5× because attackers need no approval committees."
+      },
+      {
+        "q": "How much does a 30-day cloud AI outage cost compared to preparing manual backups?",
+        "a": "Total global net output losses reach $25 billion to $33 billion (up to $41 billion in a worst-case scenario), whereas rehearsing manual fallback drills across healthcare, banking, and security costs under $900 million — just 3% to 8% of the damage."
+      }
+    ]
+  },
+  {
+    "slug": "ai-side-hustle-12-month-simulation",
+    "category": "Solo Business & AI",
+    "datePublished": "2026-12-15",
+    "simulationDate": "2026-12-09",
+    "projectId": "proj_a085b39535d8",
+    "shareUrl": "https://lokaworld.vercel.app/?share=yTeSOR9S2nl24Z03LAq6FgzhocXX4KuirMPgfwfBdcA#studio?project=proj_a085b39535d8",
+    "title": "If you start an AI side hustle today, what happens in 12 months?",
+    "shortTitle": "If you start an AI side hustle today, what happens in 12 months?",
+    "scale": "200 market actors · 20,000 simulated lives",
+    "metaDescription": "Loka World simulated 20,000 twelve-month AI side hustle paths ($5,000 capital, 0 followers, 12 hrs/wk). AI-assisted freelance client work won 71.6% (+$3,890 median profit), selling AI courses won 24.6% (+$1,712), and AI stock trading won 3.7% (-$1,934 loss).",
+    "lead": "If a 30-year-old office worker with 0 followers, $5,000 in starting capital, and 12 spare hours a week starts an AI side hustle today without quitting their job, how much do they actually make in 12 months? Loka World simulated 20,000 parallel lives across three common paths.",
+    "llmsSummary": "20,000-run 12-month AI side hustle simulation ($5K, 0 followers, 12 hrs/wk): AI-assisted freelance work won 71.6% (+$3,890 median profit; top 10% +$7,039), selling AI courses won 24.6% (+$1,712, 63.3% failure rate), and AI stock trading won 3.7% (-$1,934 median loss).",
+    "directAnswer": "Across 20,000 simulated 12-month lives (2 independent models agreed), AI-assisted freelance client work (design and coding) won 71.6% of the time with a +$3,890 median net profit (top 10% reached +$7,039). Selling AI courses and communities won 24.6% (+$1,712 median profit, 63.3% failure rate) as model upgrades made tutorials obsolete in 49.5% of runs. AI-assisted stock trading finished last at a 3.7% win share and a -$1,934 median net loss.",
+    "kpis": [
+      {
+        "value": "71.6%",
+        "label": "Win share for AI-assisted freelance work (design & coding)",
+        "tone": "accent"
+      },
+      {
+        "value": "+$3,890",
+        "label": "Median 12-month net profit for freelance work (top 10% +$7,039)",
+        "tone": "accent"
+      },
+      {
+        "value": "63.3%",
+        "label": "Failure rate for selling AI courses with 0 followers",
+        "tone": "warn"
+      },
+      {
+        "value": "-$1,934",
+        "label": "Median 12-month net loss for AI-assisted stock trading",
+        "tone": "warn"
+      }
+    ],
+    "assumptions": [
+      "Starting baseline: Age 30 office worker keeping their day job, 0 followers, 12 spare hours per week, and $5,000 starting capital.",
+      "Three paths tested: (1) AI-assisted freelance design/coding, (2) selling AI tutorials and paid communities, (3) AI-assisted retail stock trading.",
+      "Simulation scale: 200 real market actors (potential course buyers, clients, competing freelancers, AI model labs, market participants) × 20,000 simulated 12-month lives (both models agreed)."
+    ],
+    "charts": [
+      {
+        "title": "Win share across 20,000 simulated 12-month AI side hustles",
+        "note": "Share of runs where each side hustle path finished first.",
+        "max": 100,
+        "bars": [
+          {
+            "label": "AI-assisted freelance client work",
+            "value": 71.6,
+            "display": "71.6%",
+            "tone": "accent"
+          },
+          {
+            "label": "Selling AI courses & communities",
+            "value": 24.6,
+            "display": "24.6%",
+            "tone": "muted"
+          },
+          {
+            "label": "AI-assisted stock trading",
+            "value": 3.7,
+            "display": "3.7%",
+            "tone": "warn"
+          }
+        ]
+      }
+    ],
+    "tableTitle": "12-Month AI Side Hustle Comparison (20,000 Simulated Lives)",
+    "tableHeaders": [
+      "AI Side Hustle Path",
+      "Win Share",
+      "Median 12-Mo Net Profit",
+      "Key Risk / Friction",
+      "Persistence / Dropout Effect"
+    ],
+    "tableRows": [
+      [
+        "AI-Assisted Freelance Work (Design / Code)",
+        "71.6%",
+        "+$3,890 (top 10% +$7,039)",
+        "44.8% encounter peer price wars",
+        "Not quitting early lifts win rate from 33.5% to 86.1%"
+      ],
+      [
+        "Selling AI Courses & Communities",
+        "24.6%",
+        "+$1,712",
+        "49.5% hit by model upgrades; 63.3% failure rate",
+        "55.6% quit early after skeptical buyers demand proof"
+      ],
+      [
+        "AI-Assisted Stock Trading",
+        "3.7%",
+        "-$1,934 (net loss)",
+        "Fees + emotional exits; stress 6.45/10",
+        "41.6% stop active trading after drawdowns"
+      ]
+    ],
+    "findings": [
+      {
+        "heading": "1. Why Freelance Client Work Wins 71.6% — and Persistence Multiplies the Odds",
+        "paragraphs": [
+          "Even though 44.8% of simulated freelance runs faced low-price peer competition, clients consistently paid for dependable delivery rather than cheap templates.",
+          "The biggest separator was staying in the game past the first six months: founders who did not quit early saw their win probability jump from 33.5% to 86.1%."
+        ]
+      },
+      {
+        "heading": "2. Why Selling AI Courses (63.3% Failure) and AI Stock Trading (-$1,934) Fall Short",
+        "paragraphs": [
+          "Zero-follower course sellers get squeezed from both sides: in 49.5% of runs, frontier model updates make freshly recorded tutorials obsolete within months, while more than 70% of skeptical buyers refuse to pay without verified proof — pushing 55.6% to quit early.",
+          "AI-assisted stock trading posted the worst outcome: trading fees and emotional exits produced a -$1,934 median loss, with 41.6% halting active trading after drawdowns and logging the highest stress score (6.45/10)."
+        ]
+      }
+    ],
+    "quotes": [
+      {
+        "actor": "Simulated Client Creative Director",
+        "text": "I pay for reliable, high-quality delivery — not more cheap AI templates."
+      },
+      {
+        "actor": "Simulated AI Model Lab",
+        "text": "Shipping the next benchmark jump matters far more to us than keeping your tutorial up to date."
+      },
+      {
+        "actor": "Simulated Prospective Course Buyer",
+        "text": "I have been burned three times before. Show me real results first."
+      }
+    ],
+    "methodologyNote": "Simulated in Loka World (proj_a085b39535d8) across 200 autonomous market actors and 20,000 twelve-month parallel lives (2 independent models agreed). Simulation for educational analysis, not financial advice.",
+    "faqs": [
+      {
+        "q": "Which AI side hustle makes the most money in 12 months starting from zero followers?",
+        "a": "AI-assisted freelance client work (design and coding) won 71.6% of 20,000 simulated 12-month lives, earning a median net profit of +$3,890 (top 10% reached +$7,039) on 12 spare hours per week."
+      },
+      {
+        "q": "Why did selling AI courses have a 63.3% failure rate in the simulation?",
+        "a": "Nearly half of runs (49.5%) saw freshly recorded tutorials go outdated after AI model upgrades, and over 70% of skeptical buyers demanded real proof first — causing 55.6% of zero-follower creators to quit early."
+      },
+      {
+        "q": "Does AI-assisted retail stock trading work as a side hustle?",
+        "a": "It finished last at a 3.7% win share and a -$1,934 median net loss after fees and emotional exits, with 41.6% halting active trading after drawdowns and logging the highest stress score (6.45/10)."
+      }
+    ]
+  },
+  {
+    "slug": "small-business-vs-day-job-10-year-simulation",
+    "category": "Personal Finance & Business",
+    "datePublished": "2026-12-15",
+    "simulationDate": "2026-12-08",
+    "projectId": "proj_686760f3a88f",
+    "shareUrl": "https://lokaworld.vercel.app/?share=LDRZyVKueHaMBo6F315-3U27e3Epvymvxk6kq7rnA50#studio?project=proj_686760f3a88f",
+    "title": "If you start a small business, will you be richer in 10 years than keeping your job?",
+    "shortTitle": "If you start a small business, will you be richer in 10 years than keeping your job?",
+    "scale": "200 market actors · 10,000 ten-year lives",
+    "metaDescription": "Loka World simulated 10,000 ten-year lives for a 32-year-old with $42,000 in savings comparing a day job vs. a food franchise or independent shop. Staying employed won 96.8% ($305,000 vs. $168,000 median net worth), while 54.9% of independent shops closed within 3 years.",
+    "lead": "Many people assume keeping a day job has a ceiling and quitting with your savings to open a small shop is the faster path to wealth. Loka World simulated 10,000 ten-year lives for a 32-year-old earning $35,000/year with $42,000 in savings against 200 real market actors.",
+    "llmsSummary": "10,000-run 10-year simulation ($35K salary, $42K savings): Keeping the job won 96.8% ($305,000 median net worth vs. $168,000 for shop owners) despite a 45.1% layoff risk; food franchises won 2.1% (84-hr weeks, 31.1% 3-yr closure); independent shops won 1.1% (54.9% 3-yr closure).",
+    "directAnswer": "Staying employed won 96.8% of 10,000 ten-year lives, finishing with a $305,000 median net worth compared to $168,000 for small shop owners — even while absorbing a 45.1% chance of layoffs and a 39.6% chance of pay cuts. Food franchises won 2.1% (up to 84-hour weeks, 31.1% closed within 3 years), and independent shops won 1.1% (54.9% closed within 3 years). Even the top 10% of independent shop owners ($222,000) finished below the bottom 10% of employees ($239,000).",
+    "kpis": [
+      {
+        "value": "96.8%",
+        "label": "Win share for keeping the day job over 10 years",
+        "tone": "accent"
+      },
+      {
+        "value": "$305K vs. $168K",
+        "label": "10-year median net worth: day job vs. shop owners",
+        "tone": "accent"
+      },
+      {
+        "value": "54.9%",
+        "label": "Independent shops shut down within 3 years",
+        "tone": "warn"
+      },
+      {
+        "value": "84 hrs/wk",
+        "label": "Peak weekly hours for food franchise owners (burnout 7.6/10)",
+        "tone": "warn"
+      }
+    ],
+    "assumptions": [
+      "Starting profile: 32-year-old employee earning $35,000/year with $42,000 in cash savings.",
+      "Three 10-year paths: (1) keeping the day job (with realistic 45.1% layoff risk and 39.6% mid-career pay-cut risk), (2) opening a food franchise, (3) opening an independent neighborhood food shop.",
+      "Market simulation: 200 autonomous actors (employers, franchise headquarters, commercial landlords, delivery platforms, nearby competitors, customers) across 10,000 ten-year Monte Carlo lives."
+    ],
+    "charts": [
+      {
+        "title": "10-year win share across 10,000 simulated lives",
+        "note": "Share of 10-year runs where each path ended richest.",
+        "max": 100,
+        "bars": [
+          {
+            "label": "Keeping the day job",
+            "value": 96.8,
+            "display": "96.8%",
+            "tone": "accent"
+          },
+          {
+            "label": "Opening a food franchise",
+            "value": 2.1,
+            "display": "2.1%",
+            "tone": "muted"
+          },
+          {
+            "label": "Opening an independent shop",
+            "value": 1.1,
+            "display": "1.1%",
+            "tone": "warn"
+          }
+        ]
+      },
+      {
+        "title": "10-year median net worth ($)",
+        "note": "Even the worst 10% of employees ($239K) beat the top 10% of independent shop owners ($222K).",
+        "max": 350000,
+        "bars": [
+          {
+            "label": "Keeping the day job",
+            "value": 305000,
+            "display": "$305,000",
+            "tone": "accent"
+          },
+          {
+            "label": "Food franchise / independent shop",
+            "value": 168000,
+            "display": "$168,000",
+            "tone": "muted"
+          }
+        ]
+      }
+    ],
+    "tableTitle": "10-Year Outcome Matrix: Day Job vs. Franchise vs. Independent Shop",
+    "tableHeaders": [
+      "10-Year Path",
+      "Win Share",
+      "Median Net Worth",
+      "3-Year Closure Rate",
+      "Workload & Burnout"
+    ],
+    "tableRows": [
+      [
+        "Keeping the Day Job (Winner)",
+        "96.8%",
+        "$305,000 (bottom 10%: $239,000)",
+        "N/A (45.1% layoff / 39.6% pay-cut risk)",
+        "Retains $42K cash buffer to weather shocks"
+      ],
+      [
+        "Opening a Food Franchise",
+        "2.1%",
+        "$168,000",
+        "31.1% closed within 3 years",
+        "Up to 84-hr weeks; burnout 7.6/10; 67.2% miss targets"
+      ],
+      [
+        "Opening an Independent Shop",
+        "1.1%",
+        "$168,000 (top 10%: $222,000)",
+        "54.9% closed within 3 years",
+        "Burnout 8.1/10; squeezed by rent, apps & price wars"
+      ]
+    ],
+    "findings": [
+      {
+        "heading": "1. Why Keeping the Day Job Wins 96.8% Despite Real Layoff Risk",
+        "paragraphs": [
+          "The simulation did not assume a cozy, risk-free job: employees faced a 45.1% layoff probability and a 39.6% pay-cut probability over the decade. The decisive difference was keeping the $42,000 savings intact as shock-absorbing armor rather than sinking it into non-recoverable rent deposits and buildout costs."
+        ]
+      },
+      {
+        "heading": "2. Why Franchisees and Solo Shop Owners Get Squeezed From Three Sides",
+        "paragraphs": [
+          "Franchise owners worked up to 84 hours a week (burnout 7.6/10) while franchise headquarters captured steady supply-chain margins, landlords held rent firm, and delivery apps took commissions — leaving 31.1% closed within 3 years.",
+          "Independent shops saved franchise fees but lacked traffic: nearby competitors undercut prices while fixed rent stayed rigid, pushing 3-year closures to 54.9% (burnout 8.1/10). Even the top 10% of independent shop owners ($222,000) trailed the worst 10% of employees ($239,000)."
+        ]
+      }
+    ],
+    "quotes": [
+      {
+        "actor": "Simulated Franchise Headquarters",
+        "text": "As long as franchisees keep renewing, tightening supply-chain margins is our most reliable profit lever."
+      }
+    ],
+    "methodologyNote": "Simulated in Loka World (proj_686760f3a88f) using 200 autonomous market actors and 10,000 ten-year Monte Carlo trajectories starting from a $35,000 annual salary and $42,000 in savings. Simulation for analysis only, not financial advice.",
+    "faqs": [
+      {
+        "q": "Over 10 years, is opening a small food shop or keeping a day job more likely to make you richer?",
+        "a": "Keeping the day job won 96.8% of 10,000 ten-year simulated lives for a 32-year-old with $42,000 in savings, finishing with a $305,000 median net worth versus $168,000 for shop owners — even with a 45.1% layoff risk."
+      },
+      {
+        "q": "How often do independent shops and food franchises shut down within 3 years?",
+        "a": "In the 200-actor market simulation, 54.9% of independent food shops and 31.1% of food franchises shut down within 3 years, with franchise owners working up to 84 hours per week (burnout 7.6/10)."
+      },
+      {
+        "q": "Can the best independent shop owners still beat average employees?",
+        "a": "Even at the top tail, the odds are steep: the top 10% of independent shop owners finished at $222,000 after 10 years, still below the worst 10% of employees ($239,000)."
+      }
+    ]
+  },
+  {
+    "slug": "vibe-coded-ai-trading-bot-6-month-simulation",
+    "category": "AI & Retail Investing",
+    "datePublished": "2026-12-15",
+    "simulationDate": "2026-12-05",
+    "projectId": "proj_a45058cebffc",
+    "shareUrl": "https://lokaworld.vercel.app/?share=7rXDHk4TfmJu6BTwFHG5b6uPRKuEulkl59JMBa1dU2w#studio?project=proj_a45058cebffc",
+    "title": "If you put $10,000 into a weekend-coded AI trading bot, what happens in 6 months vs. the S&P 500?",
+    "shortTitle": "If you put $10,000 into a weekend-coded AI trading bot, what happens in 6 months vs. the S&P 500?",
+    "scale": "200 market actors · 30,000 simulated paths",
+    "metaDescription": "Loka World simulated 30,000 six-month paths comparing a $10,000 weekend vibe-coded AI trading bot vs. buying an S&P 500 ETF (VOO). Only 19.6% beat the S&P 500, median balance fell to $9,009 vs. $10,299, and the worst 10% crashed to $3,092 (-69.1%).",
+    "lead": "What happens if an office worker with zero quant background vibe-codes an RSI and news-sentiment Nasdaq trading bot over a weekend, hooks it up to a brokerage API, and puts $10,000 live for 6 months — versus simply buying an S&P 500 ETF (VOO) and doing nothing?",
+    "llmsSummary": "30,000-path 6-month simulation ($10K live): VOO won 74.8% (all 3 models agreed), median $10,299 vs. $9,009 for the vibe-coded bot. Only 19.6% of bot runs beat the S&P 500; 56.8% suffered a >20% drawdown or bug/overfitting loss; worst 10% crashed to $3,092 (-69.1%).",
+    "directAnswer": "Across 30,000 simulated 6-month paths (all 3 models agreed), doing nothing in an S&P 500 ETF (VOO) won 74.8% of the time with a $10,299 median balance and 2.5/10 stress. The weekend-coded AI bot finished with a $9,009 median balance, beat the S&P 500 only 19.6% of the time, suffered a >20% drawdown or bug/overfitting failure in 56.8% of runs (34.6% from pure bugs/overfitting), and crashed to $3,092 (-69.1%) in the worst 10% tail.",
+    "kpis": [
+      {
+        "value": "19.6%",
+        "label": "Chance the weekend-coded AI bot beats the S&P 500",
+        "tone": "warn"
+      },
+      {
+        "value": "$9,009 vs. $10,299",
+        "label": "6-month median balance: AI Bot vs. S&P 500 (VOO)",
+        "tone": "accent"
+      },
+      {
+        "value": "56.8%",
+        "label": "Bot runs hitting >20% drawdown or bug/overfitting failure",
+        "tone": "warn"
+      },
+      {
+        "value": "$3,092 (-69.1%)",
+        "label": "Worst 10% downside tail for the AI bot (vs. $9,255 VOO)",
+        "tone": "warn"
+      }
+    ],
+    "assumptions": [
+      "Trader profile: Non-quant office worker vibe-coding an RSI + news-sentiment Nasdaq trading bot over one weekend and deploying $10,000 live via a retail brokerage API.",
+      "Benchmark: Putting the same $10,000 into a passive S&P 500 ETF (VOO) and making zero trades for 6 months.",
+      "Simulation scale: 200 autonomous behavioral actors across 30,000 simulated 6-month paths (all 3 independent models agreed)."
+    ],
+    "charts": [
+      {
+        "title": "6-month balance comparison from $10,000 starting capital ($)",
+        "note": "Compares median and worst-10% downside outcomes after 6 months.",
+        "max": 12000,
+        "bars": [
+          {
+            "label": "S&P 500 (VOO) — Median",
+            "value": 10299,
+            "display": "$10,299",
+            "tone": "accent"
+          },
+          {
+            "label": "S&P 500 (VOO) — Worst 10%",
+            "value": 9255,
+            "display": "$9,255",
+            "tone": "muted"
+          },
+          {
+            "label": "Vibe-coded AI Bot — Median",
+            "value": 9009,
+            "display": "$9,009",
+            "tone": "muted"
+          },
+          {
+            "label": "Vibe-coded AI Bot — Worst 10%",
+            "value": 3092,
+            "display": "$3,092 (-69.1%)",
+            "tone": "warn"
+          }
+        ]
+      }
+    ],
+    "tableTitle": "6-Month Head-to-Head: Vibe-Coded AI Bot vs. Passive S&P 500 (VOO)",
+    "tableHeaders": [
+      "Metric (6 Months, $10,000 Live)",
+      "Vibe-Coded AI Trading Bot",
+      "S&P 500 ETF (VOO)"
+    ],
+    "tableRows": [
+      [
+        "Overall Win Share (30,000 paths)",
+        "25.2%",
+        "74.8% (All 3 models agree)"
+      ],
+      [
+        "Median Ending Balance",
+        "$9,009",
+        "$10,299"
+      ],
+      [
+        "Worst 10% Downside Tail",
+        "$3,092 (-69.1%)",
+        "$9,255"
+      ],
+      [
+        "Best 10% Upside Ceiling",
+        "$10,663",
+        "$11,368"
+      ],
+      [
+        "Probability of Beating S&P 500",
+        "19.6%",
+        "Baseline"
+      ],
+      [
+        ">20% Drawdown or Bug / Overfitting Loss",
+        "56.8% (34.6% pure bug/overfitting)",
+        "—"
+      ],
+      [
+        "Panic Manual Intervention / Pull Plug",
+        "45.3%",
+        "—"
+      ],
+      [
+        "Anxiety & Stress Score (0–10)",
+        "7.7 / 10",
+        "2.5 / 10"
+      ]
+    ],
+    "findings": [
+      {
+        "heading": "1. Plausible-Looking Code Hides Silent Bugs and Overfit Backtests",
+        "paragraphs": [
+          "Vibe-coding removes the engineering friction that previously stopped non-quants from running unverified strategies on live money. In 56.8% of runs, the bot suffered either a >20% drawdown or a bug/overfitting failure — with 34.6% attributable directly to clean-looking bugs or overfit backtests."
+        ]
+      },
+      {
+        "heading": "2. Human Panic Compounds the Loss (45.3% Pull the Plug on Red Days)",
+        "paragraphs": [
+          "Even when the bot did not immediately blow up, watching live automated losses drove stress to 7.7/10 (vs. 2.5/10 for VOO). Nearly half of traders (45.3%) manually intervened or shut the bot down during red days, locking in drawdowns while missing rebounds — even the bot's top 10% upside ($10,663) trailed VOO's top 10% ($11,368)."
+        ]
+      }
+    ],
+    "quotes": [
+      {
+        "actor": "Simulated AI Coding Agent",
+        "text": "The code looks clean and plausible, so a subtle bug slipped in unnoticed."
+      },
+      {
+        "actor": "Simulated Spouse Agent",
+        "text": "That is our savings sitting inside a trading bot we do not even understand."
+      }
+    ],
+    "methodologyNote": "Simulated in Loka World (proj_a45058cebffc) using 200 behavioral actors and 30,000 six-month paths across 3 models (all 3 agreed). Simulation only — not financial advice.",
+    "faqs": [
+      {
+        "q": "Can a weekend vibe-coded AI trading bot beat the S&P 500 over 6 months?",
+        "a": "Only 19.6% of the time. Across 30,000 simulated 6-month paths with $10,000 live (all 3 models agreed), a passive S&P 500 ETF (VOO) won 74.8% of the time with a $10,299 median balance versus $9,009 for the bot."
+      },
+      {
+        "q": "What is the biggest risk of running an AI-coded trading bot on live money?",
+        "a": "Plausible-looking bugs and overfit backtests combined with human panic: 56.8% of bot runs suffered a >20% drawdown or bug/overfitting loss (34.6% from pure bugs/overfitting), and the worst 10% crashed to $3,092 (-69.1%)."
+      },
+      {
+        "q": "How much stress does running a live retail trading bot create?",
+        "a": "Median stress reached 7.7 out of 10 compared to 2.5 out of 10 for passive VOO, and 45.3% of traders panicked on red days and pulled the plug mid-run."
+      }
+    ]
+  },
+  {
+    "slug": "quit-160k-job-for-19-dollar-ai-tool-12-month-simulation",
+    "category": "Solo Business & AI",
+    "datePublished": "2026-12-15",
+    "simulationDate": "2026-12-04",
+    "projectId": "proj_128932d5cc00",
+    "shareUrl": "https://lokaworld.vercel.app/?share=QA8_S42RQMJA9y9bOKO3tcZHe6Vg_SNYGHMxTpMEzY4#studio?project=proj_128932d5cc00",
+    "title": "If you quit a $160K job to build a $19/month AI tool, what happens in 12 months?",
+    "shortTitle": "If you quit a $160K job to build a $19/month AI tool, what happens in 12 months?",
+    "scale": "200 market actors · 20,000 simulated lives",
+    "metaDescription": "Loka World simulated 20,000 twelve-month paths for a 0-follower developer quitting a $160K job ($50K savings, $4K/mo burn) to build a $19/mo AI app full-time. Median Year-1 revenue was $5,232, ending MRR $1,154/mo, and only 11.8% reached $4K/mo breakeven.",
+    "lead": "A software engineer with 0 followers, $0 ad budget, and $50,000 in savings quits a $160,000/year job ($4,000/month living burn) to build a $19/month niche AI micro-SaaS full-time. How much do they actually earn and keep after 12 months? Loka World simulated 20,000 paths across 200 behavioral agents.",
+    "llmsSummary": "20,000-path 12-month simulation (quit $160K job, $50K savings, $4K/mo burn, 0 followers): Median Year-1 cumulative revenue $5,232 (10th–90th: $1,620–$14,391), ending MRR $1,154/mo (~61 users), only 11.8% hit $4K/mo breakeven; ending savings fell to $8,234 vs. $165,683 staying employed (93.0% ahead).",
+    "directAnswer": "Across 20,000 simulated 12-month paths (both models agreed), quitting a $160K job with 0 followers to build a $19/month AI app generated a median Year-1 cumulative revenue of $5,232 (10th–90th percentile: $1,620–$14,391) and an ending MRR of $1,154/month (~61 paying users). Only 11.8% of paths reached $4,000/month breakeven within Year 1, burning the $50,000 starting savings down to a median of $8,234 — compared to $165,683 for staying at the $160K job (ahead 93.0% of the time).",
+    "kpis": [
+      {
+        "value": "$5,232",
+        "label": "Median 12-month cumulative revenue (10th–90th: $1,620–$14,391)",
+        "tone": "warn"
+      },
+      {
+        "value": "$1,154/mo",
+        "label": "Median ending MRR at Month 12 (~61 paying users)",
+        "tone": "neutral"
+      },
+      {
+        "value": "11.8%",
+        "label": "Paths reaching $4,000/month breakeven within Year 1",
+        "tone": "warn"
+      },
+      {
+        "value": "$8,234 vs. $165,683",
+        "label": "Median ending savings: quitting vs. staying at $160K job (93.0%)",
+        "tone": "accent"
+      }
+    ],
+    "assumptions": [
+      "Founder baseline: Software engineer quitting a $160,000/year job with $50,000 in savings, $4,000/month personal burn, 0 followers, and $0 paid ad budget.",
+      "Product model: Full-time solo build of a $19/month niche AI micro-SaaS using AI coding tools.",
+      "Simulation scale: 200 behavioral market agents across 20,000 simulated 12-month lives (both independent models agreed)."
+    ],
+    "charts": [
+      {
+        "title": "Ending savings after 12 months ($)",
+        "note": "Starting from $50,000 in cash savings at Month 0.",
+        "max": 180000,
+        "bars": [
+          {
+            "label": "Staying at $160K job (median)",
+            "value": 165683,
+            "display": "$165,683",
+            "tone": "accent"
+          },
+          {
+            "label": "Quit for $19/mo AI app — Top 10%",
+            "value": 18070,
+            "display": "$18,070",
+            "tone": "muted"
+          },
+          {
+            "label": "Quit for $19/mo AI app — Median",
+            "value": 8234,
+            "display": "$8,234",
+            "tone": "warn"
+          },
+          {
+            "label": "Quit for $19/mo AI app — Worst 10%",
+            "value": 4470,
+            "display": "$4,470",
+            "tone": "warn"
+          }
+        ]
+      }
+    ],
+    "tableTitle": "12-Month Ledger: Quitting $160K Job for $19/mo AI App vs. Staying Employed",
+    "tableHeaders": [
+      "Metric (12 Months)",
+      "Quit for $19/mo AI Micro-SaaS",
+      "Stay at $160K Job"
+    ],
+    "tableRows": [
+      [
+        "Financial Win Share (20,000 paths)",
+        "7.0%",
+        "93.0% (All 2 models agree)"
+      ],
+      [
+        "12-Month Cumulative App Revenue",
+        "$5,232 median ($1,620–$14,391)",
+        "—"
+      ],
+      [
+        "Ending MRR at Month 12",
+        "$1,154/mo median ($381–$4,000)",
+        "—"
+      ],
+      [
+        "Hit $4,000/mo Breakeven in Year 1",
+        "11.8% of paths",
+        "—"
+      ],
+      [
+        "Ending Savings Left (from $50K)",
+        "$8,234 median (mean $11,724; worst 10% $4,470)",
+        "$165,683 median (mean $163,309)"
+      ],
+      [
+        "Burnout Score (0–10)",
+        "6.9 / 10",
+        "4.3 / 10"
+      ]
+    ],
+    "findings": [
+      {
+        "heading": "1. AI Coding Tools Make Building Fast — They Do Not Solve Distribution",
+        "paragraphs": [
+          "With $0 ad spend and 0 followers, shipping the product is the easy part. At $19/month, reaching $4,000/month breakeven requires over 210 active paying subscribers — a steep climb from cold-start organic traffic alone, which only 11.8% of simulated paths achieved in Year 1."
+        ]
+      },
+      {
+        "heading": "2. Cash Runway Burns Fast While Opportunity Cost Compounds",
+        "paragraphs": [
+          "Burning $4,000/month against $5,232 in median Year-1 revenue drains the $50,000 cushion down to $8,234 (with burnout hitting 6.9/10 vs. 4.3/10 at the day job). Meanwhile, staying employed compounds ending savings to $165,683, finishing ahead in 93.0% of simulated lives."
+        ]
+      }
+    ],
+    "quotes": [
+      {
+        "actor": "Simulated AI Coding Agent",
+        "text": "I will speed up his build, but I cannot get him a single customer."
+      }
+    ],
+    "methodologyNote": "Simulated in Loka World (proj_128932d5cc00) across 200 behavioral agents and 20,000 twelve-month paths (both models agreed). Simulation, not a prediction or financial advice.",
+    "faqs": [
+      {
+        "q": "How much does a 0-follower developer actually make in Year 1 after quitting a $160K job for a $19/month AI app?",
+        "a": "Across 20,000 simulated 12-month paths ($50K savings, $4K/month burn, $0 ad budget), median cumulative Year-1 revenue was $5,232 (10th–90th: $1,620–$14,391) and ending MRR was $1,154/month (~61 paying users)."
+      },
+      {
+        "q": "What percentage of full-time indie developers hit $4,000/month breakeven in Year 1?",
+        "a": "Only 11.8% of simulated paths reached $4,000/month breakeven within 12 months, because $19/month pricing requires over 210 paying subscribers from zero-follower organic distribution."
+      },
+      {
+        "q": "How much savings is left after 12 months compared to keeping the $160K job?",
+        "a": "Quitting burned the $50,000 cushion down to a median of $8,234 (worst 10%: $4,470) with a 6.9/10 burnout score, whereas staying employed grew median savings to $165,683 (finishing ahead in 93.0% of runs)."
+      }
+    ]
+  }
+]

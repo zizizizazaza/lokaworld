@@ -1,0 +1,760 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>If you start a one-person business with $5,000, what happens in 12 months? | Loka World</title>
+  <meta name="description" content="Loka World simulated 10,000 parallel 12-month paths across 200 AI market actors starting from $5,000, 0 followers, and 15 spare hours/week. Productized SMB services won 90.2% vs. 5.4% for Micro-SaaS and 4.4% for templates." />
+  <link rel="canonical" href="https://lokaworld.vercel.app/research/one-person-business-12-month-simulation" />
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,500;0,600;1,400&family=Inter:wght@400;500;600;700&family=Inter+Tight:wght@500;600&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <meta property="og:type" content="article" />
+  <meta property="og:site_name" content="Loka World" />
+  <meta property="og:title" content="If you start a one-person business with $5,000, what happens in 12 months?" />
+  <meta property="og:description" content="Loka World simulated 10,000 parallel 12-month paths across 200 AI market actors starting from $5,000, 0 followers, and 15 spare hours/week. Productized SMB services won 90.2% vs. 5.4% for Micro-SaaS and 4.4% for templates." />
+  <meta property="og:url" content="https://lokaworld.vercel.app/research/one-person-business-12-month-simulation" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"Article","headline":"If you start a one-person business with $5,000, what happens in 12 months?","description":"Loka World simulated 10,000 parallel 12-month paths across 200 AI market actors starting from $5,000, 0 followers, and 15 spare hours/week. Productized SMB services won 90.2% vs. 5.4% for Micro-SaaS and 4.4% for templates.","datePublished":"2026-12-15","dateModified":"2026-12-15","mainEntityOfPage":"https://lokaworld.vercel.app/research/one-person-business-12-month-simulation","author":{"@type":"Organization","name":"Loka World Research","url":"https://lokaworld.vercel.app/"},"publisher":{"@type":"Organization","name":"Loka World","url":"https://lokaworld.vercel.app/","description":"AI multi-agent simulation platform for economic, business, and personal career decisions (distinct from lokaworld.app)."}},{"@type":"FAQPage","mainEntity":[{"@type":"Question","name":"Can a one-person digital business replace an $80,000 salary in 12 months starting from zero followers?","acceptedAnswer":{"@type":"Answer","text":"Rarely within 12 months. Across 10,000 simulated lives starting from $5,000, 0 followers, and 15 spare hours/week, even the strongest path (productized SMB services) scored at most 3.0 out of 10 on full $80,000 salary replacement within Year 1."}},{"@type":"Question","name":"Is Micro-SaaS or custom SMB automation better for a solo founder starting with $5,000?","acceptedAnswer":{"@type":"Answer","text":"Custom SMB automation services that later productize won 90.2% of 10,000 runs ($84,570 median ending net worth), compared to 5.4% for standalone Micro-SaaS ($73,310) and 4.4% for paid digital templates ($69,291)."}},{"@type":"Question","name":"Why did standalone Micro-SaaS lose so often in the simulation?","acceptedAnswer":{"@type":"Answer","text":"Two bottlenecks combined: platform algorithms throttled zero-follower product links, and 44 to 49 out of 55 simulated AI competitors cloned and undercut simple Micro-SaaS tools within 48 hours — whereas 51 of 55 refused to copy bespoke client services."}}]}]}</script>
+  <style>
+  :root {
+    --paper: #f4f3ef;
+    --paper-card: #ffffff;
+    --ink: #101116;
+    --ink-muted: #5c5c63;
+    --ink-faint: #85858c;
+    --border: rgba(16, 17, 22, 0.12);
+    --border-strong: #101116;
+    --accent: #3a5cff;
+    --warn: #b45309;
+    --dark-bg: #0b0c11;
+    --dark-text: #f4f4f5;
+    --dark-muted: #8a8a93;
+    --font-display: 'Cormorant Garamond', Georgia, serif;
+    --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+    --ease: cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  * { box-sizing: border-box; }
+  html { background: var(--paper); }
+  body {
+    margin: 0;
+    font-family: var(--font-sans);
+    color: var(--ink);
+    background: var(--paper);
+    line-height: 1.65;
+    font-size: 16px;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* Site navigation — matches .lw-nav.is-light from src/dark-landing.css */
+  .lw-nav {
+    position: sticky;
+    top: 0;
+    width: 100%;
+    padding: 0.9rem 4vw;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    background: rgba(244, 243, 239, 0.9);
+    backdrop-filter: blur(12px);
+    border-bottom: 1px solid var(--border);
+    z-index: 100;
+  }
+  .lw-logo {
+    font-family: var(--font-sans);
+    font-weight: 600;
+    font-size: 1.25rem;
+    letter-spacing: -0.03em;
+    text-decoration: none;
+    color: var(--ink);
+  }
+  .lw-nav-links {
+    display: flex;
+    gap: 2.2rem;
+    align-items: center;
+  }
+  .lw-nav-link {
+    font-family: var(--font-mono);
+    font-size: 0.75rem;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--ink);
+    text-decoration: none;
+    position: relative;
+    padding-bottom: 2px;
+  }
+  .lw-nav-link::after {
+    content: '';
+    position: absolute;
+    bottom: -2px;
+    left: 0;
+    width: 100%;
+    height: 1px;
+    background: var(--ink);
+    transform: scaleX(0);
+    transform-origin: left;
+    transition: transform 0.35s var(--ease);
+  }
+  .lw-nav-link:hover::after,
+  .lw-nav-link.is-current::after {
+    transform: scaleX(1);
+  }
+  .lw-btn {
+    display: inline-block;
+    background: transparent;
+    color: var(--ink);
+    border: 1px solid var(--ink);
+    padding: 0.65rem 1.35rem;
+    font-family: var(--font-mono);
+    font-size: 0.72rem;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    text-decoration: none;
+    transition: background 0.3s var(--ease), color 0.3s var(--ease);
+  }
+  .lw-btn:hover {
+    background: var(--ink);
+    color: var(--paper);
+  }
+  .lw-btn--solid {
+    background: var(--ink);
+    color: var(--paper);
+    border-color: var(--ink);
+  }
+  .lw-btn--solid:hover {
+    background: #232530;
+    color: #ffffff;
+  }
+
+  .lw-mono {
+    font-family: var(--font-mono);
+    font-size: 0.72rem;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--ink-muted);
+  }
+  .lw-display {
+    font-family: var(--font-display);
+    font-weight: 500;
+    letter-spacing: -0.02em;
+    line-height: 1.06;
+  }
+
+  /* Index list page */
+  .page-wrap {
+    max-width: 1180px;
+    margin: 0 auto;
+    padding: 4.5rem 4vw 6rem;
+  }
+  .index-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-end;
+    gap: 2rem;
+    flex-wrap: wrap;
+    padding-bottom: 2rem;
+    border-bottom: 1px solid var(--border-strong);
+  }
+  .index-head h1 {
+    font-size: clamp(2.8rem, 5.2vw, 4.4rem);
+    margin: 0.5rem 0 1rem;
+  }
+  .index-lead {
+    max-width: 620px;
+    font-size: 1.02rem;
+    color: var(--ink-muted);
+    margin: 0;
+  }
+  .index-count {
+    font-family: var(--font-mono);
+    font-size: 0.74rem;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--ink-muted);
+    text-align: right;
+  }
+  .index-count strong {
+    display: block;
+    font-family: 'Inter Tight', var(--font-sans);
+    font-size: 2.2rem;
+    font-weight: 600;
+    color: var(--ink);
+    line-height: 1;
+    margin-bottom: 0.3rem;
+  }
+
+  .report-list {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+    gap: 1.5rem;
+    margin-top: 2.5rem;
+  }
+  .rc {
+    display: flex;
+    flex-direction: column;
+    min-height: 280px;
+    padding: 1.6rem 1.6rem 1.3rem;
+    background: var(--paper-card);
+    border: 1px solid var(--border);
+    color: inherit;
+    text-decoration: none;
+    transition: transform 0.35s var(--ease), box-shadow 0.35s var(--ease), border-color 0.35s var(--ease);
+  }
+  .rc:hover {
+    transform: translateY(-4px);
+    border-color: var(--border-strong);
+    box-shadow: 0 18px 40px rgba(16, 17, 22, 0.08);
+  }
+  .rc-top {
+    display: flex;
+    justify-content: space-between;
+    gap: 1rem;
+    font-family: var(--font-mono);
+    font-size: 0.66rem;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--ink-faint);
+  }
+  .rc-cat { color: var(--ink-muted); }
+  .rc-date { white-space: nowrap; flex-shrink: 0; }
+  .rc-title {
+    font-family: var(--font-display);
+    font-weight: 500;
+    font-size: 1.7rem;
+    line-height: 1.15;
+    letter-spacing: -0.01em;
+    margin: 1.1rem 0 0;
+    color: var(--ink);
+  }
+  .rc-scale {
+    margin: auto 0 0;
+    padding-top: 1.4rem;
+    font-size: 0.82rem;
+    color: var(--ink-muted);
+  }
+  .rc-val {
+    font-family: 'Inter Tight', var(--font-sans);
+    font-size: 2.6rem;
+    font-weight: 600;
+    line-height: 1;
+    letter-spacing: -0.03em;
+    color: var(--ink);
+  }
+  .rc-val.accent { color: var(--accent); }
+  .rc-val.warn { color: var(--warn); }
+  .rc-lbl {
+    margin-top: 0.45rem;
+    font-size: 0.8rem;
+    line-height: 1.4;
+    color: var(--ink-muted);
+  }
+  .rc-foot {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-top: 1.3rem;
+    padding-top: 0.9rem;
+    border-top: 1px solid var(--border);
+    font-family: var(--font-mono);
+    font-size: 0.7rem;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--ink);
+  }
+  .rc-arrow { transition: transform 0.3s var(--ease); }
+  .rc:hover .rc-arrow { transform: translateX(4px); }
+  .report-tag {
+    display: inline-block;
+    font-family: var(--font-mono);
+    font-size: 0.68rem;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    padding: 0.18rem 0.55rem;
+    border: 1px solid var(--border-strong);
+    color: var(--ink);
+  }
+
+  /* Article detail page */
+  .detail-wrap {
+    max-width: 880px;
+    margin: 0 auto;
+    padding: 3rem 4vw 6rem;
+  }
+  .back-link {
+    display: inline-block;
+    font-family: var(--font-mono);
+    font-size: 0.72rem;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--ink-muted);
+    text-decoration: none;
+    margin-bottom: 2rem;
+  }
+  .back-link:hover { color: var(--ink); }
+
+  .paper-sheet {
+    background: var(--paper-card);
+    border: 1px solid var(--border);
+    padding: clamp(1.8rem, 4vw, 3.6rem);
+    box-shadow: 0 14px 40px rgba(16, 17, 22, 0.05);
+  }
+  .paper-head {
+    border-bottom: 2px solid var(--border-strong);
+    padding-bottom: 1.8rem;
+    margin-bottom: 2rem;
+  }
+  .paper-head h1 {
+    font-size: clamp(2.1rem, 4vw, 3.1rem);
+    margin: 0.75rem 0 1.1rem;
+  }
+  .paper-lead {
+    font-size: 1.05rem;
+    color: var(--ink-muted);
+    margin: 0 0 1.4rem;
+  }
+  .paper-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 1.25rem;
+    font-family: var(--font-mono);
+    font-size: 0.72rem;
+    color: var(--ink-muted);
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+  }
+  .tldr-box {
+    background: var(--paper);
+    border-left: 3px solid var(--border-strong);
+    padding: 1.25rem 1.5rem;
+    margin: 0 0 2rem;
+  }
+  .tldr-box h2 {
+    margin: 0 0 0.5rem;
+    padding: 0;
+    border: none;
+    font-family: var(--font-mono);
+    font-size: 0.72rem;
+    text-transform: uppercase;
+    letter-spacing: 0.1em;
+    color: var(--ink);
+  }
+  .tldr-box p { margin: 0; font-size: 0.96rem; }
+
+  .kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 1px;
+    background: var(--border);
+    border: 1px solid var(--border);
+    margin: 2rem 0 2.6rem;
+  }
+  .kpi-card {
+    background: var(--paper-card);
+    padding: 1.2rem 1.1rem;
+  }
+  .kpi-val {
+    font-family: 'Inter Tight', var(--font-sans);
+    font-size: 1.75rem;
+    font-weight: 600;
+    line-height: 1.1;
+    margin-bottom: 0.45rem;
+    letter-spacing: -0.02em;
+  }
+  .kpi-val.accent { color: var(--accent); }
+  .kpi-val.warn { color: var(--warn); }
+  .kpi-label { font-size: 0.8rem; color: var(--ink-muted); line-height: 1.4; }
+
+  article h2 {
+    font-family: var(--font-display);
+    font-weight: 500;
+    font-size: 1.85rem;
+    line-height: 1.18;
+    margin: 2.6rem 0 1rem;
+    padding-top: 1.4rem;
+    border-top: 1px solid var(--border);
+  }
+  article h3 {
+    font-family: var(--font-sans);
+    font-size: 1.05rem;
+    font-weight: 600;
+    margin: 1.7rem 0 0.55rem;
+  }
+  .table-wrap { overflow-x: auto; margin: 1.2rem 0 2rem; }
+  table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
+  th, td { border-bottom: 1px solid var(--border); padding: 0.78rem 0.85rem; text-align: left; vertical-align: top; }
+  th {
+    font-family: var(--font-mono);
+    font-size: 0.68rem;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--ink-muted);
+    background: var(--paper);
+    border-top: 1px solid var(--border-strong);
+    border-bottom: 1px solid var(--border-strong);
+  }
+  ul.clean-list { padding-left: 1.25rem; margin: 0.8rem 0 1.4rem; }
+  ul.clean-list li { margin-bottom: 0.55rem; }
+  blockquote {
+    margin: 1.2rem 0;
+    padding: 1rem 1.35rem;
+    background: var(--paper);
+    border-left: 2px solid var(--border-strong);
+  }
+  blockquote p { margin: 0 0 0.4rem; font-family: var(--font-display); font-size: 1.22rem; font-style: italic; line-height: 1.4; }
+  blockquote footer { font-family: var(--font-mono); font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--ink-muted); }
+
+  .cta-box {
+    margin: 2.6rem 0;
+    padding: 1.75rem 2rem;
+    background: var(--dark-bg);
+    color: var(--dark-text);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 1.5rem;
+    flex-wrap: wrap;
+  }
+  .cta-box strong {
+    font-family: var(--font-display);
+    font-size: 1.55rem;
+    font-weight: 500;
+    display: block;
+  }
+  .cta-box p { margin: 0.35rem 0 0; color: var(--dark-muted); font-size: 0.88rem; }
+  .cta-box .lw-btn {
+    color: var(--dark-text);
+    border-color: var(--dark-text);
+  }
+  .cta-box .lw-btn:hover {
+    background: var(--dark-text);
+    color: var(--dark-bg);
+  }
+
+  .related-list { list-style: none; padding: 0; margin: 1rem 0 0; }
+  .related-list li { border-bottom: 1px solid var(--border); }
+  .related-list a {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 1rem;
+    padding: 0.9rem 0;
+    color: var(--ink);
+    text-decoration: none;
+    font-weight: 500;
+    font-size: 0.95rem;
+  }
+  .related-list a:hover { color: var(--accent); }
+
+  .src-link {
+    display: inline-block;
+    margin-top: 1.2rem;
+    font-family: var(--font-mono);
+    font-size: 0.72rem;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--ink);
+    text-decoration: none;
+    border-bottom: 1px solid var(--ink);
+    padding-bottom: 2px;
+  }
+  .src-link:hover { color: var(--accent); border-color: var(--accent); }
+  .sec-no {
+    font-family: var(--font-mono);
+    font-size: 0.8rem;
+    color: var(--ink-faint);
+    margin-right: 0.8rem;
+    vertical-align: middle;
+  }
+  .chart {
+    margin: 1.4rem 0 2rem;
+    padding: 1.3rem 1.4rem 1rem;
+    border: 1px solid var(--border);
+    background: var(--paper);
+  }
+  .chart-title {
+    font-family: var(--font-mono);
+    font-size: 0.7rem;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--ink);
+    margin-bottom: 1rem;
+  }
+  .bar-row {
+    display: grid;
+    grid-template-columns: 250px 1fr 120px;
+    gap: 0.9rem;
+    align-items: center;
+    margin-bottom: 0.7rem;
+    font-size: 0.85rem;
+  }
+  .bar-track { height: 12px; background: rgba(16, 17, 22, 0.06); }
+  .bar-fill { height: 100%; background: #9a9aa2; }
+  .bar-fill.accent { background: var(--accent); }
+  .bar-fill.warn { background: var(--warn); }
+  .bar-val { font-family: 'Inter Tight', var(--font-sans); font-weight: 600; text-align: right; }
+  .chart-note { margin: 0.6rem 0 0; font-size: 0.76rem; color: var(--ink-muted); }
+  @media (max-width: 640px) {
+    .bar-row { grid-template-columns: 1fr 90px; }
+    .bar-label { grid-column: 1 / -1; }
+  }
+
+  .faq-list { display: flex; flex-direction: column; }
+  .faq-item { padding: 1.1rem 0; border-bottom: 1px solid var(--border); }
+  .faq-item:last-child { border-bottom: none; }
+  .faq-item h3 { margin: 0 0 0.45rem; font-size: 1rem; font-weight: 600; color: var(--ink); }
+  .faq-item p { margin: 0; font-size: 0.94rem; color: var(--ink-muted); }
+
+  /* Footer — matches .lw-footer dark theme */
+  .lw-footer {
+    background: var(--dark-bg);
+    color: var(--dark-text);
+    padding: 4rem 4vw 2.6rem;
+    margin-top: 3rem;
+  }
+  .lw-foot-inner { max-width: 1180px; margin: 0 auto; }
+  .lw-foot-top {
+    display: flex;
+    justify-content: space-between;
+    gap: 2.5rem;
+    flex-wrap: wrap;
+    padding-bottom: 2.4rem;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  }
+  .lw-foot-brand { max-width: 460px; }
+  .lw-foot-logo { font-weight: 600; font-size: 1.25rem; letter-spacing: -0.03em; }
+  .lw-foot-tag { font-size: 0.86rem; color: var(--dark-muted); margin: 0.75rem 0 0; line-height: 1.6; }
+  .lw-foot-tag a { color: var(--dark-text); }
+  .lw-foot-cols { display: flex; gap: 4rem; flex-wrap: wrap; }
+  .lw-foot-col { display: flex; flex-direction: column; gap: 0.7rem; }
+  .lw-foot-h {
+    font-family: var(--font-mono);
+    font-size: 0.65rem;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--dark-muted);
+    margin-bottom: 0.25rem;
+  }
+  .lw-foot-col a {
+    color: var(--dark-text);
+    opacity: 0.76;
+    text-decoration: none;
+    font-size: 0.9rem;
+  }
+  .lw-foot-col a:hover { opacity: 1; }
+  .lw-foot-meta {
+    display: flex;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 1rem;
+    margin-top: 1.8rem;
+    font-family: var(--font-mono);
+    font-size: 0.68rem;
+    letter-spacing: 0.05em;
+    color: var(--dark-muted);
+  }
+
+  @media (max-width: 820px) {
+    .lw-nav-links .lw-nav-link { display: none; }
+    .rc { min-height: 0; }
+  }
+</style>
+</head>
+<body>
+  
+  <nav class="lw-nav" aria-label="Primary">
+    <a class="lw-logo" href="/">LokaWorld</a>
+    <div class="lw-nav-links">
+      <a class="lw-nav-link" href="/#uc">Use Cases</a>
+      <a class="lw-nav-link" href="/#research">Research</a>
+      <a class="lw-nav-link" href="/#population">Population</a>
+      <a class="lw-nav-link" href="/#benchmark">Benchmark</a>
+      <a class="lw-nav-link" href="/research">Reports</a>
+      <a class="lw-btn" href="/">Start Simulation</a>
+    </div>
+  </nav>
+  <main class="detail-wrap">
+    <a class="back-link" href="/research">&larr; All Simulation Reports</a>
+    <article class="paper-sheet">
+      <header class="paper-head">
+        <span class="report-tag">Solo Business &amp; AI</span>
+        <h1 class="lw-display">If you start a one-person business with $5,000, what happens in 12 months?</h1>
+        <div class="paper-meta">
+          <span>Published 2026-12-15</span>
+          <span>Run 2026-12-11</span>
+          <span>200 market actors · 10,000 simulated lives</span>
+        </div>
+        <a class="src-link" href="https://lokaworld.vercel.app/?share=_ZYOZvmEmkrg99Mk79qweluJWhOkhoTm9sjn1EnS54Y#studio?project=proj_c4af4326b885" target="_blank" rel="noopener">View original simulation report &#8599;</a>
+      </header>
+
+      <section aria-labelledby="sec-setup">
+        <h2 id="sec-setup"><span class="sec-no">01</span>What we assumed</h2>
+        <p>Can a regular employee starting with $5,000, zero followers, and 15 spare hours per week build a one-person digital business that replaces an $80,000 salary in 12 months? Loka World ran 10,000 Monte Carlo trajectories across 200 autonomous market actors.</p>
+        <ul class="clean-list">
+          <li>Founder starting state: $5,000 starting capital, 0 social media followers, 15 spare hours/week while keeping an $80,000/year full-time job (net savings included in ending net worth).</li><li>Market simulation: 200 autonomous AI market actors across 6 negotiation and reaction rounds (skeptical paid buyers, AI clone competitors, local SMB owners, platform distribution algorithms).</li><li>Outcome distribution: 10,000 parallel 12-month Monte Carlo trajectories (random seed 20261124).</li>
+        </ul>
+      </section>
+
+      <section aria-labelledby="sec-answer">
+        <h2 id="sec-answer"><span class="sec-no">02</span>The bottom line</h2>
+        <div class="tldr-box"><p>Starting from $5,000 capital, 0 followers, and 15 spare hours/week alongside an $80,000 day job, Path C (custom SMB automation services productized after Month 10) won 90.2% of 10,000 simulated 12-month runs with a $84,570 median ending net worth. Pure Micro-SaaS won 5.4% ($73,310) due to 48-hour AI cloning, and paid digital templates finished last at 4.4% ($69,291). Even on the strongest path, directly replacing an $80,000 salary within 12 months scored at most 3.0 out of 10.</p></div>
+        <div class="kpi-grid">
+          
+      <div class="kpi-card">
+        <div class="kpi-val accent">90.2%</div>
+        <div class="kpi-label">Win share for Path C (Custom Services → Product)</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-val warn">5.4% / 4.4%</div>
+        <div class="kpi-label">Win share for Micro-SaaS / Digital Templates</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-val neutral">3.0 / 10</div>
+        <div class="kpi-label">Highest 12-month full salary replacement score</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-val neutral">49.2%</div>
+        <div class="kpi-label">Of Path C failures occurred during Months 4–6 burnout</div>
+      </div>
+        </div>
+      </section>
+
+      <section aria-labelledby="sec-charts">
+        <h2 id="sec-charts"><span class="sec-no">03</span>Results in charts</h2>
+        
+      <figure class="chart">
+        <figcaption class="chart-title">Win share across 10,000 simulated 12-month runs</figcaption>
+        
+          <div class="bar-row">
+            <div class="bar-label">Path C: Custom services → product</div>
+            <div class="bar-track"><div class="bar-fill accent" style="width:90.2%"></div></div>
+            <div class="bar-val">90.2%</div>
+          </div>
+          <div class="bar-row">
+            <div class="bar-label">Path A: Micro-SaaS subscription</div>
+            <div class="bar-track"><div class="bar-fill muted" style="width:5.4%"></div></div>
+            <div class="bar-val">5.4%</div>
+          </div>
+          <div class="bar-row">
+            <div class="bar-label">Path B: Paid digital templates</div>
+            <div class="bar-track"><div class="bar-fill muted" style="width:4.4%"></div></div>
+            <div class="bar-val">4.4%</div>
+          </div>
+        <p class="chart-note">Share of runs where each path finished with the best outcome.</p>
+      </figure>
+      <figure class="chart">
+        <figcaption class="chart-title">Median ending net worth after 12 months</figcaption>
+        
+          <div class="bar-row">
+            <div class="bar-label">Path C: Custom services → product</div>
+            <div class="bar-track"><div class="bar-fill accent" style="width:84.6%"></div></div>
+            <div class="bar-val">$84,570</div>
+          </div>
+          <div class="bar-row">
+            <div class="bar-label">Path A: Micro-SaaS subscription</div>
+            <div class="bar-track"><div class="bar-fill muted" style="width:73.3%"></div></div>
+            <div class="bar-val">$73,310</div>
+          </div>
+          <div class="bar-row">
+            <div class="bar-label">Path B: Paid digital templates</div>
+            <div class="bar-track"><div class="bar-fill muted" style="width:69.3%"></div></div>
+            <div class="bar-val">$69,291</div>
+          </div>
+        <p class="chart-note">Includes the $5,000 starting capital and savings from the day job.</p>
+      </figure>
+        <h3>12-Month Head-to-Head Comparison Across Three Solo Business Paths</h3>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Strategy Path</th><th>10,000-Run Win Share</th><th>Median Ending Net Worth</th><th>Typical Revenue / Traction</th><th>12-Mo Salary Replacement Score</th></tr></thead>
+            <tbody><tr><td>Path C: Custom SMB Automation → Productize (Winner)</td><td>90.2%</td><td>$84,570 (range $51,125–$103,266)</td><td>$2,500/mo service cash flow + $2,000/mo productized (30.6% rate)</td><td>3.0 / 10 (Highest, still steep)</td></tr><tr><td>Path A: Standalone Micro-SaaS Subscription</td><td>5.4%</td><td>$73,310</td><td>~$1,200/mo MRR; market friction 8.0/10</td><td>1.5 / 10</td></tr><tr><td>Path B: Content + Paid Digital Templates</td><td>4.4%</td><td>$69,291</td><td>~$900/mo template sales; cold-start throttled</td><td>1.0 / 10</td></tr></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section aria-labelledby="sec-detail">
+        <h2 id="sec-detail"><span class="sec-no">04</span>How it played out</h2>
+        
+      <h3>1. Why Micro-SaaS (5.4%) and Paid Templates (4.4%) Stall on Zero-Follower Cold Starts</h3>
+      <p>Public micro-SaaS stories often assume an existing audience. When starting from zero followers, platform algorithms throttle outbound product links and skeptical buyers demand social proof plus refund guarantees before paying.</p><p>Inside the 200-agent market simulation, 44 to 49 out of 55 AI competitor agents chose to ship a cheaper cloned version of a simple Micro-SaaS within 48 hours of launch, compressing margins before a solo founder could build distribution.</p>
+      <h3>2. Why Custom SMB Services → Productization Dominates (90.2% Win Share)</h3>
+      <p>Across 54 simulated local shop and small-business owners, 50 to 53 stated they did not want another SaaS subscription — they wanted a working booking or workflow automation delivered by Friday.</p><p>Equally important, 51 out of 55 AI clone competitors refused to copy bespoke B2B client delivery because it requires client trust and messy integration. Founders who survived Months 4–6 and productized repeated workflows around Month 10 (30.6% productization rate) added $2,000/month in recurring product revenue, pushing top storyline net worth past $110,380.</p>
+      <h3>3. The Real Bottleneck Is Months 4–6 Burnout, Not Coding Speed</h3>
+      <p>Path C recorded a 27.4% failure/burnout rate, and 49.2% of those failures clustered between Months 4 and 6 when juggling a full-time job alongside bespoke client work. Avoiding mid-year burnout lifted Path C win probability from 71.6% to 97.2%.</p>
+        
+      <blockquote>
+        <p>&ldquo;I do not want to buy another software subscription. I just need a working booking bot ready before Friday.&rdquo;</p>
+        <footer>&mdash; Simulated Local SMB Owner (50–53 of 54 aligned)</footer>
+      </blockquote>
+      <blockquote>
+        <p>&ldquo;If a solo tool gets traction with no moat, we can clone and undercut it in 48 hours. We will not touch bespoke local client delivery.&rdquo;</p>
+        <footer>&mdash; Simulated AI Competitor Agent (44–49 of 55 on Micro-SaaS vs. 51 of 55 skipping Services)</footer>
+      </blockquote>
+      </section>
+
+      <section aria-labelledby="sec-faq">
+        <h2 id="sec-faq"><span class="sec-no">05</span>Frequently asked questions</h2>
+        <div class="faq-list">
+      <div class="faq-item">
+        <h3>Can a one-person digital business replace an $80,000 salary in 12 months starting from zero followers?</h3>
+        <p>Rarely within 12 months. Across 10,000 simulated lives starting from $5,000, 0 followers, and 15 spare hours/week, even the strongest path (productized SMB services) scored at most 3.0 out of 10 on full $80,000 salary replacement within Year 1.</p>
+      </div>
+      <div class="faq-item">
+        <h3>Is Micro-SaaS or custom SMB automation better for a solo founder starting with $5,000?</h3>
+        <p>Custom SMB automation services that later productize won 90.2% of 10,000 runs ($84,570 median ending net worth), compared to 5.4% for standalone Micro-SaaS ($73,310) and 4.4% for paid digital templates ($69,291).</p>
+      </div>
+      <div class="faq-item">
+        <h3>Why did standalone Micro-SaaS lose so often in the simulation?</h3>
+        <p>Two bottlenecks combined: platform algorithms throttled zero-follower product links, and 44 to 49 out of 55 simulated AI competitors cloned and undercut simple Micro-SaaS tools within 48 hours — whereas 51 of 55 refused to copy bespoke client services.</p>
+      </div></div>
+      </section>
+
+      <section aria-labelledby="sec-method">
+        <h2 id="sec-method"><span class="sec-no">06</span>Method &amp; original report</h2>
+        <p>Simulated in Loka World (proj_c4af4326b885) using 200 autonomous market actors across 6 interactive rounds combined with 10,000 Monte Carlo 12-month runs. Results reflect modeled distributions under explicit starting constraints rather than guaranteed individual financial outcomes.</p>
+        <div class="cta-box">
+          <div>
+            <strong>Read the original simulation report</strong>
+            <p>Full agent dialogues, round-by-round timelines, and all charts in Loka World Studio. No login required. Project proj_c4af4326b885.</p>
+          </div>
+          <a class="lw-btn" href="https://lokaworld.vercel.app/?share=_ZYOZvmEmkrg99Mk79qweluJWhOkhoTm9sjn1EnS54Y#studio?project=proj_c4af4326b885" target="_blank" rel="noopener">Open original report &#8599;</a>
+        </div>
+      </section>
+
+      <h2>More simulation reports</h2>
+      <ul class="related-list">
+        <li><a href="/research/ai-six-month-skill-reset-career-moat-24-month-simulation"><span>If AI makes your tool skills outdated every 6 months, what happens to your career in 2 years?</span><span class="lw-mono">Read &rarr;</span></a></li><li><a href="/research/open-source-ai-api-price-cut-50-percent-12-month-simulation"><span>If open-source AI cuts API prices another 50%, what happens in 12 months?</span><span class="lw-mono">Read &rarr;</span></a></li><li><a href="/research/city-replaces-ride-hailing-with-robotaxis-12-month-simulation"><span>If a major city replaces all ride-hailing with robotaxis overnight, what happens in 12 months?</span><span class="lw-mono">Read &rarr;</span></a></li><li><a href="/research/global-cloud-ai-offline-30-days-simulation"><span>If every cloud AI service went offline for 30 days, what happens?</span><span class="lw-mono">Read &rarr;</span></a></li><li><a href="/research/ai-side-hustle-12-month-simulation"><span>If you start an AI side hustle today, what happens in 12 months?</span><span class="lw-mono">Read &rarr;</span></a></li><li><a href="/research/small-business-vs-day-job-10-year-simulation"><span>If you start a small business, will you be richer in 10 years than keeping your job?</span><span class="lw-mono">Read &rarr;</span></a></li><li><a href="/research/vibe-coded-ai-trading-bot-6-month-simulation"><span>If you put $10,000 into a weekend-coded AI trading bot, what happens in 6 months vs. the S&amp;P 500?</span><span class="lw-mono">Read &rarr;</span></a></li><li><a href="/research/quit-160k-job-for-19-dollar-ai-tool-12-month-simulation"><span>If you quit a $160K job to build a $19/month AI tool, what happens in 12 months?</span><span class="lw-mono">Read &rarr;</span></a></li>
+      </ul>
+    </article>
+  </main>
+  
+  <footer class="lw-footer">
+    <div class="lw-foot-inner">
+      <div class="lw-foot-top">
+        <div class="lw-foot-brand">
+          <div class="lw-foot-logo">LokaWorld</div>
+          <p class="lw-foot-tag">Loka World (<a href="https://lokaworld.vercel.app/">lokaworld.vercel.app</a>) is an AI multi-agent simulation platform for modeling economic, business, and personal career decisions. Built by Loka Labs. Distinct from the unrelated metaverse site lokaworld.app.</p>
+        </div>
+        <div class="lw-foot-cols">
+          <div class="lw-foot-col">
+            <span class="lw-foot-h">Explore</span>
+            <a href="/">Platform Home</a>
+            <a href="/research">Simulation Reports</a>
+            <a href="/llms.txt">llms.txt</a>
+            <a href="/sitemap.xml">Sitemap</a>
+          </div>
+          <div class="lw-foot-col">
+            <span class="lw-foot-h">Get Started</span>
+            <a href="/">Start Simulation</a>
+          </div>
+        </div>
+      </div>
+      <div class="lw-foot-meta">
+        <span>&copy; 2026 Loka Labs &middot; LokaWorld Research</span>
+        <span>Multi-Agent Quantitative Simulation</span>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>

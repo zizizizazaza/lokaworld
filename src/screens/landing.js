@@ -770,6 +770,7 @@ export function createLanding(onStart, onDemo) {
               <button data-scroll="research">Research</button>
               <button data-act="population">Population</button>
               <button data-act="benchmark">Benchmark</button>
+              <a href="/research">Simulation Reports</a>
             </div>
             <div class="lw-foot-col">
               <span class="lw-foot-h">Get started</span>

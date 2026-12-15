@@ -10,7 +10,15 @@
       "destination": "http://62.72.41.239:5003/api/:path*"
     },
     {
-      "source": "/((?!api/|assets/|.*\\.[a-zA-Z0-9]+$).*)",
+      "source": "/research",
+      "destination": "/research/index.html"
+    },
+    {
+      "source": "/research/:slug",
+      "destination": "/research/:slug/index.html"
+    },
+    {
+      "source": "/((?!api/|assets/|research(?:/|$)|.*\\.[a-zA-Z0-9]+$).*)",
       "destination": "/index.html"
     }
   ],
