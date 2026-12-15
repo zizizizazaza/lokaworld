@@ -1,0 +1,281 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>One-Person Digital Business 12-Month Simulation: Micro-SaaS vs. Digital Templates vs. Custom Services | Loka World Research</title>
+  <meta name="description" content="Loka World simulated 10,000 parallel 12-month paths across 200 AI market actors starting from $5,000, 0 followers, and 15 spare hours/week. Productized SMB services won 90.2% vs. 5.4% for Micro-SaaS and 4.4% for templates." />
+  <link rel="canonical" href="https://lokaworld.vercel.app/research/one-person-business-12-month-simulation" />
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <meta property="og:type" content="article" />
+  <meta property="og:site_name" content="Loka World" />
+  <meta property="og:title" content="One-Person Digital Business 12-Month Simulation: Micro-SaaS vs. Digital Templates vs. Custom Services" />
+  <meta property="og:description" content="Loka World simulated 10,000 parallel 12-month paths across 200 AI market actors starting from $5,000, 0 followers, and 15 spare hours/week. Productized SMB services won 90.2% vs. 5.4% for Micro-SaaS and 4.4% for templates." />
+  <meta property="og:url" content="https://lokaworld.vercel.app/research/one-person-business-12-month-simulation" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"Article","headline":"One-Person Digital Business 12-Month Simulation: Micro-SaaS vs. Digital Templates vs. Custom Services","description":"Loka World simulated 10,000 parallel 12-month paths across 200 AI market actors starting from $5,000, 0 followers, and 15 spare hours/week. Productized SMB services won 90.2% vs. 5.4% for Micro-SaaS and 4.4% for templates.","datePublished":"2026-12-15","dateModified":"2026-12-15","mainEntityOfPage":"https://lokaworld.vercel.app/research/one-person-business-12-month-simulation","author":{"@type":"Organization","name":"Loka World Research","url":"https://lokaworld.vercel.app/"},"publisher":{"@type":"Organization","name":"Loka World","url":"https://lokaworld.vercel.app/","description":"AI multi-agent simulation platform for economic, business, and personal career decisions (distinct from lokaworld.app)."}}</script>
+  <style>
+  :root {
+    --bg: #ffffff;
+    --surface: #f8fafc;
+    --border: #e2e8f0;
+    --text: #0f172a;
+    --muted: #475569;
+    --accent: #1d4ed8;
+    --accent-soft: #eff6ff;
+    --warn: #b45309;
+    --warn-soft: #fffbeb;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    color: var(--text);
+    background: var(--bg);
+    line-height: 1.72;
+    font-size: 16px;
+  }
+  header.site-bar {
+    border-bottom: 1px solid var(--border);
+    padding: 14px 24px;
+    background: #ffffff;
+  }
+  .site-bar-inner {
+    max-width: 860px;
+    margin: 0 auto;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 16px;
+    flex-wrap: wrap;
+    font-size: 14px;
+  }
+  .brand { font-weight: 700; color: var(--text); text-decoration: none; letter-spacing: -0.01em; }
+  .nav-links { display: flex; gap: 18px; }
+  .nav-links a { color: var(--muted); text-decoration: none; font-weight: 500; }
+  .nav-links a:hover { color: var(--accent); }
+  main { max-width: 860px; margin: 0 auto; padding: 40px 24px 72px; }
+  .eyebrow {
+    font-size: 12px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--accent);
+    margin: 0 0 10px;
+  }
+  h1 { font-size: 32px; line-height: 1.24; letter-spacing: -0.02em; margin: 0 0 16px; }
+  .lead { font-size: 18px; color: var(--muted); margin: 0 0 24px; }
+  .meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 14px;
+    font-size: 13px;
+    color: var(--muted);
+    padding-bottom: 20px;
+    border-bottom: 1px solid var(--border);
+    margin-bottom: 28px;
+  }
+  .tldr {
+    background: var(--accent-soft);
+    border-left: 4px solid var(--accent);
+    padding: 18px 20px;
+    border-radius: 0 8px 8px 0;
+    margin: 24px 0 32px;
+  }
+  .tldr h2 { margin: 0 0 8px; font-size: 15px; color: var(--accent); text-transform: uppercase; letter-spacing: 0.04em; border: none; padding: 0; }
+  .tldr p { margin: 0; }
+  .kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    gap: 14px;
+    margin: 24px 0 32px;
+  }
+  .kpi-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 16px;
+  }
+  .kpi-val { font-size: 24px; font-weight: 800; line-height: 1.2; margin-bottom: 6px; }
+  .kpi-val.accent { color: var(--accent); }
+  .kpi-val.warn { color: var(--warn); }
+  .kpi-label { font-size: 13px; color: var(--muted); line-height: 1.45; }
+  h2 {
+    font-size: 22px;
+    margin: 38px 0 14px;
+    padding-top: 10px;
+    border-top: 1px solid var(--border);
+    letter-spacing: -0.01em;
+  }
+  h3 { font-size: 18px; margin: 24px 0 8px; }
+  .table-wrap { overflow-x: auto; margin: 18px 0 28px; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th, td { border: 1px solid var(--border); padding: 10px 12px; text-align: left; vertical-align: top; }
+  th { background: var(--surface); font-weight: 700; }
+  ul.clean-list { padding-left: 20px; margin: 12px 0 20px; }
+  ul.clean-list li { margin-bottom: 8px; }
+  blockquote {
+    margin: 16px 0;
+    padding: 14px 18px;
+    background: var(--surface);
+    border-left: 3px solid #94a3b8;
+    border-radius: 0 8px 8px 0;
+  }
+  blockquote p { margin: 0 0 6px; font-style: italic; }
+  blockquote footer { font-size: 13px; color: var(--muted); }
+  .cta-box {
+    margin: 36px 0;
+    padding: 22px 24px;
+    background: #0f172a;
+    color: #f8fafc;
+    border-radius: 12px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 18px;
+    flex-wrap: wrap;
+  }
+  .cta-box p { margin: 4px 0 0; color: #cbd5e1; font-size: 14px; }
+  .cta-btn {
+    display: inline-block;
+    background: #3b82f6;
+    color: #ffffff;
+    text-decoration: none;
+    font-weight: 600;
+    padding: 10px 18px;
+    border-radius: 8px;
+    font-size: 14px;
+    white-space: nowrap;
+  }
+  .cta-btn:hover { background: #2563eb; }
+  .card-list { display: grid; gap: 20px; margin-top: 28px; }
+  .research-card {
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 22px 24px;
+    background: #ffffff;
+  }
+  .research-card h2 { margin: 6px 0 10px; padding: 0; border: none; font-size: 20px; }
+  .research-card h2 a { color: var(--text); text-decoration: none; }
+  .research-card h2 a:hover { color: var(--accent); }
+  .card-meta { font-size: 13px; color: var(--muted); margin-bottom: 10px; }
+  .related-links { display: grid; gap: 10px; padding-left: 0; list-style: none; }
+  .related-links a { color: var(--accent); text-decoration: none; font-weight: 600; }
+  .related-links a:hover { text-decoration: underline; }
+  footer.page-footer {
+    margin-top: 48px;
+    padding-top: 22px;
+    border-top: 1px solid var(--border);
+    font-size: 13px;
+    color: var(--muted);
+  }
+  @media (max-width: 640px) {
+    h1 { font-size: 25px; }
+    main { padding: 28px 16px 56px; }
+  }
+</style>
+</head>
+<body>
+  
+  <header class="site-bar">
+    <div class="site-bar-inner">
+      <a class="brand" href="/">Loka World</a>
+      <nav class="nav-links" aria-label="Primary">
+        <a href="/">Platform</a>
+        <a href="/research">Research Library</a>
+      </nav>
+    </div>
+  </header>
+  <main>
+    <article>
+      <p class="eyebrow">Loka World Research &middot; Solo Business &amp; AI</p>
+      <h1>One-Person Digital Business 12-Month Simulation: Micro-SaaS vs. Digital Templates vs. Custom Services</h1>
+      <p class="lead">Can a regular employee starting with $5,000, zero followers, and 15 spare hours per week build a one-person digital business that replaces an $80,000 salary in 12 months? Loka World ran 10,000 Monte Carlo trajectories across 200 autonomous market actors.</p>
+      <div class="meta">
+        <span><strong>Published:</strong> 2026-12-15</span>
+        <span><strong>Simulation Run:</strong> 2026-12-11</span>
+        <span><strong>Project ID:</strong> <code>proj_c4af4326b885</code></span>
+      </div>
+
+      <section class="tldr" aria-label="Direct Answer">
+        <h2>Key Takeaway</h2>
+        <p>Starting from $5,000 capital, 0 followers, and 15 spare hours/week alongside an $80,000 day job, Path C (custom SMB automation services productized after Month 10) won 90.2% of 10,000 simulated 12-month runs with a $84,570 median ending net worth. Pure Micro-SaaS won 5.4% ($73,310) due to 48-hour AI cloning, and paid digital templates finished last at 4.4% ($69,291). Even on the strongest path, directly replacing an $80,000 salary within 12 months scored at most 3.0 out of 10.</p>
+      </section>
+
+      <section class="kpi-grid" aria-label="Headline Metrics">
+        
+      <div class="kpi-card">
+        <div class="kpi-val accent">90.2%</div>
+        <div class="kpi-label">Win share for Path C (Custom Services → Product)</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-val warn">5.4% / 4.4%</div>
+        <div class="kpi-label">Win share for Micro-SaaS / Digital Templates</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-val neutral">3.0 / 10</div>
+        <div class="kpi-label">Highest 12-month full salary replacement score</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-val neutral">49.2%</div>
+        <div class="kpi-label">Of Path C failures occurred during Months 4–6 burnout</div>
+      </div>
+      </section>
+
+      <h2>12-Month Head-to-Head Comparison Across Three Solo Business Paths</h2>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Strategy Path</th><th>10,000-Run Win Share</th><th>Median Ending Net Worth</th><th>Typical Revenue / Traction</th><th>12-Mo Salary Replacement Score</th></tr></thead>
+          <tbody><tr><td>Path C: Custom SMB Automation → Productize (Winner)</td><td>90.2%</td><td>$84,570 (range $51,125–$103,266)</td><td>$2,500/mo service cash flow + $2,000/mo productized (30.6% rate)</td><td>3.0 / 10 (Highest, still steep)</td></tr><tr><td>Path A: Standalone Micro-SaaS Subscription</td><td>5.4%</td><td>$73,310</td><td>~$1,200/mo MRR; market friction 8.0/10</td><td>1.5 / 10</td></tr><tr><td>Path B: Content + Paid Digital Templates</td><td>4.4%</td><td>$69,291</td><td>~$900/mo template sales; cold-start throttled</td><td>1.0 / 10</td></tr></tbody>
+        </table>
+      </div>
+
+      <h2>Simulation Setup &amp; Explicit Boundaries</h2>
+      <ul class="clean-list">
+        <li>Founder starting state: $5,000 starting capital, 0 social media followers, 15 spare hours/week while keeping an $80,000/year full-time job (net savings included in ending net worth).</li><li>Market simulation: 200 autonomous AI market actors across 6 negotiation and reaction rounds (skeptical paid buyers, AI clone competitors, local SMB owners, platform distribution algorithms).</li><li>Outcome distribution: 10,000 parallel 12-month Monte Carlo trajectories (random seed 20261124).</li>
+      </ul>
+
+      <h2>Key Mechanisms &amp; Findings</h2>
+      
+      <h3>1. Why Micro-SaaS (5.4%) and Paid Templates (4.4%) Stall on Zero-Follower Cold Starts</h3>
+      <p>Public micro-SaaS stories often assume an existing audience. When starting from zero followers, platform algorithms throttle outbound product links and skeptical buyers demand social proof plus refund guarantees before paying.</p><p>Inside the 200-agent market simulation, 44 to 49 out of 55 AI competitor agents chose to ship a cheaper cloned version of a simple Micro-SaaS within 48 hours of launch, compressing margins before a solo founder could build distribution.</p>
+      <h3>2. Why Custom SMB Services → Productization Dominates (90.2% Win Share)</h3>
+      <p>Across 54 simulated local shop and small-business owners, 50 to 53 stated they did not want another SaaS subscription — they wanted a working booking or workflow automation delivered by Friday.</p><p>Equally important, 51 out of 55 AI clone competitors refused to copy bespoke B2B client delivery because it requires client trust and messy integration. Founders who survived Months 4–6 and productized repeated workflows around Month 10 (30.6% productization rate) added $2,000/month in recurring product revenue, pushing top storyline net worth past $110,380.</p>
+      <h3>3. The Real Bottleneck Is Months 4–6 Burnout, Not Coding Speed</h3>
+      <p>Path C recorded a 27.4% failure/burnout rate, and 49.2% of those failures clustered between Months 4 and 6 when juggling a full-time job alongside bespoke client work. Avoiding mid-year burnout lifted Path C win probability from 71.6% to 97.2%.</p>
+
+      <h2>Representative Voices from the Multi-Agent Simulation</h2>
+      
+      <blockquote>
+        <p>&ldquo;I do not want to buy another software subscription. I just need a working booking bot ready before Friday.&rdquo;</p>
+        <footer>&mdash; Simulated Local SMB Owner (50–53 of 54 aligned)</footer>
+      </blockquote>
+      <blockquote>
+        <p>&ldquo;If a solo tool gets traction with no moat, we can clone and undercut it in 48 hours. We will not touch bespoke local client delivery.&rdquo;</p>
+        <footer>&mdash; Simulated AI Competitor Agent (44–49 of 55 on Micro-SaaS vs. 51 of 55 skipping Services)</footer>
+      </blockquote>
+
+      <section class="cta-box" aria-label="Interactive Report">
+        <div>
+          <strong>Explore the Full Interactive Simulation</strong>
+          <p>Inspect agent dialogues, timeline charts, and assumptions inside Loka World Studio (no login required).</p>
+        </div>
+        <a class="cta-btn" href="https://lokaworld.vercel.app/?share=_ZYOZvmEmkrg99Mk79qweluJWhOkhoTm9sjn1EnS54Y#studio?project=proj_c4af4326b885" target="_blank" rel="noopener">Open Interactive Report &rarr;</a>
+      </section>
+
+      <h2>Methodology &amp; Scope Disclosure</h2>
+      <p>Simulated in Loka World (proj_c4af4326b885) using 200 autonomous market actors across 6 interactive rounds combined with 10,000 Monte Carlo 12-month runs. Results reflect modeled distributions under explicit starting constraints rather than guaranteed individual financial outcomes.</p>
+
+      <h2>More Research from Loka World</h2>
+      <ul class="related-links">
+        <li><a href="/research/big-tech-junior-engineer-hiring-freeze-12-month-simulation">If Big Tech Freezes 75% of Junior Engineer Hiring Because of AI: A 12-Month Multi-Agent Simulation</a></li><li><a href="/research/ai-six-month-skill-reset-career-moat-24-month-simulation">If AI Resets Tool &amp; Workflow Skills Every 6 Months: Which Career Path Wins Over 24 Months?</a></li>
+      </ul>
+    </article>
+    
+  <footer class="page-footer">
+    <p><strong>About Loka World:</strong> Loka World (<a href="https://lokaworld.vercel.app/">lokaworld.vercel.app</a>) is an AI multi-agent simulation platform for modeling economic, business, and personal career decisions. It is an independent research and simulation platform and is not affiliated with the metaverse site lokaworld.app.</p>
+    <p>&copy; 2026 Loka World Research &middot; <a href="/research">All Simulation Reports</a> &middot; <a href="/llms.txt">llms.txt</a></p>
+  </footer>
+  </main>
+</body>
+</html>

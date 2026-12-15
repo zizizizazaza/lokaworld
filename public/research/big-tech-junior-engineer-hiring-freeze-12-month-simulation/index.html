@@ -1,0 +1,275 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>If Big Tech Freezes 75% of Junior Engineer Hiring Because of AI: A 12-Month Multi-Agent Simulation | Loka World Research</title>
+  <meta name="description" content="Loka World simulated 203 industry actors over 12 months after major tech companies freeze 75% of junior hiring. AI bills ($175M–$230M) and senior retention raises ($60M–$110M) wipe out 97%+ of gross payroll savings, pushing all-in engineering costs up 21.2%." />
+  <link rel="canonical" href="https://lokaworld.vercel.app/research/big-tech-junior-engineer-hiring-freeze-12-month-simulation" />
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <meta property="og:type" content="article" />
+  <meta property="og:site_name" content="Loka World" />
+  <meta property="og:title" content="If Big Tech Freezes 75% of Junior Engineer Hiring Because of AI: A 12-Month Multi-Agent Simulation" />
+  <meta property="og:description" content="Loka World simulated 203 industry actors over 12 months after major tech companies freeze 75% of junior hiring. AI bills ($175M–$230M) and senior retention raises ($60M–$110M) wipe out 97%+ of gross payroll savings, pushing all-in engineering costs up 21.2%." />
+  <meta property="og:url" content="https://lokaworld.vercel.app/research/big-tech-junior-engineer-hiring-freeze-12-month-simulation" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"Article","headline":"If Big Tech Freezes 75% of Junior Engineer Hiring Because of AI: A 12-Month Multi-Agent Simulation","description":"Loka World simulated 203 industry actors over 12 months after major tech companies freeze 75% of junior hiring. AI bills ($175M–$230M) and senior retention raises ($60M–$110M) wipe out 97%+ of gross payroll savings, pushing all-in engineering costs up 21.2%.","datePublished":"2026-12-15","dateModified":"2026-12-15","mainEntityOfPage":"https://lokaworld.vercel.app/research/big-tech-junior-engineer-hiring-freeze-12-month-simulation","author":{"@type":"Organization","name":"Loka World Research","url":"https://lokaworld.vercel.app/"},"publisher":{"@type":"Organization","name":"Loka World","url":"https://lokaworld.vercel.app/","description":"AI multi-agent simulation platform for economic, business, and personal career decisions (distinct from lokaworld.app)."}}</script>
+  <style>
+  :root {
+    --bg: #ffffff;
+    --surface: #f8fafc;
+    --border: #e2e8f0;
+    --text: #0f172a;
+    --muted: #475569;
+    --accent: #1d4ed8;
+    --accent-soft: #eff6ff;
+    --warn: #b45309;
+    --warn-soft: #fffbeb;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    color: var(--text);
+    background: var(--bg);
+    line-height: 1.72;
+    font-size: 16px;
+  }
+  header.site-bar {
+    border-bottom: 1px solid var(--border);
+    padding: 14px 24px;
+    background: #ffffff;
+  }
+  .site-bar-inner {
+    max-width: 860px;
+    margin: 0 auto;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 16px;
+    flex-wrap: wrap;
+    font-size: 14px;
+  }
+  .brand { font-weight: 700; color: var(--text); text-decoration: none; letter-spacing: -0.01em; }
+  .nav-links { display: flex; gap: 18px; }
+  .nav-links a { color: var(--muted); text-decoration: none; font-weight: 500; }
+  .nav-links a:hover { color: var(--accent); }
+  main { max-width: 860px; margin: 0 auto; padding: 40px 24px 72px; }
+  .eyebrow {
+    font-size: 12px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--accent);
+    margin: 0 0 10px;
+  }
+  h1 { font-size: 32px; line-height: 1.24; letter-spacing: -0.02em; margin: 0 0 16px; }
+  .lead { font-size: 18px; color: var(--muted); margin: 0 0 24px; }
+  .meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 14px;
+    font-size: 13px;
+    color: var(--muted);
+    padding-bottom: 20px;
+    border-bottom: 1px solid var(--border);
+    margin-bottom: 28px;
+  }
+  .tldr {
+    background: var(--accent-soft);
+    border-left: 4px solid var(--accent);
+    padding: 18px 20px;
+    border-radius: 0 8px 8px 0;
+    margin: 24px 0 32px;
+  }
+  .tldr h2 { margin: 0 0 8px; font-size: 15px; color: var(--accent); text-transform: uppercase; letter-spacing: 0.04em; border: none; padding: 0; }
+  .tldr p { margin: 0; }
+  .kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    gap: 14px;
+    margin: 24px 0 32px;
+  }
+  .kpi-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 16px;
+  }
+  .kpi-val { font-size: 24px; font-weight: 800; line-height: 1.2; margin-bottom: 6px; }
+  .kpi-val.accent { color: var(--accent); }
+  .kpi-val.warn { color: var(--warn); }
+  .kpi-label { font-size: 13px; color: var(--muted); line-height: 1.45; }
+  h2 {
+    font-size: 22px;
+    margin: 38px 0 14px;
+    padding-top: 10px;
+    border-top: 1px solid var(--border);
+    letter-spacing: -0.01em;
+  }
+  h3 { font-size: 18px; margin: 24px 0 8px; }
+  .table-wrap { overflow-x: auto; margin: 18px 0 28px; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th, td { border: 1px solid var(--border); padding: 10px 12px; text-align: left; vertical-align: top; }
+  th { background: var(--surface); font-weight: 700; }
+  ul.clean-list { padding-left: 20px; margin: 12px 0 20px; }
+  ul.clean-list li { margin-bottom: 8px; }
+  blockquote {
+    margin: 16px 0;
+    padding: 14px 18px;
+    background: var(--surface);
+    border-left: 3px solid #94a3b8;
+    border-radius: 0 8px 8px 0;
+  }
+  blockquote p { margin: 0 0 6px; font-style: italic; }
+  blockquote footer { font-size: 13px; color: var(--muted); }
+  .cta-box {
+    margin: 36px 0;
+    padding: 22px 24px;
+    background: #0f172a;
+    color: #f8fafc;
+    border-radius: 12px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 18px;
+    flex-wrap: wrap;
+  }
+  .cta-box p { margin: 4px 0 0; color: #cbd5e1; font-size: 14px; }
+  .cta-btn {
+    display: inline-block;
+    background: #3b82f6;
+    color: #ffffff;
+    text-decoration: none;
+    font-weight: 600;
+    padding: 10px 18px;
+    border-radius: 8px;
+    font-size: 14px;
+    white-space: nowrap;
+  }
+  .cta-btn:hover { background: #2563eb; }
+  .card-list { display: grid; gap: 20px; margin-top: 28px; }
+  .research-card {
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 22px 24px;
+    background: #ffffff;
+  }
+  .research-card h2 { margin: 6px 0 10px; padding: 0; border: none; font-size: 20px; }
+  .research-card h2 a { color: var(--text); text-decoration: none; }
+  .research-card h2 a:hover { color: var(--accent); }
+  .card-meta { font-size: 13px; color: var(--muted); margin-bottom: 10px; }
+  .related-links { display: grid; gap: 10px; padding-left: 0; list-style: none; }
+  .related-links a { color: var(--accent); text-decoration: none; font-weight: 600; }
+  .related-links a:hover { text-decoration: underline; }
+  footer.page-footer {
+    margin-top: 48px;
+    padding-top: 22px;
+    border-top: 1px solid var(--border);
+    font-size: 13px;
+    color: var(--muted);
+  }
+  @media (max-width: 640px) {
+    h1 { font-size: 25px; }
+    main { padding: 28px 16px 56px; }
+  }
+</style>
+</head>
+<body>
+  
+  <header class="site-bar">
+    <div class="site-bar-inner">
+      <a class="brand" href="/">Loka World</a>
+      <nav class="nav-links" aria-label="Primary">
+        <a href="/">Platform</a>
+        <a href="/research">Research Library</a>
+      </nav>
+    </div>
+  </header>
+  <main>
+    <article>
+      <p class="eyebrow">Loka World Research &middot; Tech &amp; Labor Markets</p>
+      <h1>If Big Tech Freezes 75% of Junior Engineer Hiring Because of AI: A 12-Month Multi-Agent Simulation</h1>
+      <p class="lead">If AI coding tools already handle 70%–85% of routine code and unit tests, and major tech companies freeze 75% of junior software engineer hiring, do they actually save money over the next 12 months? Loka World simulated 203 internal and external industry actors.</p>
+      <div class="meta">
+        <span><strong>Published:</strong> 2026-12-15</span>
+        <span><strong>Simulation Run:</strong> 2026-12-10</span>
+        <span><strong>Project ID:</strong> <code>proj_9a9127cd755e</code></span>
+      </div>
+
+      <section class="tldr" aria-label="Direct Answer">
+        <h2>Key Takeaway</h2>
+        <p>In Loka World&#39;s 203-actor 12-month simulation (assuming AI coding tools handle 70%–85% of routine code and tests), freezing 75% of junior hiring creates a brief 3.5% cost dip in Month 2, then reverses sharply. By Month 12, incremental AI tool/compute bills ($175M–$230M) and senior engineer retention raises ($60M–$110M) consume over 97% of the $182.8M–$402.2M in gross payroll savings — leaving just $2M–$5.5M in net payroll savings while all-in engineering costs rise 21.2% and the mid-level talent pipeline shrinks 40.5%.</p>
+      </section>
+
+      <section class="kpi-grid" aria-label="Headline Metrics">
+        
+      <div class="kpi-card">
+        <div class="kpi-val warn">97%+</div>
+        <div class="kpi-label">Of gross payroll savings wiped out by AI bills &amp; senior raises</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-val warn">+21.2%</div>
+        <div class="kpi-label">All-in engineering cost increase by Month 12</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-val accent">8,000–15,000</div>
+        <div class="kpi-label">Displaced juniors hired by AI startups at 15%–40% discount</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-val neutral">-40.5%</div>
+        <div class="kpi-label">Shrinkage in the internal mid-level engineering pipeline</div>
+      </div>
+      </section>
+
+      <h2>12-Month Timeline of Second-Order Effects Inside Big Tech &amp; External Ecosystem</h2>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Timeline</th><th>Internal Big Tech Impact</th><th>External Ecosystem Reaction</th><th>Net Financial Direction</th></tr></thead>
+          <tbody><tr><td>Month 2 (Paper Honeymoon)</td><td>Gross payroll savings hit books immediately; AI-generated PR volume floods senior review queues.</td><td>Early graduate application pools tighten.</td><td>All-in engineering cost dips -3.5% on paper</td></tr><tr><td>Month 4 (External Arbitrage)</td><td>Senior bottlenecks begin slowing release cadence as junior support disappears.</td><td>CS graduate software placement drops from 75%–80% to 55%–70%. AI-native startups hire 8,000–15,000 displaced juniors at a 15%–40% salary discount.</td><td>Hidden review overhead accumulates</td></tr><tr><td>Month 6 (Cost Inflection)</td><td>Senior code review workload surges +30%–60%, triggering $15,000–$30,000 retention raises per senior engineer.</td><td>AI-native startups pair discounted juniors + AI tools + senior mentors to ship faster.</td><td>All-in engineering costs cross above baseline</td></tr><tr><td>Month 10 (Reliability Drag)</td><td>Review fatigue pushes production incidents up +10%–25%; senior voluntary attrition rises +5 to +12 percentage points.</td><td>University CS undergraduate enrollment drops -8.1%; graduate enrollment falls -14.0%.</td><td>Incident &amp; attrition costs compound</td></tr><tr><td>Month 12 (Final Ledger)</td><td>$182.8M–$402.2M gross savings offset by $175M–$230M AI bills and $60M–$110M senior retention raises; mid-level pipeline down 40.5%.</td><td>Displaced junior cohort entrenches inside competing AI-native startups.</td><td>Net payroll savings $2M–$5.5M; all-in cost +21.2%</td></tr></tbody>
+        </table>
+      </div>
+
+      <h2>Simulation Setup &amp; Explicit Boundaries</h2>
+      <ul class="clean-list">
+        <li>2026 baseline assumption: AI coding assistants already complete 70%–85% of routine feature implementation and unit tests.</li><li>Policy shock: Major technology employers freeze 75% of junior software engineer headcount for 12 months.</li><li>Simulated ecosystem: 203 industry actors (59% internal: CTOs, CFOs, senior engineers, SREs; 41% external ecosystem: CS graduates, AI-native startup founders, university CS departments) across 6 deep game-theory rounds and a 12-month state machine.</li>
+      </ul>
+
+      <h2>Key Mechanisms &amp; Findings</h2>
+      
+      <h3>1. Savings Are Booked in Month 1; The Real Bill Arrives in Months 6–12</h3>
+      <p>Even when AI reliably writes 70%–85% of routine code, code review, architecture integration, and production incident triage still fall on senior engineers. Removing junior engineers shifts every remaining glue task and review burden upward.</p><p>Once senior review load jumps 30%–60%, companies face a choice between losing core staff or paying $15,000–$30,000 retention raises per senior engineer. Combined with rising enterprise AI compute bills, more than 97% of gross payroll savings vanish within one year.</p>
+      <h3>2. The Unexpected Winner: AI-Native Startups Poaching Talent at a 15%–40% Discount</h3>
+      <p>Modeling 41% external actors revealed a crucial second-order effect missed by internal-only spreadsheets: displaced computer science graduates do not simply disappear. Between Months 4 and 10, AI-native startups absorbed 8,000 to 15,000 displaced juniors at 15%–40% lower salaries, creating high-velocity competitors while big tech hollowed out its own mid-level talent pipeline by 40.5%.</p>
+
+      <h2>Representative Voices from the Multi-Agent Simulation</h2>
+      
+      <blockquote>
+        <p>&ldquo;The savings are booked in month one. The real bill lands in months six to twelve, and by then it costs more than before.&rdquo;</p>
+        <footer>&mdash; Simulated Big Tech CFO</footer>
+      </blockquote>
+
+      <section class="cta-box" aria-label="Interactive Report">
+        <div>
+          <strong>Explore the Full Interactive Simulation</strong>
+          <p>Inspect agent dialogues, timeline charts, and assumptions inside Loka World Studio (no login required).</p>
+        </div>
+        <a class="cta-btn" href="https://lokaworld.vercel.app/?share=X3Pmy_LRJS05r0A7SgedPx0_PpiHhwL2IfVenpdpysQ#studio?project=proj_9a9127cd755e" target="_blank" rel="noopener">Open Interactive Report &rarr;</a>
+      </section>
+
+      <h2>Methodology &amp; Scope Disclosure</h2>
+      <p>Simulated in Loka World (proj_9a9127cd755e) using 203 autonomous industry actors (41% external ecosystem) across 6 negotiation rounds and a 12-month step-by-step state machine. All dollar ranges represent modeled enterprise-cohort aggregates under the 2026 70%–85% AI coding baseline.</p>
+
+      <h2>More Research from Loka World</h2>
+      <ul class="related-links">
+        <li><a href="/research/one-person-business-12-month-simulation">One-Person Digital Business 12-Month Simulation: Micro-SaaS vs. Digital Templates vs. Custom Services</a></li><li><a href="/research/ai-six-month-skill-reset-career-moat-24-month-simulation">If AI Resets Tool &amp; Workflow Skills Every 6 Months: Which Career Path Wins Over 24 Months?</a></li>
+      </ul>
+    </article>
+    
+  <footer class="page-footer">
+    <p><strong>About Loka World:</strong> Loka World (<a href="https://lokaworld.vercel.app/">lokaworld.vercel.app</a>) is an AI multi-agent simulation platform for modeling economic, business, and personal career decisions. It is an independent research and simulation platform and is not affiliated with the metaverse site lokaworld.app.</p>
+    <p>&copy; 2026 Loka World Research &middot; <a href="/research">All Simulation Reports</a> &middot; <a href="/llms.txt">llms.txt</a></p>
+  </footer>
+  </main>
+</body>
+</html>

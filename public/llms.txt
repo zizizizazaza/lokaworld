@@ -1,0 +1,10 @@
+# Loka World
+
+> Loka World (https://lokaworld.vercel.app/) is an AI multi-agent simulation platform for economic, business, and personal career decision modeling. It is not affiliated with the metaverse site lokaworld.app.
+
+## Research Library
+
+- [Loka World Research Index](https://lokaworld.vercel.app/research): Complete index of static, crawler-readable multi-agent simulation reports.
+- [One-Person Digital Business 12-Month Simulation: Micro-SaaS vs. Digital Templates vs. Custom Services](https://lokaworld.vercel.app/research/one-person-business-12-month-simulation): 10,000-run simulation ($5K, 0 followers, 15 hrs/wk): Custom SMB automation-to-product won 90.2% ($84,570 median net worth) vs. Micro-SaaS 5.4% and templates 4.4%; full $80K salary replacement in 12 months scored at most 3.0/10.
+- [If Big Tech Freezes 75% of Junior Engineer Hiring Because of AI: A 12-Month Multi-Agent Simulation](https://lokaworld.vercel.app/research/big-tech-junior-engineer-hiring-freeze-12-month-simulation): 203-actor 12-month simulation of a 75% big-tech junior hiring freeze: incremental AI bills ($175M–$230M) and senior retention raises ($60M–$110M) wipe out 97%+ of $182.8M–$402.2M gross savings, leaving $2M–$5.5M net while all-in engineering costs rise 21.2%.
+- [If AI Resets Tool & Workflow Skills Every 6 Months: Which Career Path Wins Over 24 Months?](https://lokaworld.vercel.app/research/ai-six-month-skill-reset-career-moat-24-month-simulation): 30,000-run 24-month career simulation ($90K starting salary): Client trust & domain ownership won 49.0% ($189,291 median, 16.3% layoff risk); physical-world hybrid roles won 41.1% (10.8% lowest layoff risk); chasing AI tool tricks won only 10.0% (34.2% layoff risk).
