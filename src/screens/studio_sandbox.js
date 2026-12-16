@@ -25,64 +25,8 @@
 import gsap from 'gsap';
 import { analyzePersonal, analyzeTopic } from '../lib/workflow_client.js';
 
-const LIQUID_SVG_DEFS = `<svg class="lg-svg-defs" width="0" height="0" aria-hidden="true" focusable="false">
-  <defs>
-    <filter id="lg-goo" x="-25%" y="-50%" width="150%" height="200%">
-      <feGaussianBlur in="SourceGraphic" stdDeviation="5.5" result="blur"/>
-      <feColorMatrix in="blur" mode="matrix" values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 21 -9" result="goo"/>
-      <feComposite in="SourceGraphic" in2="goo" operator="atop"/>
-    </filter>
-  </defs>
-</svg>`;
-
 function prefersReducedMotion() {
   return typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-}
-
-function renderMergeButton(id, label, extraClass = '') {
-  return `
-    <button type="button" class="lg-merge-btn${extraClass ? ` ${extraClass}` : ''}" id="${id}">
-      <span class="lg-goo-layer" aria-hidden="true">
-        <span class="lg-goo-pill"></span>
-        <span class="lg-goo-drop"></span>
-      </span>
-      <span class="lg-merge-fg">
-        <span class="lg-merge-lbl">${label}</span>
-        <span class="lg-merge-arr">&rarr;</span>
-      </span>
-    </button>`;
-}
-
-function bindMergeButton(btnEl) {
-  if (!btnEl) return;
-  const pill = btnEl.querySelector('.lg-goo-pill');
-  const drop = btnEl.querySelector('.lg-goo-drop');
-  const arr = btnEl.querySelector('.lg-merge-arr');
-  if (!pill || !drop || !arr) return;
-
-  btnEl.addEventListener('pointerenter', () => {
-    if (prefersReducedMotion()) return;
-    gsap.killTweensOf([pill, drop, arr]);
-    gsap.to(drop, { x: -10, duration: 0.34, ease: 'power3.out' });
-    gsap.to(arr, { x: -6, scale: 1.08, duration: 0.34, ease: 'power3.out' });
-    gsap.to(pill, { scaleX: 1.025, duration: 0.34, ease: 'power3.out' });
-  });
-  btnEl.addEventListener('pointerleave', () => {
-    if (prefersReducedMotion()) return;
-    gsap.killTweensOf([pill, drop, arr]);
-    gsap.to([drop, arr], { x: 0, scale: 1, duration: 0.38, ease: 'power3.out' });
-    gsap.to(pill, { scaleX: 1, duration: 0.38, ease: 'power3.out' });
-  });
-  btnEl.addEventListener('pointerdown', () => {
-    if (prefersReducedMotion()) return;
-    gsap.to(btnEl, { scale: 0.97, duration: 0.12, ease: 'power2.out' });
-  });
-  const resetPress = () => {
-    if (prefersReducedMotion()) return;
-    gsap.to(btnEl, { scale: 1, duration: 0.24, ease: 'power3.out' });
-  };
-  btnEl.addEventListener('pointerup', resetPress);
-  btnEl.addEventListener('pointercancel', resetPress);
 }
 
 const ICONS = {
@@ -577,7 +521,6 @@ export function mountSandboxHome({ homeEl, shellEl, esc, initialMode = 'personal
     prevModeForSlide = mode;
 
     homeEl.innerHTML = `
-      ${LIQUID_SVG_DEFS}
       <div class="mx-ambient ${targetSlideClass}" aria-hidden="true"><i></i><b></b><em></em></div>
       <div class="mx-entry${animateEntry ? ' is-entering' : ''}">
         <h1 class="mx-title">What if<span class="mx-dots" aria-hidden="true"><span class="mx-dot mx-d1">.</span><span class="mx-dot mx-d2">.</span><span class="mx-dot mx-d3">.</span></span><span class="mx-q">?</span></h1>
@@ -601,7 +544,7 @@ export function mountSandboxHome({ homeEl, shellEl, esc, initialMode = 'personal
                   <span>Surprise me</span>
                 </button>` : `<span class="mx-hint">Structured via /api/workflow/analyze-topic</span>`}
             </div>
-            ${renderMergeButton('mx-enter', 'Configure Sandbox')}
+            <button type="button" class="mx-cta" id="mx-enter">Configure Sandbox <span class="mx-cta-arr">&rarr;</span></button>
           </div>
         </div>
         ${twinDrawer}
@@ -640,9 +583,7 @@ export function mountSandboxHome({ homeEl, shellEl, esc, initialMode = 'personal
 
     const inp = homeEl.querySelector('#mx-input');
     const go = () => enterWorkbench(inp.value.trim() || deck[0].prompt, mode);
-    const enterBtn = homeEl.querySelector('#mx-enter');
-    bindMergeButton(enterBtn);
-    enterBtn.addEventListener('click', go);
+    homeEl.querySelector('#mx-enter').addEventListener('click', go);
     inp.addEventListener('input', () => {
       stopSurpriseTyping();
       currentPrompt = inp.value;
@@ -882,7 +823,6 @@ export function mountSandboxHome({ homeEl, shellEl, esc, initialMode = 'personal
       : `${c.sim.agents} agents · ${c.sim.rounds} rounds`;
 
     homeEl.innerHTML = `
-      ${LIQUID_SVG_DEFS}
       <div class="sb2-shell">
         <header class="sb2-top">
           <button type="button" class="mx-back" id="sb2-back">&larr; What if...?</button>
@@ -959,7 +899,7 @@ export function mountSandboxHome({ homeEl, shellEl, esc, initialMode = 'personal
               ${iconSvg('sliders')}
               <span>Customize</span>
             </button>
-            ${renderMergeButton('sb2-run', 'Run Simulation', 'is-sm')}
+            <button type="button" class="mx-cta sb2-run" id="sb2-run">Run Simulation <span class="mx-cta-arr">&rarr;</span></button>
           </div>
         </main>
       </div>
@@ -1167,9 +1107,7 @@ export function mountSandboxHome({ homeEl, shellEl, esc, initialMode = 'personal
       }
     }));
 
-    const runBtn = homeEl.querySelector('#sb2-run');
-    bindMergeButton(runBtn);
-    runBtn.addEventListener('click', () => {
+    homeEl.querySelector('#sb2-run').addEventListener('click', () => {
       onRunRealBackend && onRunRealBackend(currentPrompt, { simKind: 'personal', personalCard: c, twinAttached, twinProfile });
     });
   }
@@ -1183,7 +1121,6 @@ export function mountSandboxHome({ homeEl, shellEl, esc, initialMode = 'personal
     const bottomSlots = Math.min(4, Math.max(1, t.axes.length));
 
     homeEl.innerHTML = `
-      ${LIQUID_SVG_DEFS}
       <div class="sb2-shell">
         <header class="sb2-top">
           <button type="button" class="mx-back" id="sb2-back">&larr; What if...?</button>
@@ -1256,7 +1193,7 @@ export function mountSandboxHome({ homeEl, shellEl, esc, initialMode = 'personal
               ${iconSvg('sliders')}
               <span>Customize</span>
             </button>
-            ${renderMergeButton('sb2-run', 'Run Simulation', 'is-sm')}
+            <button type="button" class="mx-cta sb2-run" id="sb2-run">Run Simulation <span class="mx-cta-arr">&rarr;</span></button>
           </div>
         </main>
       </div>
@@ -1417,9 +1354,7 @@ export function mountSandboxHome({ homeEl, shellEl, esc, initialMode = 'personal
       if (metaEl) metaEl.textContent = `${cfg.agents} agents · ${cfg.rounds} rounds · ${cfg.time_horizon}`;
     }));
 
-    const runBtn = homeEl.querySelector('#sb2-run');
-    bindMergeButton(runBtn);
-    runBtn.addEventListener('click', () => {
+    homeEl.querySelector('#sb2-run').addEventListener('click', () => {
       onRunRealBackend && onRunRealBackend(currentPrompt, { simKind: 'economic', topicData: t });
     });
   }
@@ -1464,8 +1399,6 @@ export const SANDBOX_CSS = `
   }
 
   /* STEP 1: LIQUID GLASS AMBIENT GLOW & ENTRY MOTION */
-  .lg-svg-defs{position:absolute; width:0; height:0; pointer-events:none; overflow:hidden;}
-
   .mx-ambient{
     position:absolute; inset:0; overflow:hidden; pointer-events:none; z-index:0;
     background-image:radial-gradient(rgba(20,20,19,.045) 1px, transparent 1px);
@@ -1641,45 +1574,18 @@ export const SANDBOX_CSS = `
   .mx-tc-cta{border:0; background:#141413; color:#fff; font:inherit; font-size:.78rem; font-weight:600; padding:8px 16px; border-radius:999px; cursor:pointer; transition:.15s;}
   .mx-tc-cta.is-on{background:#d97757;}
 
-  .mx-cta{border:0; background:#141413; color:#fff; font:inherit; font-size:.82rem; font-weight:500; padding:9px 17px; border-radius:999px; cursor:pointer; transition:background .15s, transform .15s cubic-bezier(.16,1,.3,1); display:inline-flex; align-items:center; gap:6px;}
-  .mx-cta:hover{background:#2a2927; transform:translateY(-1px);}
-  .mx-cta:active{transform:scale(.98);}
+  .mx-cta{
+    border:0; background:#141413; color:#fff; font:inherit; font-size:.82rem; font-weight:500;
+    padding:9px 18px; border-radius:999px; cursor:pointer;
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.16), 0 6px 18px rgba(20,20,19,.14);
+    transition:background .15s, box-shadow .2s, transform .18s cubic-bezier(.16,1,.3,1);
+    display:inline-flex; align-items:center; gap:7px;
+  }
+  .mx-cta:hover{background:#232220; transform:translateY(-1px); box-shadow:inset 0 1px 0 rgba(255,255,255,.22), 0 10px 24px rgba(20,20,19,.20);}
+  .mx-cta:active{transform:scale(.975);}
   .mx-cta:disabled{opacity:.55; cursor:wait; transform:none;}
   .mx-cta-arr{display:inline-block; transition:transform .18s cubic-bezier(.16,1,.3,1);}
   .mx-cta:hover .mx-cta-arr{transform:translateX(3px);}
-
-  /* LIQUID GOOEY MERGE ACTION BUTTON */
-  .lg-merge-btn{
-    position:relative; display:inline-flex; align-items:center; padding:0; border:0;
-    background:transparent; color:#fff; font:inherit; cursor:pointer;
-    filter:drop-shadow(0 6px 16px rgba(20,20,19,.16));
-    transform-origin:center; white-space:nowrap;
-  }
-  .lg-goo-layer{
-    position:absolute; inset:0; z-index:1; display:flex; align-items:center;
-    pointer-events:none; filter:url(#lg-goo);
-  }
-  .lg-goo-pill{
-    flex:1; height:100%; border-radius:999px; background:#141413;
-    transform-origin:right center; will-change:transform;
-  }
-  .lg-goo-drop{
-    width:38px; height:38px; margin-left:7px; border-radius:50%;
-    background:#141413; flex:none; will-change:transform;
-  }
-  .lg-merge-fg{position:relative; z-index:2; display:inline-flex; align-items:center; gap:7px; pointer-events:none;}
-  .lg-merge-lbl{
-    display:inline-flex; align-items:center; justify-content:center; height:38px;
-    padding:0 18px; font-size:.82rem; font-weight:500; letter-spacing:-.01em; color:#fff;
-  }
-  .lg-merge-arr{
-    display:inline-flex; align-items:center; justify-content:center;
-    width:38px; height:38px; font-size:.92rem; color:#fff; will-change:transform;
-  }
-  .lg-merge-btn.is-sm .lg-goo-drop{width:34px; height:34px; margin-left:6px;}
-  .lg-merge-btn.is-sm .lg-merge-fg{gap:6px;}
-  .lg-merge-btn.is-sm .lg-merge-lbl{height:34px; padding:0 16px; font-size:.79rem;}
-  .lg-merge-btn.is-sm .lg-merge-arr{width:34px; height:34px; font-size:.86rem;}
 
   /* INTERACTIVE LIQUID GLASS CARDS */
   .mx-cards{width:100%; max-width:740px; display:grid; grid-template-columns:repeat(3,1fr); gap:12px; margin-top:22px;}
@@ -1938,6 +1844,7 @@ export const SANDBOX_CSS = `
   .sb2-dock-btn svg{width:14px; height:14px;}
   .sb2-dock-btn:hover, .sb2-dock-btn.is-on{background:rgba(255,255,255,.92); border-color:rgba(20,20,19,.2); transform:translateY(-1px) scale(1.02);}
   .sb2-dock-btn:active{transform:scale(.97);}
+  .sb2-run{padding:8px 18px !important; font-size:.8rem !important; white-space:nowrap;}
 
   /* RIGHT SLIDE-OUT CUSTOMIZE DRAWER */
   .sb2-drawer-scrim{
