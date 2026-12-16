@@ -592,7 +592,7 @@ export function mountSandboxHome({ homeEl, shellEl, esc, initialMode = 'personal
                 <button type="button" class="mx-surprise-btn" id="mx-surprise" title="Pick a fun personal scenario">
                   <span class="mx-dice-ico">${iconSvg('dice')}</span>
                   <span>Surprise me</span>
-                </button>` : `<span class="mx-hint">Structured via /api/workflow/analyze-topic</span>`}
+                </button>` : ''}
             </div>
             <button type="button" class="mx-cta" id="mx-enter">Configure Sandbox <span class="mx-cta-arr">&rarr;</span></button>
           </div>
@@ -1540,7 +1540,6 @@ export const SANDBOX_CSS = `
   .mx-composer textarea::placeholder{color:#9b9992;}
   .mx-comp-bar{display:flex; justify-content:space-between; align-items:center; gap:12px; margin-top:10px; flex-wrap:wrap;}
   .mx-comp-left{display:flex; align-items:center; gap:8px; flex-wrap:wrap;}
-  .mx-hint{font-size:.75rem; color:#8d8b84;}
 
   /* CUTE ROBOT BLINK + CLEAN CHIPS */
   .mx-bot-eyes{transform-box:fill-box; transform-origin:center; animation:mx-blink 4.6s ease-in-out infinite;}
