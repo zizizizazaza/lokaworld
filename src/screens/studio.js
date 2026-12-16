@@ -2285,41 +2285,41 @@ export function createStudio(onExit, onProfile) {
   const PLAYGROUND_DECK = {
     personal: [
       {
-        title: 'If you start a one-person business with $5,000…',
-        hook: 'Micro-SaaS vs. templates vs. custom services across 10,000 lives',
-        report: '/research/one-person-business-12-month-simulation',
+        ico: '🚀',
+        tone: 'blue',
+        title: 'You start a one-person business with $5,000',
         prompt: 'Starting with $5,000 capital, 0 followers, and 15 spare hours/week alongside an $80,000 day job, compare building a Micro-SaaS, selling digital templates, or offering custom SMB automation services over 12 months.'
       },
       {
-        title: 'If AI resets your tool skills every 6 months…',
-        hook: 'Chasing AI tricks vs. client trust vs. physical-world roles over 2 years',
-        report: '/research/ai-six-month-skill-reset-career-moat-24-month-simulation',
+        ico: '⚡',
+        tone: 'amber',
+        title: 'AI makes your tool skills outdated every 6 months',
         prompt: 'As a 30-year-old earning $90,000/year while AI absorbs prompt and workflow tricks every 6 months, compare chasing AI tool mastery, deepening client trust, or pivoting to physical-world hybrid roles over 24 months.'
       },
       {
-        title: 'If you drop $10,000 into a weekend AI trading bot…',
-        hook: 'Live Nasdaq bot vs. doing nothing in the S&P 500 for 6 months',
-        report: '/research/vibe-coded-ai-trading-bot-6-month-simulation',
+        ico: '🤖',
+        tone: 'mint',
+        title: 'You put $10,000 into a weekend AI trading bot',
         prompt: 'A non-quant office worker vibe-codes an RSI and news-sentiment Nasdaq trading bot over a weekend and puts $10,000 live for 6 months vs. passively holding an S&P 500 ETF (VOO).'
       }
     ],
     economic: [
       {
-        title: 'If every taxi turns into a robotaxi overnight…',
-        hook: '60,000 drivers, delivery pay, parking garages & nightlife in 12 months',
-        report: '/research/city-replaces-ride-hailing-with-robotaxis-12-month-simulation',
+        ico: '🚕',
+        tone: 'amber',
+        title: 'Every taxi turns into a robotaxi overnight',
         prompt: 'A 5-million-person city replaces all 60,000 ride-hailing and taxi drivers overnight with 24/7 autonomous robotaxis at 50% lower fares. Simulate the 12-month ripple effects across drivers, delivery pay, parking garages, traffic, and nightlife.'
       },
       {
-        title: 'If every cloud AI service goes offline for 30 days…',
-        hook: 'Hospitals, bank fraud alerts & cybersecurity across 200 institutions',
-        report: '/research/global-cloud-ai-offline-30-days-simulation',
+        ico: '🔌',
+        tone: 'rose',
+        title: 'Every cloud AI service goes offline for 30 days',
         prompt: 'Every major cloud AI service — medical triage, bank fraud APIs, security models, and consumer chatbots — goes offline globally for 30 days. Simulate what breaks first across hospitals, banks, cybersecurity, and research labs.'
       },
       {
-        title: 'If open-source AI cuts API prices another 50%…',
-        hook: 'Frontier labs, VCs, startups & GPU data centers across 502 actors',
-        report: '/research/open-source-ai-api-price-cut-50-percent-12-month-simulation',
+        ico: '💥',
+        tone: 'blue',
+        title: 'Open-source AI cuts API prices another 50%',
         prompt: 'Open-weight and budget inference providers slash frontier AI API prices by another 50% overnight while 70% of enterprises already run multi-model routers. Simulate 12 months across closed labs, startups, VCs, and data center capex.'
       }
     ]
@@ -2383,17 +2383,17 @@ export function createStudio(onExit, onProfile) {
 
     homeEl.innerHTML = `
       <div class="${NS}-home-in ${NS}-pg-in">
-        <h1 class="${NS}-home-title">What if you could live it twice?</h1>
+        <h1 class="${NS}-home-title ${NS}-play-title">What if<span class="${NS}-play-q">...?</span></h1>
         <div class="${NS}-pg-tabs" role="radiogroup" aria-label="Simulation mode">
-          <button type="button" role="radio" data-kind="personal" class="${NS}-pg-tab${personal ? ' is-on' : ''}" aria-checked="${personal}">My Life &amp; Career</button>
-          <button type="button" role="radio" data-kind="economic" class="${NS}-pg-tab${!personal ? ' is-on' : ''}" aria-checked="${!personal}">World &amp; Markets</button>
+          <button type="button" role="radio" data-kind="personal" class="${NS}-pg-tab${personal ? ' is-on' : ''}" aria-checked="${personal}">My Life</button>
+          <button type="button" role="radio" data-kind="economic" class="${NS}-pg-tab${!personal ? ' is-on' : ''}" aria-checked="${!personal}">The World</button>
         </div>
 
         <div class="${NS}-home-box ${NS}-pg-box">
           <textarea id="${NS}-home-input" rows="2" placeholder="${placeholder}"></textarea>
           <div class="${NS}-home-bar ${NS}-pg-bar">
             <div class="${NS}-pg-tools">
-              <button type="button" class="${NS}-pg-tool" id="${NS}-pg-dice">🎲 Random what-if</button>
+              <button type="button" class="${NS}-pg-tool" id="${NS}-pg-dice">🎲 Surprise me</button>
               ${personal ? `<button type="button" class="${NS}-pg-tool${twinEnabled ? ' is-twin-on' : ''}" id="${NS}-twin-btn">${twinEnabled ? '● Loka Twin on' : '+ Use Loka Twin'}</button>` : ''}
             </div>
             <button type="button" class="${NS}-home-send ${NS}-pg-send" id="${NS}-home-send" aria-label="Simulate">
@@ -2404,18 +2404,13 @@ export function createStudio(onExit, onProfile) {
         ${twinDrawer}
 
         <div class="${NS}-pg-deck">${deck.map((c) => `
-          <div class="${NS}-pg-card" data-eg="${_esc(c.prompt)}" role="button" tabindex="0">
-            <h3>${_esc(c.title)}</h3>
-            <p>${_esc(c.hook)}</p>
-            <div class="${NS}-pg-card-foot">
-              <span class="${NS}-pg-use">Try this →</span>
-              <a class="${NS}-pg-study" href="${c.report}" target="_blank" rel="noopener" data-stop-card>Read report ↗</a>
-            </div>
-          </div>`).join('')}</div>
+          <button type="button" class="${NS}-pg-card is-${c.tone}" data-eg="${_esc(c.prompt)}">
+            <span class="${NS}-pg-ico">${c.ico}</span>
+            <span class="${NS}-pg-ctitle">${_esc(c.title)}</span>
+          </button>`).join('')}</div>
 
         <div class="${NS}-pg-footlink" id="${NS}-home-demo">
-          <span>Just browsing?</span>
-          <button type="button" class="${NS}-pg-replay-btn" id="${NS}-demo-play">Watch a live 100-agent replay →</button>
+          <button type="button" class="${NS}-pg-replay-btn" id="${NS}-demo-play">▶ Watch a live 100-agent replay</button>
         </div>
       </div>`;
 
@@ -8810,58 +8805,117 @@ function _injectStyles() {
   #screen-studio.st-share .st-work{margin:16px;}
   body.st-studio-active .loka-share-banner{display:none;}   /* rail brand covers it — no double top bar */
   .st-home{padding:clamp(44px,12vh,124px) 5vw 6vh; flex-direction:column; justify-content:flex-start; align-items:center; min-height:100%; box-sizing:border-box;}
-  .st-home{background-image:radial-gradient(rgba(16,17,22,.07) 1px, transparent 1px); background-size:24px 24px; padding:clamp(56px,11vh,120px) 4vw 6vh;}
+  .st-home{
+    background:
+      radial-gradient(620px 360px at 22% 14%, rgba(99,102,241,.11), transparent 65%),
+      radial-gradient(540px 340px at 80% 18%, rgba(251,191,36,.12), transparent 65%),
+      radial-gradient(520px 360px at 55% 88%, rgba(16,185,129,.08), transparent 65%),
+      #fafbff;
+    padding:clamp(54px,10vh,112px) 4vw 6vh;
+  }
   .st-home-in{width:100%; max-width:860px; margin:0 auto; display:flex; flex-direction:column; align-items:center; text-align:center;}
-  .st-pg-tabs{display:inline-flex; gap:4px; padding:4px; border-radius:999px; background:rgba(16,17,22,.05); margin:20px 0 0;}
-  .st-pg-tab{border:0; background:transparent; padding:7px 16px; border-radius:999px; font:inherit; font-size:.82rem; font-weight:500; color:var(--st-mut); cursor:pointer; transition:.15s;}
-  .st-pg-tab:hover{color:var(--st-ink);}
-  .st-pg-tab.is-on{background:#fff; color:var(--st-ink); box-shadow:0 2px 8px rgba(16,17,22,.08);}
+  .st-play-title{
+    font-family:'Familjen Grotesk','Inter Tight','Inter',system-ui,sans-serif !important;
+    font-weight:700 !important;
+    font-size:clamp(3.6rem,6.8vw,5.4rem) !important;
+    line-height:1 !important;
+    letter-spacing:-0.045em !important;
+    color:#111322 !important;
+    margin:0 !important;
+  }
+  .st-play-q{
+    display:inline-block;
+    background:linear-gradient(125deg,#4f46e5 0%,#ec4899 58%,#f59e0b 100%);
+    -webkit-background-clip:text;
+    background-clip:text;
+    color:transparent;
+    transform:rotate(-3deg);
+    margin-left:2px;
+  }
+  .st-pg-tabs{display:inline-flex; gap:4px; padding:4px; border-radius:999px; background:rgba(17,19,34,.055); margin:24px 0 0;}
+  .st-pg-tab{border:0; background:transparent; padding:8px 18px; border-radius:999px; font-family:'Inter',system-ui,sans-serif; font-size:.84rem; font-weight:600; color:#64748b; cursor:pointer; transition:.18s ease;}
+  .st-pg-tab:hover{color:#111322;}
+  .st-pg-tab.is-on{background:#fff; color:#111322; box-shadow:0 4px 12px rgba(17,19,34,.08);}
 
-  .st-pg-box{width:100%; max-width:740px; margin:20px 0 0 !important; padding:18px 20px 14px !important; border-radius:20px !important; border:1px solid rgba(16,17,22,.14) !important; box-shadow:0 16px 40px rgba(16,17,22,.06) !important;}
+  .st-pg-box{
+    width:100%; max-width:720px; margin:20px 0 0 !important;
+    padding:18px 20px 14px !important; border-radius:24px !important;
+    background:rgba(255,255,255,.94) !important;
+    border:1.5px solid rgba(99,102,241,.18) !important;
+    box-shadow:0 20px 50px rgba(79,70,229,.08), 0 2px 6px rgba(17,19,34,.03) !important;
+    transition:border-color .18s ease, box-shadow .18s ease !important;
+  }
+  .st-pg-box:focus-within{
+    border-color:rgba(79,70,229,.45) !important;
+    box-shadow:0 22px 54px rgba(79,70,229,.14), 0 0 0 4px rgba(99,102,241,.09) !important;
+  }
   .st-pg-box.is-flash{animation:st-pg-pulse .42s ease;}
-  @keyframes st-pg-pulse{0%{box-shadow:0 0 0 0 rgba(58,92,255,.32);}100%{box-shadow:0 16px 40px rgba(16,17,22,.06);}}
+  @keyframes st-pg-pulse{0%{transform:scale(1.012); box-shadow:0 0 0 6px rgba(99,102,241,.22);}100%{transform:scale(1);}}
   .st-pg-bar{justify-content:space-between !important; gap:10px; margin-top:12px !important;}
   .st-pg-tools{display:flex; align-items:center; gap:8px; flex-wrap:wrap;}
-  .st-pg-tool{border:1px solid var(--st-line); background:var(--st-paper); color:var(--st-mut); font:inherit; font-size:.76rem; font-weight:500; padding:6px 12px; border-radius:999px; cursor:pointer; transition:.15s;}
-  .st-pg-tool:hover{color:var(--st-ink); border-color:var(--st-ink); background:#fff;}
-  .st-pg-tool.is-twin-on{background:rgba(58,92,255,.1); border-color:#3a5cff; color:#3a5cff;}
-  .st-pg-send{width:auto !important; height:36px !important; padding:0 16px !important; gap:6px; display:inline-flex !important; align-items:center; font-family:'JetBrains Mono',monospace; font-size:.73rem !important; font-weight:600; letter-spacing:.04em; text-transform:uppercase; border-radius:999px !important;}
+  .st-pg-tool{border:1px solid rgba(17,19,34,.1); background:#f8fafc; color:#475569; font-family:'Inter',system-ui,sans-serif; font-size:.78rem; font-weight:600; padding:7px 13px; border-radius:999px; cursor:pointer; transition:.16s ease;}
+  .st-pg-tool:hover{color:#111322; border-color:#4f46e5; background:#fff; transform:translateY(-1px);}
+  .st-pg-tool.is-twin-on{background:rgba(79,70,229,.1); border-color:#4f46e5; color:#4f46e5;}
+  .st-pg-send{
+    width:auto !important; height:38px !important; padding:0 18px !important; gap:6px;
+    display:inline-flex !important; align-items:center;
+    font-family:'Inter',system-ui,sans-serif !important; font-size:.82rem !important; font-weight:600;
+    border-radius:999px !important; background:#cbd5e1 !important; color:#fff !important;
+  }
+  .st-pg-send.is-ready{
+    background:linear-gradient(125deg,#4f46e5 0%,#7c3aed 100%) !important;
+    box-shadow:0 8px 20px rgba(79,70,229,.28);
+  }
+  .st-pg-send.is-ready:hover{transform:translateY(-1px); filter:brightness(1.05);}
 
-  .st-twin-drawer{width:100%; max-width:740px; margin-top:10px; padding:16px 18px; border-radius:16px; background:#fff; border:1px solid rgba(58,92,255,.26); box-shadow:0 12px 28px rgba(16,17,22,.07); text-align:left;}
-  .st-twin-dhead{display:flex; justify-content:space-between; align-items:flex-start; gap:12px; flex-wrap:wrap; padding-bottom:12px; border-bottom:1px solid var(--st-line-soft);}
-  .st-twin-dhead b{display:block; font-size:.86rem; color:var(--st-ink);}
-  .st-twin-dhead span{display:block; font-size:.76rem; color:var(--st-mut); margin-top:2px;}
+  .st-twin-drawer{width:100%; max-width:720px; margin-top:10px; padding:16px 18px; border-radius:20px; background:#fff; border:1px solid rgba(79,70,229,.22); box-shadow:0 14px 32px rgba(79,70,229,.08); text-align:left;}
+  .st-twin-dhead{display:flex; justify-content:space-between; align-items:flex-start; gap:12px; flex-wrap:wrap; padding-bottom:12px; border-bottom:1px solid rgba(17,19,34,.07);}
+  .st-twin-dhead b{display:block; font-size:.88rem; color:#111322;}
+  .st-twin-dhead span{display:block; font-size:.76rem; color:#64748b; margin-top:2px;}
   .st-twin-dacts{display:flex; align-items:center; gap:8px;}
-  .st-twin-sync{font-family:'JetBrains Mono',monospace; font-size:.68rem; color:#3a5cff; text-decoration:none; padding:5px 10px; border-radius:8px; background:rgba(58,92,255,.08);}
-  .st-twin-sync:hover{background:rgba(58,92,255,.15);}
-  .st-twin-close{border:0; background:transparent; color:var(--st-mut); cursor:pointer; font-size:.9rem; padding:4px 6px;}
+  .st-twin-sync{font-size:.74rem; font-weight:600; color:#4f46e5; text-decoration:none; padding:5px 11px; border-radius:999px; background:rgba(79,70,229,.09);}
+  .st-twin-sync:hover{background:rgba(79,70,229,.16);}
+  .st-twin-close{border:0; background:transparent; color:#64748b; cursor:pointer; font-size:.9rem; padding:4px 6px;}
   .st-twin-sliders{display:grid; grid-template-columns:repeat(4,1fr); gap:12px; margin-top:12px;}
-  .st-twin-sliders label{display:flex; flex-direction:column; gap:6px; font-size:.72rem; color:var(--st-mut);}
+  .st-twin-sliders label{display:flex; flex-direction:column; gap:6px; font-size:.74rem; color:#64748b;}
   .st-twin-sliders label span{display:flex; justify-content:space-between;}
-  .st-twin-sliders label b{color:var(--st-ink); font-family:'JetBrains Mono',monospace; font-size:.7rem;}
-  .st-twin-sliders input[type="range"]{width:100%; accent-color:#3a5cff; cursor:pointer; margin:0;}
+  .st-twin-sliders label b{color:#111322; font-size:.72rem;}
+  .st-twin-sliders input[type="range"]{width:100%; accent-color:#4f46e5; cursor:pointer; margin:0;}
   .st-runway-pills{display:flex; gap:4px;}
-  .st-rpill{flex:1; padding:4px 0; border-radius:6px; border:1px solid var(--st-line); background:var(--st-paper); font-family:'JetBrains Mono',monospace; font-size:.66rem; color:var(--st-ink); cursor:pointer;}
-  .st-rpill.is-on{background:var(--st-ink); color:#fff; border-color:var(--st-ink);}
-  .st-twin-dfoot{display:flex; justify-content:space-between; align-items:center; gap:12px; margin-top:14px; padding-top:10px; border-top:1px solid var(--st-line-soft); font-size:.75rem; color:#3a5cff;}
-  .st-twin-apply{border:0; background:var(--st-ink); color:#fff; padding:6px 12px; border-radius:8px; font:inherit; font-size:.74rem; font-weight:500; cursor:pointer;}
+  .st-rpill{flex:1; padding:4px 0; border-radius:8px; border:1px solid rgba(17,19,34,.1); background:#f8fafc; font-size:.68rem; font-weight:600; color:#334155; cursor:pointer;}
+  .st-rpill.is-on{background:#4f46e5; color:#fff; border-color:#4f46e5;}
+  .st-twin-dfoot{display:flex; justify-content:space-between; align-items:center; gap:12px; margin-top:14px; padding-top:10px; border-top:1px solid rgba(17,19,34,.07); font-size:.76rem; color:#4f46e5; font-weight:500;}
+  .st-twin-apply{border:0; background:#111322; color:#fff; padding:6px 14px; border-radius:999px; font:inherit; font-size:.75rem; font-weight:600; cursor:pointer;}
 
-  .st-pg-deck{width:100%; display:grid; grid-template-columns:repeat(3,1fr); gap:14px; margin:28px 0 0; text-align:left;}
-  .st-pg-card{display:flex; flex-direction:column; padding:18px 18px 14px; border-radius:16px; background:rgba(255,255,255,.88); border:1px solid var(--st-line); cursor:pointer; transition:transform .2s ease, box-shadow .2s ease, border-color .2s ease, background .2s ease;}
-  .st-pg-card:hover{transform:translateY(-3px); background:#fff; border-color:var(--st-ink); box-shadow:0 14px 30px rgba(16,17,22,.07);}
-  .st-pg-card h3{font-family:'Cormorant Garamond','Source Serif 4',Georgia,serif; font-size:1.32rem; font-weight:500; line-height:1.18; color:var(--st-ink); margin:0 0 8px;}
-  .st-pg-card p{margin:0; font-size:.8rem; color:var(--st-mut); line-height:1.45;}
-  .st-pg-card-foot{display:flex; justify-content:space-between; align-items:center; gap:8px; margin-top:auto; padding-top:14px;}
-  .st-pg-use{font-family:'JetBrains Mono',monospace; font-size:.68rem; font-weight:600; color:var(--st-ink);}
-  .st-pg-study{font-family:'JetBrains Mono',monospace; font-size:.65rem; color:var(--st-mut); text-decoration:none;}
-  .st-pg-study:hover{color:#3a5cff; text-decoration:underline;}
+  .st-pg-deck{width:100%; max-width:780px; display:grid; grid-template-columns:repeat(3,1fr); gap:14px; margin:26px 0 0;}
+  .st-pg-card{
+    display:flex; flex-direction:column; align-items:flex-start; justify-content:space-between; gap:14px;
+    min-height:132px; padding:18px 18px 20px; border-radius:20px;
+    background:#fff; border:1.5px solid rgba(17,19,34,.07); text-align:left;
+    cursor:pointer; box-shadow:0 8px 24px rgba(17,19,34,.04);
+    transition:transform .22s cubic-bezier(.16,1,.3,1), box-shadow .22s ease, border-color .22s ease;
+  }
+  .st-pg-card:hover{transform:translateY(-4px) rotate(-0.6deg); box-shadow:0 18px 36px rgba(79,70,229,.12); border-color:rgba(79,70,229,.35);}
+  .st-pg-card.is-blue{background:linear-gradient(155deg,#ffffff 45%,#eef2ff 100%);}
+  .st-pg-card.is-amber{background:linear-gradient(155deg,#ffffff 45%,#fffbeb 100%);}
+  .st-pg-card.is-mint{background:linear-gradient(155deg,#ffffff 45%,#ecfdf5 100%);}
+  .st-pg-card.is-rose{background:linear-gradient(155deg,#ffffff 45%,#fff1f2 100%);}
+  .st-pg-ico{
+    width:36px; height:36px; border-radius:12px; display:grid; place-items:center;
+    font-size:1.15rem; background:#fff; box-shadow:0 4px 10px rgba(17,19,34,.06);
+  }
+  .st-pg-ctitle{
+    font-family:'Familjen Grotesk','Inter',system-ui,sans-serif;
+    font-size:1.05rem; font-weight:600; line-height:1.28; letter-spacing:-0.015em; color:#111322;
+  }
 
-  .st-pg-footlink{margin:28px 0 0; font-size:.82rem; color:var(--st-mut); display:flex; align-items:center; gap:8px;}
-  .st-pg-replay-btn{border:0; background:transparent; padding:0; font:inherit; font-weight:500; color:var(--st-ink); cursor:pointer; border-bottom:1px solid var(--st-line);}
-  .st-pg-replay-btn:hover{color:#3a5cff; border-color:#3a5cff;}
+  .st-pg-footlink{margin:26px 0 0;}
+  .st-pg-replay-btn{border:0; background:transparent; padding:6px 12px; border-radius:999px; font-family:'Inter',system-ui,sans-serif; font-size:.82rem; font-weight:500; color:#64748b; cursor:pointer; transition:.15s;}
+  .st-pg-replay-btn:hover{color:#4f46e5; background:rgba(79,70,229,.07);}
   @media (max-width:860px){
     .st-twin-sliders{grid-template-columns:1fr 1fr;}
     .st-pg-deck{grid-template-columns:1fr;}
+    .st-pg-card{min-height:0;}
   }
   .st-home-title{font-family:'Cormorant Garamond','Source Serif 4',Georgia,serif; font-weight:400; font-size:clamp(2rem,3.2vw,2.9rem); line-height:1.08; letter-spacing:-.02em; color:var(--st-ink); margin:0;}
   .st-home-modes{justify-content:center; margin:24px 0 0; padding:0;}
