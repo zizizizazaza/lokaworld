@@ -222,7 +222,7 @@ function fallbackTopicAnalysis(question) {
       config: { agents: 200, rounds: 11, mode: 'triple', models: ['io', 'cge', 'mc'], time_horizon: '30d' },
     };
   }
-  if (q.includes('api') || q.includes('open-source') || q.includes('50%') || q.includes('大模型')) {
+  if (q.includes('api') || q.includes('open-source') || q.includes('gpu') || q.includes('data center') || q.includes('大模型')) {
     return {
       angle: 'market',
       summary: question,
@@ -1171,9 +1171,9 @@ export const SANDBOX_CSS = `
   .mx-path.is-on .mx-check{background:#141413;}
 
   .wb-summary-box{margin-top:16px; padding:11px 12px; border-radius:12px; background:#f7f7f5; display:flex; flex-direction:column; gap:6px; font-size:.72rem;}
-  .wb-summary-box div{display:flex; justify-content:space-between; gap:8px;}
-  .wb-summary-box span{color:#8d8b84;}
-  .wb-summary-box b{color:#141413; font-family:'JetBrains Mono',monospace; font-size:.69rem; text-align:right;}
+  .wb-summary-box div{display:flex; justify-content:space-between; align-items:center; gap:8px;}
+  .wb-summary-box span{color:#8d8b84; white-space:nowrap;}
+  .wb-summary-box b{color:#141413; font-family:'JetBrains Mono',monospace; font-size:.66rem; text-align:right; white-space:nowrap;}
   .wb-run{width:100%; margin-top:16px; padding:11px 16px;}
 
   /* MODAL */
