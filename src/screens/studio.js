@@ -2282,6 +2282,8 @@ export function createStudio(onExit, onProfile) {
     if (sandboxHandle) { sandboxHandle.destroy(); sandboxHandle = null; }
     sandboxHandle = mountSandboxHome({
       homeEl,
+      shellEl: el.querySelector(`.${NS}-shell`),
+      onExitHome: () => onExit && onExit(),
       esc: _esc,
       initialMode: state.simKind,
       onModeChange: (m) => setSimKind(m),
@@ -2334,7 +2336,7 @@ export function createStudio(onExit, onProfile) {
   function goWork() {
     state.view = 'work';
     el.querySelector(`.${NS}-body`).classList.remove(`${NS}-body--home`);
-    el.querySelector(`.${NS}-shell`).classList.remove(`${NS}-athome`);
+    el.querySelector(`.${NS}-shell`).classList.remove(`${NS}-athome`, `${NS}-entry-clean`);
   }
   // Submit from the landing → open the workspace and triage (chat vs scenario).
   function beginFromScenario(text) {

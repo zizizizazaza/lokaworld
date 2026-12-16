@@ -289,7 +289,7 @@ function pickPreset(promptText, mode) {
   return pool[0] || PRESETS[0];
 }
 
-export function mountSandboxHome({ homeEl, esc, initialMode = 'personal', onModeChange, onRunRealBackend, onWatchReplay }) {
+export function mountSandboxHome({ homeEl, shellEl, esc, initialMode = 'personal', onModeChange, onExitHome, onRunRealBackend, onWatchReplay }) {
   let step = 'entry'; // 'entry' | 'sandbox'
   let mode = initialMode === 'economic' ? 'economic' : 'personal';
   let currentPrompt = '';
@@ -488,6 +488,7 @@ export function mountSandboxHome({ homeEl, esc, initialMode = 'personal', onMode
       </div>` : '';
 
     homeEl.innerHTML = `
+      <div class="mx-entry-nav"><button type="button" class="mx-brand-btn" id="mx-exit-home">Loka World</button></div>
       <div class="mx-entry">
         <h1 class="mx-title">What if<span class="mx-q">...?</span></h1>
         <div class="mx-mode-pills" role="radiogroup" aria-label="Simulation mode">
@@ -582,6 +583,7 @@ export function mountSandboxHome({ homeEl, esc, initialMode = 'personal', onMode
 
     homeEl.querySelectorAll('[data-preset]').forEach((b) => b.addEventListener('click', () => loadScenario(b.dataset.preset, b.dataset.pmode)));
     homeEl.querySelector('#mx-replay').addEventListener('click', () => onWatchReplay && onWatchReplay());
+    homeEl.querySelector('#mx-exit-home')?.addEventListener('click', () => onExitHome && onExitHome());
   }
 
   function renderSandbox() {
@@ -845,12 +847,18 @@ export function mountSandboxHome({ homeEl, esc, initialMode = 'personal', onMode
   }
 
   function render() {
+    if (shellEl) shellEl.classList.toggle('st-entry-clean', step === 'entry');
     if (step === 'entry') renderEntry();
     else renderSandbox();
   }
 
   render();
-  return { destroy: () => clearInterval(runTimer) };
+  return {
+    destroy: () => {
+      clearInterval(runTimer);
+      if (shellEl) shellEl.classList.remove('st-entry-clean');
+    },
+  };
 }
 
 export const SANDBOX_CSS = `
@@ -860,6 +868,12 @@ export const SANDBOX_CSS = `
     align-items:stretch !important;
     font-family:'Inter',system-ui,-apple-system,sans-serif !important;
   }
+
+  .st-shell.st-entry-clean .st-nav,
+  .st-shell.st-entry-clean .st-navexpand { display: none !important; }
+  .mx-entry-nav{position:absolute; top:20px; left:28px; z-index:10;}
+  .mx-brand-btn{border:0; background:transparent; padding:4px 0; font-family:'Inter',sans-serif; font-size:1.05rem; font-weight:700; letter-spacing:-.02em; color:#141413; cursor:pointer;}
+  .mx-brand-btn:hover{opacity:.7;}
 
   /* STEP 1: ENTRY */
   .mx-entry{max-width:760px; width:100%; margin:clamp(40px,10vh,108px) auto 0; display:flex; flex-direction:column; align-items:center; text-align:center;}
