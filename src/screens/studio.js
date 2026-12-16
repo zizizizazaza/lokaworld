@@ -28,6 +28,7 @@ import {
   normalizeCard, inputParsed, simEstimate, fmtPct, fmtMoney, fmtParam,
   personalRunPresentation, personalDecisionFromResult,
 } from './studio_personal.js';
+import { mountSandboxHome, SANDBOX_CSS } from './studio_sandbox.js';
 import { renderInlineChart, CHART_TITLES, hasChartData, renderExhibit } from '../components/inline-charts.js';
 import { buildReportChatPayload, streamReportChat } from '../lib/report_chat.js';
 import { IS_LOCAL_DEV } from '../lib/invite.js';
@@ -2276,241 +2277,20 @@ export function createStudio(onExit, onProfile) {
       </div>
       <div class="${NS}-rep-para"><i></i><i class="${NS}-sh"></i></div>
     </div>`;
-  let homePill = null;
-  let homeGrowRO = null;
-  let twinOpen = false;
-  let twinEnabled = false;
-  let twinParams = { risk: 60, grit: 70, outreach: 40, runway: '$5,000' };
-
-  const PLAYGROUND_DECK = {
-    personal: [
-      {
-        ico: '🚀',
-        tone: 'blue',
-        title: 'You start a one-person business with $5,000',
-        prompt: 'Starting with $5,000 capital, 0 followers, and 15 spare hours/week alongside an $80,000 day job, compare building a Micro-SaaS, selling digital templates, or offering custom SMB automation services over 12 months.'
+  let sandboxHandle = null;
+  function renderHome() {
+    if (sandboxHandle) { sandboxHandle.destroy(); sandboxHandle = null; }
+    sandboxHandle = mountSandboxHome({
+      homeEl,
+      esc: _esc,
+      onWatchReplay: () => playDemo(HOME_DEMO),
+      onRunRealBackend: async (promptText) => {
+        if (!requireLogin()) return;
+        if (!await requireInvite()) return;
+        if (!await requireNoActiveRun()) return;
+        beginFromScenario(promptText);
       },
-      {
-        ico: '⚡',
-        tone: 'amber',
-        title: 'AI makes your tool skills outdated every 6 months',
-        prompt: 'As a 30-year-old earning $90,000/year while AI absorbs prompt and workflow tricks every 6 months, compare chasing AI tool mastery, deepening client trust, or pivoting to physical-world hybrid roles over 24 months.'
-      },
-      {
-        ico: '🤖',
-        tone: 'mint',
-        title: 'You put $10,000 into a weekend AI trading bot',
-        prompt: 'A non-quant office worker vibe-codes an RSI and news-sentiment Nasdaq trading bot over a weekend and puts $10,000 live for 6 months vs. passively holding an S&P 500 ETF (VOO).'
-      }
-    ],
-    economic: [
-      {
-        ico: '🚕',
-        tone: 'amber',
-        title: 'Every taxi turns into a robotaxi overnight',
-        prompt: 'A 5-million-person city replaces all 60,000 ride-hailing and taxi drivers overnight with 24/7 autonomous robotaxis at 50% lower fares. Simulate the 12-month ripple effects across drivers, delivery pay, parking garages, traffic, and nightlife.'
-      },
-      {
-        ico: '🔌',
-        tone: 'rose',
-        title: 'Every cloud AI service goes offline for 30 days',
-        prompt: 'Every major cloud AI service — medical triage, bank fraud APIs, security models, and consumer chatbots — goes offline globally for 30 days. Simulate what breaks first across hospitals, banks, cybersecurity, and research labs.'
-      },
-      {
-        ico: '💥',
-        tone: 'blue',
-        title: 'Open-source AI cuts API prices another 50%',
-        prompt: 'Open-weight and budget inference providers slash frontier AI API prices by another 50% overnight while 70% of enterprises already run multi-model routers. Simulate 12 months across closed labs, startups, VCs, and data center capex.'
-      }
-    ]
-  };
-
-  const SURPRISE_PROMPTS = {
-    personal: [
-      'If I quit my $35,000 job with $42,000 in savings to open a small food shop instead of staying employed, what happens over 10 years?',
-      'If I quit a $160,000 engineering job with $50,000 in savings and 0 followers to build a $19/month AI app, what happens in 12 months?',
-      'If I start an AI side hustle with $5,000 and 12 spare hours a week, which makes more in 12 months: freelance client work, selling AI courses, or AI stock trading?'
-    ],
-    economic: [
-      'If every university makes AI coding tools mandatory in exams while employers ban unsupervised take-home tests, what happens to graduate hiring in 24 months?',
-      'If a major city bans short-term rentals overnight, what happens to rents, hotels, and neighborhood restaurants over 12 months?',
-      'If autonomous delivery drones take 40% of urban lunch orders in 6 months, what happens to gig couriers and local restaurants?'
-    ]
-  };
-  let surpriseIdx = 0;
-
-  function twinSummaryTag() {
-    const r = twinParams.risk >= 65 ? 'Bold risk' : (twinParams.risk <= 35 ? 'Cautious' : 'Balanced');
-    const g = twinParams.grit >= 65 ? 'High grit' : (twinParams.grit <= 35 ? 'Burnout-sensitive' : 'Steady grit');
-    const o = twinParams.outreach >= 65 ? 'Proactive seller' : (twinParams.outreach <= 35 ? 'Dislikes cold selling' : 'Selective outreach');
-    return `${r} · ${g} · ${o} · ${twinParams.runway}`;
-  }
-
-  function renderHome(keepText) {
-    const personal = isPersonal();
-    const deck = personal ? PLAYGROUND_DECK.personal : PLAYGROUND_DECK.economic;
-    const placeholder = personal
-      ? 'What if I quit my job with $20,000 to build an AI product for 12 months?'
-      : 'What if every taxi in a major city turned into a robotaxi overnight?';
-
-    const twinDrawer = (personal && twinOpen) ? `
-      <div class="${NS}-twin-drawer">
-        <div class="${NS}-twin-dhead">
-          <div>
-            <b>Play as your Loka Twin</b>
-            <span>Optional — import your behavioral model from chat.loka.global or tweak below.</span>
-          </div>
-          <div class="${NS}-twin-dacts">
-            <a class="${NS}-twin-sync" href="https://chat.loka.global/" target="_blank" rel="noopener">Connect chat.loka.global ↗</a>
-            <button type="button" class="${NS}-twin-close" id="${NS}-twin-close" aria-label="Close">✕</button>
-          </div>
-        </div>
-        <div class="${NS}-twin-sliders">
-          <label><span>Risk appetite <b data-tval="risk">${twinParams.risk}%</b></span><input type="range" min="10" max="95" value="${twinParams.risk}" data-tparam="risk"></label>
-          <label><span>Burnout resilience <b data-tval="grit">${twinParams.grit}%</b></span><input type="range" min="10" max="95" value="${twinParams.grit}" data-tparam="grit"></label>
-          <label><span>Sales comfort <b data-tval="outreach">${twinParams.outreach}%</b></span><input type="range" min="10" max="95" value="${twinParams.outreach}" data-tparam="outreach"></label>
-          <label><span>Runway</span>
-            <div class="${NS}-runway-pills">
-              ${['$5,000', '$20,000', '$50,000'].map((rv) => `<button type="button" class="${NS}-rpill${twinParams.runway === rv ? ' is-on' : ''}" data-runway="${rv}">${rv}</button>`).join('')}
-            </div>
-          </label>
-        </div>
-        <div class="${NS}-twin-dfoot">
-          <span id="${NS}-twin-sum">${_esc(twinSummaryTag())}</span>
-          <button type="button" class="${NS}-twin-apply" id="${NS}-twin-apply">${twinEnabled ? 'Disable Twin' : 'Use this Twin'}</button>
-        </div>
-      </div>` : '';
-
-    homeEl.innerHTML = `
-      <div class="${NS}-home-in ${NS}-pg-in">
-        <h1 class="${NS}-home-title ${NS}-play-title">What if<span class="${NS}-play-q">...?</span></h1>
-        <div class="${NS}-pg-tabs" role="radiogroup" aria-label="Simulation mode">
-          <button type="button" role="radio" data-kind="personal" class="${NS}-pg-tab${personal ? ' is-on' : ''}" aria-checked="${personal}">My Life</button>
-          <button type="button" role="radio" data-kind="economic" class="${NS}-pg-tab${!personal ? ' is-on' : ''}" aria-checked="${!personal}">The World</button>
-        </div>
-
-        <div class="${NS}-home-box ${NS}-pg-box">
-          <textarea id="${NS}-home-input" rows="2" placeholder="${placeholder}"></textarea>
-          <div class="${NS}-home-bar ${NS}-pg-bar">
-            <div class="${NS}-pg-tools">
-              <button type="button" class="${NS}-pg-tool" id="${NS}-pg-dice">🎲 Surprise me</button>
-              ${personal ? `<button type="button" class="${NS}-pg-tool${twinEnabled ? ' is-twin-on' : ''}" id="${NS}-twin-btn">${twinEnabled ? '● Loka Twin on' : '+ Use Loka Twin'}</button>` : ''}
-            </div>
-            <button type="button" class="${NS}-home-send ${NS}-pg-send" id="${NS}-home-send" aria-label="Simulate">
-              <span>Simulate</span><i>→</i>
-            </button>
-          </div>
-        </div>
-        ${twinDrawer}
-
-        <div class="${NS}-pg-deck">${deck.map((c) => `
-          <button type="button" class="${NS}-pg-card is-${c.tone}" data-eg="${_esc(c.prompt)}">
-            <span class="${NS}-pg-ico">${c.ico}</span>
-            <span class="${NS}-pg-ctitle">${_esc(c.title)}</span>
-          </button>`).join('')}</div>
-
-        <div class="${NS}-pg-footlink" id="${NS}-home-demo">
-          <button type="button" class="${NS}-pg-replay-btn" id="${NS}-demo-play">▶ Watch a live 100-agent replay</button>
-        </div>
-      </div>`;
-
-    const hi = homeEl.querySelector(`#${NS}-home-input`);
-    const sendBtn = homeEl.querySelector(`#${NS}-home-send`);
-    const boxEl = homeEl.querySelector(`.${NS}-pg-box`);
-    const syncSend = () => sendBtn.classList.toggle('is-ready', !!hi.value.trim());
-
-    const submit = async () => {
-      let t = hi.value.trim();
-      if (!t) return;
-      if (personal && twinEnabled && !t.includes('[Loka Twin Profile:')) {
-        t = `${t}\n\n[Loka Twin Profile: ${twinSummaryTag()}]`;
-      }
-      if (!requireLogin()) return;
-      if (!await requireInvite()) return;
-      if (!await requireNoActiveRun()) return;
-      beginFromScenario(t);
-    };
-
-    const grow = () => { hi.style.height = 'auto'; hi.style.height = hi.scrollHeight + 'px'; };
-    hi.addEventListener('input', () => { grow(); syncSend(); });
-    if (homeGrowRO) homeGrowRO.disconnect();
-    let lastW = 0;
-    homeGrowRO = new ResizeObserver(([entry]) => {
-      const w = Math.round(entry.contentRect.width);
-      if (w === lastW) return;
-      lastW = w;
-      grow();
     });
-    homeGrowRO.observe(boxEl);
-    hi.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit(); } });
-    sendBtn.addEventListener('click', submit);
-
-    const flashInput = (text) => {
-      hi.value = text;
-      grow();
-      syncSend();
-      hi.focus();
-      boxEl.classList.remove('is-flash');
-      void boxEl.offsetWidth;
-      boxEl.classList.add('is-flash');
-    };
-
-    homeEl.querySelector(`#${NS}-pg-dice`)?.addEventListener('click', () => {
-      const pool = personal ? SURPRISE_PROMPTS.personal : SURPRISE_PROMPTS.economic;
-      const pick = pool[surpriseIdx % pool.length];
-      surpriseIdx += 1;
-      flashInput(pick);
-    });
-
-    homeEl.querySelector(`#${NS}-twin-btn`)?.addEventListener('click', () => {
-      twinOpen = !twinOpen;
-      renderHome(hi.value);
-    });
-    homeEl.querySelector(`#${NS}-twin-close`)?.addEventListener('click', () => {
-      twinOpen = false;
-      renderHome(hi.value);
-    });
-    homeEl.querySelector(`#${NS}-twin-apply`)?.addEventListener('click', () => {
-      twinEnabled = !twinEnabled;
-      if (twinEnabled) twinOpen = false;
-      renderHome(hi.value);
-    });
-
-    homeEl.querySelectorAll('[data-tparam]').forEach((inp) => inp.addEventListener('input', () => {
-      const k = inp.dataset.tparam;
-      twinParams[k] = Number(inp.value);
-      twinEnabled = true;
-      const valEl = homeEl.querySelector(`[data-tval="${k}"]`);
-      if (valEl) valEl.textContent = `${twinParams[k]}%`;
-      const sumEl = homeEl.querySelector(`#${NS}-twin-sum`);
-      if (sumEl) sumEl.textContent = twinSummaryTag();
-    }));
-
-    homeEl.querySelectorAll('[data-runway]').forEach((b) => b.addEventListener('click', () => {
-      twinParams.runway = b.dataset.runway;
-      twinEnabled = true;
-      homeEl.querySelectorAll('[data-runway]').forEach((x) => x.classList.toggle('is-on', x === b));
-      const sumEl = homeEl.querySelector(`#${NS}-twin-sum`);
-      if (sumEl) sumEl.textContent = twinSummaryTag();
-    }));
-
-    homeEl.querySelectorAll(`.${NS}-pg-tabs [data-kind]`).forEach((b) => b.addEventListener('click', () => {
-      if (b.dataset.kind === state.simKind) return;
-      setSimKind(b.dataset.kind);
-      twinOpen = false;
-      renderHome(hi.value);
-    }));
-
-    homeEl.querySelectorAll('[data-stop-card]').forEach((a) => a.addEventListener('click', (e) => e.stopPropagation()));
-    homeEl.querySelectorAll(`.${NS}-pg-card`).forEach((card) => {
-      const pick = () => flashInput(card.dataset.eg);
-      card.addEventListener('click', pick);
-      card.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); } });
-    });
-
-    if (keepText) { hi.value = keepText; grow(); }
-    syncSend();
-    homeEl.querySelector(`#${NS}-demo-play`)?.addEventListener('click', () => playDemo(HOME_DEMO));
   }
   function goHome() {
     newSession();        // invalidate any in-flight async from the session we're leaving
@@ -2543,7 +2323,6 @@ export function createStudio(onExit, onProfile) {
     if (typeof window.matchMedia === 'function' && window.matchMedia('(max-width:768px)').matches) {
       _sh.classList.add(`${NS}-collapsed`);
     }
-    homePill = null;
     // Drop ?project=<id> so a refresh / boot path can't re-open the old
     // session on top of this fresh home (New simulation must be clean).
     try { history.replaceState(history.state, '', '#studio'); } catch (_) { /* iframe */ }
@@ -8644,7 +8423,7 @@ function _injectStyles() {
   if (document.getElementById(NS + '-style')) return;
   const s = document.createElement('style');
   s.id = NS + '-style';
-  s.textContent = PERSONAL_CSS + `
+  s.textContent = PERSONAL_CSS + SANDBOX_CSS + `
   .flow-screen--studio{
     --st-paper:#eeeeef; --st-card:#ffffff; --st-nav:#f4f4f6; --st-ink:#16171d; --st-mut:#6a6f7c;
     --st-line:#e4e5e9; --st-line-soft:#ededf0; --st-accent:#2547f4; --st-accent-soft:#8497ff;
