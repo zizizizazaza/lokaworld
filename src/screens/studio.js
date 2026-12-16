@@ -2278,58 +2278,47 @@ export function createStudio(onExit, onProfile) {
     </div>`;
   let homePill = null;
   let homeGrowRO = null;
-  let castMode = 'twin'; // 'baseline' | 'twin'
-  let twinParams = { risk: 62, grit: 74, outreach: 38, runway: '$5,000' };
+  let twinOpen = false;
+  let twinEnabled = false;
+  let twinParams = { risk: 60, grit: 70, outreach: 40, runway: '$5,000' };
 
   const PLAYGROUND_DECK = {
     personal: [
       {
-        tag: 'SOLO BUSINESS',
-        badge: '10,000 lives',
         title: 'If you start a one-person business with $5,000…',
-        cast: '200 actors: SMB owners, 48-hr AI clone rivals, platforms',
+        hook: 'Micro-SaaS vs. templates vs. custom services across 10,000 lives',
         report: '/research/one-person-business-12-month-simulation',
         prompt: 'Starting with $5,000 capital, 0 followers, and 15 spare hours/week alongside an $80,000 day job, compare building a Micro-SaaS, selling digital templates, or offering custom SMB automation services over 12 months.'
       },
       {
-        tag: 'CAREER MOAT',
-        badge: '30,000 lives',
         title: 'If AI resets your tool skills every 6 months…',
-        cast: '200 actors: hiring managers, enterprise CFOs, course sellers',
+        hook: 'Chasing AI tricks vs. client trust vs. physical-world roles over 2 years',
         report: '/research/ai-six-month-skill-reset-career-moat-24-month-simulation',
         prompt: 'As a 30-year-old earning $90,000/year while AI absorbs prompt and workflow tricks every 6 months, compare chasing AI tool mastery, deepening client trust, or pivoting to physical-world hybrid roles over 24 months.'
       },
       {
-        tag: 'VIBE-CODED BOT',
-        badge: '30,000 lives',
         title: 'If you drop $10,000 into a weekend AI trading bot…',
-        cast: '200 actors: Nasdaq swings, retail panic triggers, spouse',
+        hook: 'Live Nasdaq bot vs. doing nothing in the S&P 500 for 6 months',
         report: '/research/vibe-coded-ai-trading-bot-6-month-simulation',
         prompt: 'A non-quant office worker vibe-codes an RSI and news-sentiment Nasdaq trading bot over a weekend and puts $10,000 live for 6 months vs. passively holding an S&P 500 ETF (VOO).'
       }
     ],
     economic: [
       {
-        tag: 'CITY SHOCK',
-        badge: '12 months',
-        title: 'If every Uber & taxi turns into a robotaxi overnight…',
-        cast: '200 actors: 60K drivers, parking garages, delivery couriers',
+        title: 'If every taxi turns into a robotaxi overnight…',
+        hook: '60,000 drivers, delivery pay, parking garages & nightlife in 12 months',
         report: '/research/city-replaces-ride-hailing-with-robotaxis-12-month-simulation',
         prompt: 'A 5-million-person city replaces all 60,000 ride-hailing and taxi drivers overnight with 24/7 autonomous robotaxis at 50% lower fares. Simulate the 12-month ripple effects across drivers, delivery pay, parking garages, traffic, and nightlife.'
       },
       {
-        tag: 'INFRASTRUCTURE',
-        badge: '30 days',
         title: 'If every cloud AI service goes offline for 30 days…',
-        cast: '200 institutions: ER doctors, bank fraud chiefs, hackers',
+        hook: 'Hospitals, bank fraud alerts & cybersecurity across 200 institutions',
         report: '/research/global-cloud-ai-offline-30-days-simulation',
         prompt: 'Every major cloud AI service — medical triage, bank fraud APIs, security models, and consumer chatbots — goes offline globally for 30 days. Simulate what breaks first across hospitals, banks, cybersecurity, and research labs.'
       },
       {
-        tag: 'AI PRICE WAR',
-        badge: '502 actors',
         title: 'If open-source AI cuts API prices another 50%…',
-        cast: '502 actors: frontier labs, VCs, GPU data centers, CIOs',
+        hook: 'Frontier labs, VCs, startups & GPU data centers across 502 actors',
         report: '/research/open-source-ai-api-price-cut-50-percent-12-month-simulation',
         prompt: 'Open-weight and budget inference providers slash frontier AI API prices by another 50% overnight while 70% of enterprises already run multi-model routers. Simulate 12 months across closed labs, startups, VCs, and data center capex.'
       }
@@ -2338,128 +2327,95 @@ export function createStudio(onExit, onProfile) {
 
   const SURPRISE_PROMPTS = {
     personal: [
-      'A 32-year-old earning $35,000/year with $42,000 in savings considers quitting to open a neighborhood food shop or franchise vs. keeping their day job over 10 years.',
-      'A 0-follower software engineer with $50,000 in savings quits a $160,000 job ($4,000/mo burn) to build a $19/month AI micro-SaaS full-time for 12 months.',
-      'A 30-year-old office worker with 0 followers, $5,000 capital, and 12 spare hours/week tests 3 AI side hustles for 12 months: freelance client work, selling AI courses, or AI-assisted stock trading.'
+      'If I quit my $35,000 job with $42,000 in savings to open a small food shop instead of staying employed, what happens over 10 years?',
+      'If I quit a $160,000 engineering job with $50,000 in savings and 0 followers to build a $19/month AI app, what happens in 12 months?',
+      'If I start an AI side hustle with $5,000 and 12 spare hours a week, which makes more in 12 months: freelance client work, selling AI courses, or AI stock trading?'
     ],
     economic: [
-      'Every major university makes AI coding and writing assistants mandatory in exams while employers ban unsupervised take-home tests. Simulate the 24-month impact on graduate hiring.',
-      'A major city bans short-term rentals overnight to ease housing costs. Simulate 12 months across landlords, hotel chains, local restaurants, and young renters.',
-      'Autonomous delivery drones capture 40% of urban lunch orders within 6 months. Simulate the impact on gig couriers, neighborhood restaurants, and city airspace regulators.'
+      'If every university makes AI coding tools mandatory in exams while employers ban unsupervised take-home tests, what happens to graduate hiring in 24 months?',
+      'If a major city bans short-term rentals overnight, what happens to rents, hotels, and neighborhood restaurants over 12 months?',
+      'If autonomous delivery drones take 40% of urban lunch orders in 6 months, what happens to gig couriers and local restaurants?'
     ]
   };
   let surpriseIdx = 0;
 
   function twinSummaryTag() {
-    const r = twinParams.risk >= 65 ? 'Bold risk-taker' : (twinParams.risk <= 35 ? 'Risk-averse' : 'Balanced risk');
+    const r = twinParams.risk >= 65 ? 'Bold risk' : (twinParams.risk <= 35 ? 'Cautious' : 'Balanced');
     const g = twinParams.grit >= 65 ? 'High grit' : (twinParams.grit <= 35 ? 'Burnout-sensitive' : 'Steady grit');
-    const o = twinParams.outreach >= 65 ? 'Loves cold outreach' : (twinParams.outreach <= 35 ? 'Dislikes cold selling' : 'Selective outreach');
-    return `${r} · ${g} · ${o} · ${twinParams.runway} runway`;
+    const o = twinParams.outreach >= 65 ? 'Proactive seller' : (twinParams.outreach <= 35 ? 'Dislikes cold selling' : 'Selective outreach');
+    return `${r} · ${g} · ${o} · ${twinParams.runway}`;
   }
 
   function renderHome(keepText) {
     const personal = isPersonal();
     const deck = personal ? PLAYGROUND_DECK.personal : PLAYGROUND_DECK.economic;
-    const modes = `<div class="${NS}-pg-modes" role="radiogroup" aria-label="Simulation mode">
-          <button type="button" role="radio" data-kind="personal" class="${NS}-pg-mode${personal ? ' is-on' : ''}" aria-checked="${personal}">
-            <span class="${NS}-pg-mode-ico">◎</span>
-            <span class="${NS}-pg-mode-txt"><b>Personal Life &amp; Career</b><em>Test a choice for yourself or your Twin</em></span>
-          </button>
-          <button type="button" role="radio" data-kind="economic" class="${NS}-pg-mode${!personal ? ' is-on' : ''}" aria-checked="${!personal}">
-            <span class="${NS}-pg-mode-ico">◈</span>
-            <span class="${NS}-pg-mode-txt"><b>World &amp; Market Shock</b><em>Simulate 200+ actors reacting to an event</em></span>
-          </button>
-        </div>`;
+    const placeholder = personal
+      ? 'What if I quit my job with $20,000 to build an AI product for 12 months?'
+      : 'What if every taxi in a major city turned into a robotaxi overnight?';
 
-    const castBar = personal ? `
-      <div class="${NS}-cast-wrap">
-        <div class="${NS}-cast-bar">
-          <span class="${NS}-cast-lbl">WHO ENTERS THE SANDBOX?</span>
-          <div class="${NS}-cast-tabs">
-            <button type="button" class="${NS}-cast-tab${castMode === 'baseline' ? ' is-on' : ''}" data-cast="baseline">Average Person</button>
-            <button type="button" class="${NS}-cast-tab${castMode === 'twin' ? ' is-on' : ''}" data-cast="twin">
-              <span class="${NS}-twin-dot"></span>My Loka Twin <span class="${NS}-cast-chip">chat.loka.global</span>
-            </button>
+    const twinDrawer = (personal && twinOpen) ? `
+      <div class="${NS}-twin-drawer">
+        <div class="${NS}-twin-dhead">
+          <div>
+            <b>Play as your Loka Twin</b>
+            <span>Optional — import your behavioral model from chat.loka.global or tweak below.</span>
+          </div>
+          <div class="${NS}-twin-dacts">
+            <a class="${NS}-twin-sync" href="https://chat.loka.global/" target="_blank" rel="noopener">Connect chat.loka.global ↗</a>
+            <button type="button" class="${NS}-twin-close" id="${NS}-twin-close" aria-label="Close">✕</button>
           </div>
         </div>
-        ${castMode === 'twin' ? `
-        <div class="${NS}-twin-panel">
-          <div class="${NS}-twin-head">
-            <div class="${NS}-twin-id">
-              <span class="${NS}-twin-ava">LT</span>
-              <div>
-                <b>Behavioral Twin Active</b>
-                <span class="${NS}-twin-sum" id="${NS}-twin-sum">${_esc(twinSummaryTag())}</span>
-              </div>
+        <div class="${NS}-twin-sliders">
+          <label><span>Risk appetite <b data-tval="risk">${twinParams.risk}%</b></span><input type="range" min="10" max="95" value="${twinParams.risk}" data-tparam="risk"></label>
+          <label><span>Burnout resilience <b data-tval="grit">${twinParams.grit}%</b></span><input type="range" min="10" max="95" value="${twinParams.grit}" data-tparam="grit"></label>
+          <label><span>Sales comfort <b data-tval="outreach">${twinParams.outreach}%</b></span><input type="range" min="10" max="95" value="${twinParams.outreach}" data-tparam="outreach"></label>
+          <label><span>Runway</span>
+            <div class="${NS}-runway-pills">
+              ${['$5,000', '$20,000', '$50,000'].map((rv) => `<button type="button" class="${NS}-rpill${twinParams.runway === rv ? ' is-on' : ''}" data-runway="${rv}">${rv}</button>`).join('')}
             </div>
-            <a class="${NS}-twin-sync" href="https://chat.loka.global/" target="_blank" rel="noopener">Sync from chat.loka.global ↗</a>
-          </div>
-          <div class="${NS}-twin-sliders">
-            <label><span>Risk appetite <b data-tval="risk">${twinParams.risk}%</b></span><input type="range" min="10" max="95" value="${twinParams.risk}" data-tparam="risk"></label>
-            <label><span>Burnout resilience <b data-tval="grit">${twinParams.grit}%</b></span><input type="range" min="10" max="95" value="${twinParams.grit}" data-tparam="grit"></label>
-            <label><span>Sales / outreach comfort <b data-tval="outreach">${twinParams.outreach}%</b></span><input type="range" min="10" max="95" value="${twinParams.outreach}" data-tparam="outreach"></label>
-            <label><span>Cash runway</span>
-              <div class="${NS}-runway-pills">
-                ${['$5,000', '$20,000', '$50,000'].map((rv) => `<button type="button" class="${NS}-rpill${twinParams.runway === rv ? ' is-on' : ''}" data-runway="${rv}">${rv}</button>`).join('')}
-              </div>
-            </label>
-          </div>
-        </div>` : ''}
+          </label>
+        </div>
+        <div class="${NS}-twin-dfoot">
+          <span id="${NS}-twin-sum">${_esc(twinSummaryTag())}</span>
+          <button type="button" class="${NS}-twin-apply" id="${NS}-twin-apply">${twinEnabled ? 'Disable Twin' : 'Use this Twin'}</button>
+        </div>
       </div>` : '';
-
-    const cardsHtml = `<div class="${NS}-pg-deck-head">
-        <span>PLAYABLE PARALLEL WORLDS</span>
-        <em>Click any scenario to load it into the sandbox</em>
-      </div>
-      <div class="${NS}-pg-deck">${deck.map((c) => `
-        <div class="${NS}-pg-card" data-eg="${_esc(c.prompt)}" role="button" tabindex="0">
-          <div class="${NS}-pg-card-top">
-            <span class="${NS}-pg-tag">${_esc(c.tag)}</span>
-            <span class="${NS}-pg-badge">${_esc(c.badge)}</span>
-          </div>
-          <h3>${_esc(c.title)}</h3>
-          <p class="${NS}-pg-cast">${_esc(c.cast)}</p>
-          <div class="${NS}-pg-card-foot">
-            <span class="${NS}-pg-use">Load scenario →</span>
-            <a class="${NS}-pg-study" href="${c.report}" target="_blank" rel="noopener" data-stop-card>Published report ↗</a>
-          </div>
-        </div>`).join('')}</div>`;
-
-    const placeholder = personal
-      ? 'If I quit my job with $20,000 to launch an AI studio, what happens over the next 12 months?'
-      : 'If a major city replaces all taxis with robotaxis overnight, what happens in 12 months?';
 
     homeEl.innerHTML = `
       <div class="${NS}-home-in ${NS}-pg-in">
-        <div class="${NS}-pg-kicker"><span class="${NS}-pg-live"></span>LIVE MULTI-AGENT SANDBOX &middot; 200+ AUTONOMOUS ACTORS</div>
         <h1 class="${NS}-home-title">What if you could live it twice?</h1>
-        <p class="${NS}-pg-sub">Drop a decision — or your <strong>Loka Twin</strong> — into a simulated market of real buyers, rivals, and institutions before committing in real life.</p>
-        ${modes}
-        ${castBar}
+        <div class="${NS}-pg-tabs" role="radiogroup" aria-label="Simulation mode">
+          <button type="button" role="radio" data-kind="personal" class="${NS}-pg-tab${personal ? ' is-on' : ''}" aria-checked="${personal}">My Life &amp; Career</button>
+          <button type="button" role="radio" data-kind="economic" class="${NS}-pg-tab${!personal ? ' is-on' : ''}" aria-checked="${!personal}">World &amp; Markets</button>
+        </div>
+
         <div class="${NS}-home-box ${NS}-pg-box">
-          <div class="${NS}-pg-box-top">
-            <span class="${NS}-pg-whatif">WHAT IF</span>
-            <button type="button" class="${NS}-pg-dice" id="${NS}-pg-dice">🎲 Surprise me</button>
-          </div>
           <textarea id="${NS}-home-input" rows="2" placeholder="${placeholder}"></textarea>
           <div class="${NS}-home-bar ${NS}-pg-bar">
-            <div class="${NS}-pg-chips">
-              <span class="${NS}-pg-chips-lbl">Horizon:</span>
-              ${['6 months', '12 months', '24 months', '10 years'].map((h) => `<button type="button" class="${NS}-pg-chip" data-horizon="${h}">${h}</button>`).join('')}
+            <div class="${NS}-pg-tools">
+              <button type="button" class="${NS}-pg-tool" id="${NS}-pg-dice">🎲 Random what-if</button>
+              ${personal ? `<button type="button" class="${NS}-pg-tool${twinEnabled ? ' is-twin-on' : ''}" id="${NS}-twin-btn">${twinEnabled ? '● Loka Twin on' : '+ Use Loka Twin'}</button>` : ''}
             </div>
             <button type="button" class="${NS}-home-send ${NS}-pg-send" id="${NS}-home-send" aria-label="Simulate">
               <span>Simulate</span><i>→</i>
             </button>
           </div>
         </div>
-        ${cardsHtml}
-        <div class="${NS}-pg-replay" id="${NS}-home-demo">
-          <div class="${NS}-pg-replay-txt">
-            <span class="${NS}-pg-tag">INTERACTIVE REPLAY</span>
-            <b>${_esc(HOME_DEMO.title)}</b>
-            <span>Watch how 100 agents debate and converge in real time.</span>
-          </div>
-          <button type="button" class="${NS}-demo-play" id="${NS}-demo-play"><span class="${NS}-demo-ptri">▶</span> Watch replay</button>
+        ${twinDrawer}
+
+        <div class="${NS}-pg-deck">${deck.map((c) => `
+          <div class="${NS}-pg-card" data-eg="${_esc(c.prompt)}" role="button" tabindex="0">
+            <h3>${_esc(c.title)}</h3>
+            <p>${_esc(c.hook)}</p>
+            <div class="${NS}-pg-card-foot">
+              <span class="${NS}-pg-use">Try this →</span>
+              <a class="${NS}-pg-study" href="${c.report}" target="_blank" rel="noopener" data-stop-card>Read report ↗</a>
+            </div>
+          </div>`).join('')}</div>
+
+        <div class="${NS}-pg-footlink" id="${NS}-home-demo">
+          <span>Just browsing?</span>
+          <button type="button" class="${NS}-pg-replay-btn" id="${NS}-demo-play">Watch a live 100-agent replay →</button>
         </div>
       </div>`;
 
@@ -2471,7 +2427,7 @@ export function createStudio(onExit, onProfile) {
     const submit = async () => {
       let t = hi.value.trim();
       if (!t) return;
-      if (personal && castMode === 'twin' && !t.includes('[Loka Twin Profile:')) {
+      if (personal && twinEnabled && !t.includes('[Loka Twin Profile:')) {
         t = `${t}\n\n[Loka Twin Profile: ${twinSummaryTag()}]`;
       }
       if (!requireLogin()) return;
@@ -2511,35 +2467,24 @@ export function createStudio(onExit, onProfile) {
       flashInput(pick);
     });
 
-    homeEl.querySelectorAll(`.${NS}-pg-chip`).forEach((b) => b.addEventListener('click', () => {
-      const h = b.dataset.horizon;
-      const cur = hi.value.trim();
-      if (!cur) {
-        flashInput(personal
-          ? `If I start a new venture with ${twinParams.runway}, what happens over the next ${h}?`
-          : `What happens over the next ${h} if `);
-      } else if (/\b\d+\s+(months?|years?|days?)\b/i.test(cur)) {
-        flashInput(cur.replace(/\b\d+\s+(months?|years?|days?)\b/i, h));
-      } else {
-        flashInput(`${cur.replace(/[.?]+$/, '')} over the next ${h}?`);
-      }
-    }));
-
-    homeEl.querySelectorAll(`.${NS}-pg-modes [data-kind]`).forEach((b) => b.addEventListener('click', () => {
-      if (b.dataset.kind === state.simKind) return;
-      setSimKind(b.dataset.kind);
-      homePill = null;
+    homeEl.querySelector(`#${NS}-twin-btn`)?.addEventListener('click', () => {
+      twinOpen = !twinOpen;
       renderHome(hi.value);
-    }));
-
-    homeEl.querySelectorAll('[data-cast]').forEach((b) => b.addEventListener('click', () => {
-      castMode = b.dataset.cast;
+    });
+    homeEl.querySelector(`#${NS}-twin-close`)?.addEventListener('click', () => {
+      twinOpen = false;
       renderHome(hi.value);
-    }));
+    });
+    homeEl.querySelector(`#${NS}-twin-apply`)?.addEventListener('click', () => {
+      twinEnabled = !twinEnabled;
+      if (twinEnabled) twinOpen = false;
+      renderHome(hi.value);
+    });
 
     homeEl.querySelectorAll('[data-tparam]').forEach((inp) => inp.addEventListener('input', () => {
       const k = inp.dataset.tparam;
       twinParams[k] = Number(inp.value);
+      twinEnabled = true;
       const valEl = homeEl.querySelector(`[data-tval="${k}"]`);
       if (valEl) valEl.textContent = `${twinParams[k]}%`;
       const sumEl = homeEl.querySelector(`#${NS}-twin-sum`);
@@ -2548,9 +2493,17 @@ export function createStudio(onExit, onProfile) {
 
     homeEl.querySelectorAll('[data-runway]').forEach((b) => b.addEventListener('click', () => {
       twinParams.runway = b.dataset.runway;
+      twinEnabled = true;
       homeEl.querySelectorAll('[data-runway]').forEach((x) => x.classList.toggle('is-on', x === b));
       const sumEl = homeEl.querySelector(`#${NS}-twin-sum`);
       if (sumEl) sumEl.textContent = twinSummaryTag();
+    }));
+
+    homeEl.querySelectorAll(`.${NS}-pg-tabs [data-kind]`).forEach((b) => b.addEventListener('click', () => {
+      if (b.dataset.kind === state.simKind) return;
+      setSimKind(b.dataset.kind);
+      twinOpen = false;
+      renderHome(hi.value);
     }));
 
     homeEl.querySelectorAll('[data-stop-card]').forEach((a) => a.addEventListener('click', (e) => e.stopPropagation()));
@@ -8857,88 +8810,56 @@ function _injectStyles() {
   #screen-studio.st-share .st-work{margin:16px;}
   body.st-studio-active .loka-share-banner{display:none;}   /* rail brand covers it — no double top bar */
   .st-home{padding:clamp(44px,12vh,124px) 5vw 6vh; flex-direction:column; justify-content:flex-start; align-items:center; min-height:100%; box-sizing:border-box;}
-  .st-home{background-image:radial-gradient(rgba(16,17,22,.085) 1px, transparent 1px); background-size:22px 22px; padding:clamp(28px,5.5vh,64px) 4vw 6vh;}
-  .st-home-in{width:100%; max-width:920px; margin:0 auto; display:flex; flex-direction:column; align-items:center; text-align:center;}
-  .st-pg-kicker{display:inline-flex; align-items:center; gap:8px; padding:6px 12px; border-radius:999px; background:#fff; border:1px solid var(--st-line); font-family:'JetBrains Mono',monospace; font-size:.66rem; letter-spacing:.08em; color:var(--st-mut); margin-bottom:14px; box-shadow:0 4px 14px rgba(16,17,22,.04);}
-  .st-pg-live{width:7px; height:7px; border-radius:50%; background:#10b981; box-shadow:0 0 0 4px rgba(16,185,129,.18);}
-  .st-pg-sub{max-width:600px; margin:12px 0 0; font-size:.96rem; color:var(--st-mut); line-height:1.55;}
-  .st-pg-sub strong{color:var(--st-ink); font-weight:600;}
+  .st-home{background-image:radial-gradient(rgba(16,17,22,.07) 1px, transparent 1px); background-size:24px 24px; padding:clamp(56px,11vh,120px) 4vw 6vh;}
+  .st-home-in{width:100%; max-width:860px; margin:0 auto; display:flex; flex-direction:column; align-items:center; text-align:center;}
+  .st-pg-tabs{display:inline-flex; gap:4px; padding:4px; border-radius:999px; background:rgba(16,17,22,.05); margin:20px 0 0;}
+  .st-pg-tab{border:0; background:transparent; padding:7px 16px; border-radius:999px; font:inherit; font-size:.82rem; font-weight:500; color:var(--st-mut); cursor:pointer; transition:.15s;}
+  .st-pg-tab:hover{color:var(--st-ink);}
+  .st-pg-tab.is-on{background:#fff; color:var(--st-ink); box-shadow:0 2px 8px rgba(16,17,22,.08);}
 
-  .st-pg-modes{display:grid; grid-template-columns:1fr 1fr; gap:12px; width:100%; max-width:660px; margin:22px 0 0;}
-  .st-pg-mode{display:flex; align-items:center; gap:12px; text-align:left; padding:12px 15px; border-radius:14px; border:1px solid var(--st-line); background:rgba(255,255,255,.78); cursor:pointer; transition:all .18s ease;}
-  .st-pg-mode:hover{border-color:#b8bcc8; background:#fff; transform:translateY(-1px);}
-  .st-pg-mode.is-on{border-color:var(--st-ink); background:#fff; box-shadow:0 10px 26px rgba(16,17,22,.08);}
-  .st-pg-mode-ico{width:34px; height:34px; border-radius:10px; display:grid; place-items:center; background:var(--st-paper); font-size:1rem; color:var(--st-ink); flex:none;}
-  .st-pg-mode.is-on .st-pg-mode-ico{background:var(--st-ink); color:#fff;}
-  .st-pg-mode-txt{display:flex; flex-direction:column; gap:2px;}
-  .st-pg-mode-txt b{font-size:.88rem; color:var(--st-ink); font-weight:600;}
-  .st-pg-mode-txt em{font-style:normal; font-size:.75rem; color:var(--st-mut);}
+  .st-pg-box{width:100%; max-width:740px; margin:20px 0 0 !important; padding:18px 20px 14px !important; border-radius:20px !important; border:1px solid rgba(16,17,22,.14) !important; box-shadow:0 16px 40px rgba(16,17,22,.06) !important;}
+  .st-pg-box.is-flash{animation:st-pg-pulse .42s ease;}
+  @keyframes st-pg-pulse{0%{box-shadow:0 0 0 0 rgba(58,92,255,.32);}100%{box-shadow:0 16px 40px rgba(16,17,22,.06);}}
+  .st-pg-bar{justify-content:space-between !important; gap:10px; margin-top:12px !important;}
+  .st-pg-tools{display:flex; align-items:center; gap:8px; flex-wrap:wrap;}
+  .st-pg-tool{border:1px solid var(--st-line); background:var(--st-paper); color:var(--st-mut); font:inherit; font-size:.76rem; font-weight:500; padding:6px 12px; border-radius:999px; cursor:pointer; transition:.15s;}
+  .st-pg-tool:hover{color:var(--st-ink); border-color:var(--st-ink); background:#fff;}
+  .st-pg-tool.is-twin-on{background:rgba(58,92,255,.1); border-color:#3a5cff; color:#3a5cff;}
+  .st-pg-send{width:auto !important; height:36px !important; padding:0 16px !important; gap:6px; display:inline-flex !important; align-items:center; font-family:'JetBrains Mono',monospace; font-size:.73rem !important; font-weight:600; letter-spacing:.04em; text-transform:uppercase; border-radius:999px !important;}
 
-  .st-cast-wrap{width:100%; max-width:820px; margin:14px 0 0; text-align:left;}
-  .st-cast-bar{display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; padding:8px 12px; border-radius:12px; background:rgba(255,255,255,.72); border:1px solid var(--st-line);}
-  .st-cast-lbl{font-family:'JetBrains Mono',monospace; font-size:.66rem; letter-spacing:.08em; color:var(--st-mut);}
-  .st-cast-tabs{display:flex; gap:6px; flex-wrap:wrap;}
-  .st-cast-tab{display:inline-flex; align-items:center; gap:6px; padding:6px 12px; border-radius:999px; border:1px solid transparent; background:transparent; font:inherit; font-size:.78rem; font-weight:500; color:var(--st-mut); cursor:pointer; transition:.15s;}
-  .st-cast-tab:hover{color:var(--st-ink); background:rgba(16,17,22,.04);}
-  .st-cast-tab.is-on{background:var(--st-ink); color:#fff; border-color:var(--st-ink);}
-  .st-twin-dot{width:7px; height:7px; border-radius:50%; background:#3a5cff;}
-  .st-cast-tab.is-on .st-twin-dot{background:#60a5fa; box-shadow:0 0 8px #60a5fa;}
-  .st-cast-chip{font-family:'JetBrains Mono',monospace; font-size:.62rem; padding:2px 6px; border-radius:999px; background:rgba(58,92,255,.12); color:#3a5cff;}
-  .st-cast-tab.is-on .st-cast-chip{background:rgba(255,255,255,.16); color:#e2e8f0;}
-
-  .st-twin-panel{margin-top:8px; padding:14px 16px; border-radius:14px; background:#fff; border:1px solid rgba(58,92,255,.28); box-shadow:0 10px 26px rgba(58,92,255,.07);}
-  .st-twin-head{display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; padding-bottom:10px; border-bottom:1px solid var(--st-line-soft);}
-  .st-twin-id{display:flex; align-items:center; gap:10px;}
-  .st-twin-ava{width:32px; height:32px; border-radius:10px; background:linear-gradient(135deg,#101116,#3a5cff); color:#fff; font-family:'JetBrains Mono',monospace; font-size:.72rem; font-weight:700; display:grid; place-items:center;}
-  .st-twin-id b{display:block; font-size:.84rem; color:var(--st-ink);}
-  .st-twin-sum{display:block; font-size:.74rem; color:#3a5cff; font-weight:500;}
-  .st-twin-sync{font-family:'JetBrains Mono',monospace; font-size:.68rem; color:var(--st-ink); text-decoration:none; padding:5px 10px; border-radius:8px; border:1px solid var(--st-line); transition:.15s;}
-  .st-twin-sync:hover{border-color:var(--st-ink); background:var(--st-paper);}
+  .st-twin-drawer{width:100%; max-width:740px; margin-top:10px; padding:16px 18px; border-radius:16px; background:#fff; border:1px solid rgba(58,92,255,.26); box-shadow:0 12px 28px rgba(16,17,22,.07); text-align:left;}
+  .st-twin-dhead{display:flex; justify-content:space-between; align-items:flex-start; gap:12px; flex-wrap:wrap; padding-bottom:12px; border-bottom:1px solid var(--st-line-soft);}
+  .st-twin-dhead b{display:block; font-size:.86rem; color:var(--st-ink);}
+  .st-twin-dhead span{display:block; font-size:.76rem; color:var(--st-mut); margin-top:2px;}
+  .st-twin-dacts{display:flex; align-items:center; gap:8px;}
+  .st-twin-sync{font-family:'JetBrains Mono',monospace; font-size:.68rem; color:#3a5cff; text-decoration:none; padding:5px 10px; border-radius:8px; background:rgba(58,92,255,.08);}
+  .st-twin-sync:hover{background:rgba(58,92,255,.15);}
+  .st-twin-close{border:0; background:transparent; color:var(--st-mut); cursor:pointer; font-size:.9rem; padding:4px 6px;}
   .st-twin-sliders{display:grid; grid-template-columns:repeat(4,1fr); gap:12px; margin-top:12px;}
   .st-twin-sliders label{display:flex; flex-direction:column; gap:6px; font-size:.72rem; color:var(--st-mut);}
-  .st-twin-sliders label span{display:flex; justify-content:space-between; align-items:center;}
+  .st-twin-sliders label span{display:flex; justify-content:space-between;}
   .st-twin-sliders label b{color:var(--st-ink); font-family:'JetBrains Mono',monospace; font-size:.7rem;}
   .st-twin-sliders input[type="range"]{width:100%; accent-color:#3a5cff; cursor:pointer; margin:0;}
   .st-runway-pills{display:flex; gap:4px;}
   .st-rpill{flex:1; padding:4px 0; border-radius:6px; border:1px solid var(--st-line); background:var(--st-paper); font-family:'JetBrains Mono',monospace; font-size:.66rem; color:var(--st-ink); cursor:pointer;}
   .st-rpill.is-on{background:var(--st-ink); color:#fff; border-color:var(--st-ink);}
+  .st-twin-dfoot{display:flex; justify-content:space-between; align-items:center; gap:12px; margin-top:14px; padding-top:10px; border-top:1px solid var(--st-line-soft); font-size:.75rem; color:#3a5cff;}
+  .st-twin-apply{border:0; background:var(--st-ink); color:#fff; padding:6px 12px; border-radius:8px; font:inherit; font-size:.74rem; font-weight:500; cursor:pointer;}
 
-  .st-pg-box{max-width:820px; margin:14px 0 0 !important; padding:14px 18px 14px !important; border-radius:18px !important; border:1.5px solid rgba(16,17,22,.16) !important; box-shadow:0 14px 36px rgba(16,17,22,.07) !important;}
-  .st-pg-box.is-flash{animation:st-pg-pulse .45s ease;}
-  @keyframes st-pg-pulse{0%{box-shadow:0 0 0 0 rgba(58,92,255,.35);}100%{box-shadow:0 14px 36px rgba(16,17,22,.07);}}
-  .st-pg-box-top{display:flex; align-items:center; justify-content:space-between; margin-bottom:6px;}
-  .st-pg-whatif{font-family:'JetBrains Mono',monospace; font-size:.68rem; font-weight:600; letter-spacing:.1em; color:#3a5cff; background:rgba(58,92,255,.09); padding:3px 8px; border-radius:6px;}
-  .st-pg-dice{border:1px solid var(--st-line); background:var(--st-paper); color:var(--st-ink); font:inherit; font-size:.76rem; font-weight:500; padding:5px 11px; border-radius:999px; cursor:pointer; transition:.15s;}
-  .st-pg-dice:hover{border-color:var(--st-ink); background:#fff; transform:translateY(-1px);}
-  .st-pg-bar{justify-content:space-between !important; gap:12px; flex-wrap:wrap; padding-top:10px; border-top:1px solid var(--st-line-soft);}
-  .st-pg-chips{display:flex; align-items:center; gap:6px; flex-wrap:wrap;}
-  .st-pg-chips-lbl{font-family:'JetBrains Mono',monospace; font-size:.66rem; color:var(--st-mut); text-transform:uppercase;}
-  .st-pg-chip{padding:4px 9px; border-radius:999px; border:1px solid var(--st-line); background:transparent; font-family:'JetBrains Mono',monospace; font-size:.68rem; color:var(--st-ink); cursor:pointer; transition:.14s;}
-  .st-pg-chip:hover{background:var(--st-ink); color:#fff; border-color:var(--st-ink);}
-  .st-pg-send{width:auto !important; padding:0 16px !important; gap:6px; display:inline-flex !important; align-items:center; font-family:'JetBrains Mono',monospace; font-size:.74rem !important; font-weight:600; letter-spacing:.04em; text-transform:uppercase; border-radius:10px !important;}
-
-  .st-pg-deck-head{width:100%; display:flex; align-items:baseline; justify-content:space-between; gap:12px; margin:28px 0 12px; flex-wrap:wrap;}
-  .st-pg-deck-head span{font-family:'JetBrains Mono',monospace; font-size:.7rem; letter-spacing:.09em; color:var(--st-ink); font-weight:600;}
-  .st-pg-deck-head em{font-style:normal; font-size:.78rem; color:var(--st-mut);}
-  .st-pg-deck{width:100%; display:grid; grid-template-columns:repeat(3,1fr); gap:14px; text-align:left;}
-  .st-pg-card{display:flex; flex-direction:column; padding:16px 16px 14px; border-radius:14px; background:#fff; border:1px solid var(--st-line); cursor:pointer; transition:transform .22s ease, box-shadow .22s ease, border-color .22s ease;}
-  .st-pg-card:hover{transform:translateY(-3px); border-color:var(--st-ink); box-shadow:0 16px 32px rgba(16,17,22,.08);}
-  .st-pg-card-top{display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:10px;}
-  .st-pg-tag{font-family:'JetBrains Mono',monospace; font-size:.62rem; letter-spacing:.07em; padding:3px 7px; border-radius:5px; background:var(--st-paper); color:var(--st-ink); font-weight:600;}
-  .st-pg-badge{font-family:'JetBrains Mono',monospace; font-size:.64rem; color:#3a5cff; font-weight:600;}
-  .st-pg-card h3{font-family:'Cormorant Garamond','Source Serif 4',Georgia,serif; font-size:1.3rem; font-weight:500; line-height:1.18; color:var(--st-ink); margin:0 0 8px;}
-  .st-pg-cast{margin:0; font-size:.76rem; color:var(--st-mut); line-height:1.45;}
-  .st-pg-card-foot{display:flex; justify-content:space-between; align-items:center; gap:8px; margin-top:auto; padding-top:12px; border-top:1px solid var(--st-line-soft); margin-top:14px;}
+  .st-pg-deck{width:100%; display:grid; grid-template-columns:repeat(3,1fr); gap:14px; margin:28px 0 0; text-align:left;}
+  .st-pg-card{display:flex; flex-direction:column; padding:18px 18px 14px; border-radius:16px; background:rgba(255,255,255,.88); border:1px solid var(--st-line); cursor:pointer; transition:transform .2s ease, box-shadow .2s ease, border-color .2s ease, background .2s ease;}
+  .st-pg-card:hover{transform:translateY(-3px); background:#fff; border-color:var(--st-ink); box-shadow:0 14px 30px rgba(16,17,22,.07);}
+  .st-pg-card h3{font-family:'Cormorant Garamond','Source Serif 4',Georgia,serif; font-size:1.32rem; font-weight:500; line-height:1.18; color:var(--st-ink); margin:0 0 8px;}
+  .st-pg-card p{margin:0; font-size:.8rem; color:var(--st-mut); line-height:1.45;}
+  .st-pg-card-foot{display:flex; justify-content:space-between; align-items:center; gap:8px; margin-top:auto; padding-top:14px;}
   .st-pg-use{font-family:'JetBrains Mono',monospace; font-size:.68rem; font-weight:600; color:var(--st-ink);}
-  .st-pg-study{font-family:'JetBrains Mono',monospace; font-size:.64rem; color:var(--st-mut); text-decoration:none;}
+  .st-pg-study{font-family:'JetBrains Mono',monospace; font-size:.65rem; color:var(--st-mut); text-decoration:none;}
   .st-pg-study:hover{color:#3a5cff; text-decoration:underline;}
 
-  .st-pg-replay{width:100%; margin:22px 0 0; padding:14px 18px; border-radius:14px; background:rgba(255,255,255,.78); border:1px solid var(--st-line); display:flex; align-items:center; justify-content:space-between; gap:16px; flex-wrap:wrap; text-align:left;}
-  .st-pg-replay-txt{display:flex; align-items:center; gap:10px; flex-wrap:wrap; font-size:.84rem; color:var(--st-mut);}
-  .st-pg-replay-txt b{color:var(--st-ink);}
-  .st-pg-replay .st-demo-play{margin-top:0 !important;}
+  .st-pg-footlink{margin:28px 0 0; font-size:.82rem; color:var(--st-mut); display:flex; align-items:center; gap:8px;}
+  .st-pg-replay-btn{border:0; background:transparent; padding:0; font:inherit; font-weight:500; color:var(--st-ink); cursor:pointer; border-bottom:1px solid var(--st-line);}
+  .st-pg-replay-btn:hover{color:#3a5cff; border-color:#3a5cff;}
   @media (max-width:860px){
-    .st-pg-modes{grid-template-columns:1fr;}
     .st-twin-sliders{grid-template-columns:1fr 1fr;}
     .st-pg-deck{grid-template-columns:1fr;}
   }
