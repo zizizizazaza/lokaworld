@@ -276,11 +276,29 @@ def check_admin_token(provided: Optional[str]) -> bool:
 
 def admin_required(fn):
     """Decorator: 403 unless the request carries a valid X-Admin-Token.
-    Independent of Privy login — the token alone authorizes admin access."""
+    Independent of Privy login — the token alone authorizes admin access.
+    Rate-limits repeated failed token attempts per IP (10 failures / 15 min)
+    to prevent online brute-forcing of ADMIN_TOKEN."""
 
     @wraps(fn)
     def wrapped(*args, **kwargs):
+        from .rate_limit import (
+            check_rate_limit,
+            client_ip,
+            rate_limit_response,
+            record_hit,
+        )
+        fail_bucket = f"admin_auth_fail:ip:{client_ip()}"
+        ok, retry = check_rate_limit(
+            fail_bucket, limit=10, window_sec=900, consume=False
+        )
+        if not ok:
+            return rate_limit_response(
+                retry, "Too many failed admin authentication attempts."
+            )
+
         if not check_admin_token(request.headers.get("X-Admin-Token", "")):
+            record_hit(fail_bucket, window_sec=900)
             code = "admin_token_required" if admin_token_configured() else "admin_not_configured"
             return jsonify({
                 "success": False,
@@ -456,4 +474,97 @@ def verify_project_access(
         return guard
     if require_owner:
         return check_project_ownership_or_403(project_id)
+    return None
+
+
+def require_invite_or_403():
+    """Enforce per-user invite approval (when the invite gate is enabled).
+
+    Internal self-calls and admin requests bypass the gate. Otherwise, the
+    authenticated user (`g.user_id`) MUST have already redeemed an invite
+    code (`users.meta.invite_redeemed == True`).
+
+    Returns None when approved (or gate disabled), else a 403 response tuple
+    with `code: "invite_required"` so the frontend opens the invite modal.
+    """
+    if request.method == "OPTIONS":
+        return None
+    if is_internal_request() or is_admin_request():
+        return None
+    from ..api.auth import invite_gate_enabled, user_is_approved
+    if not invite_gate_enabled():
+        return None
+    user_id = getattr(g, "user_id", None)
+    if user_is_approved(user_id):
+        return None
+    logger.info(
+        f"invite gate: rejected {str(user_id or 'unknown')[:24]}… "
+        f"on {request.method} {request.path} (no redeemed invite)"
+    )
+    return jsonify({
+        "success": False,
+        "code": "invite_required",
+        "error": "A valid invite code is required to use LokaWorld.",
+    }), 403
+
+
+def invite_required(fn):
+    """Decorator: require both a valid login AND a redeemed invite code.
+    Internal/admin callers bypass both checks."""
+
+    @wraps(fn)
+    def wrapped(*args, **kwargs):
+        if request.method == "OPTIONS":
+            return fn(*args, **kwargs)
+        if not (is_internal_request() or is_admin_request()):
+            guard = _verify_or_401()
+            if guard is not None:
+                return guard
+            inv_guard = require_invite_or_403()
+            if inv_guard is not None:
+                return inv_guard
+        return fn(*args, **kwargs)
+
+    return wrapped
+
+
+def check_daily_run_quota_or_429(user_id: Optional[str]):
+    """Optional per-user 24h run quota controlled by `DAILY_RUN_LIMIT` env.
+
+    Default is 0 (disabled) so existing deployments aren't surprised; set
+    `DAILY_RUN_LIMIT=10` in `.env` to cap each user to 10 runs per 24h.
+    """
+    if is_internal_request() or is_admin_request():
+        return None
+    raw = (os.environ.get("DAILY_RUN_LIMIT") or "").strip()
+    try:
+        cap = int(raw) if raw else 0
+    except ValueError:
+        cap = 0
+    if cap <= 0 or not user_id:
+        return None
+    try:
+        from datetime import datetime, timedelta
+        from sqlalchemy import func, select
+        from ..db import session_scope
+        from ..models_db import Project
+
+        since = datetime.utcnow() - timedelta(hours=24)
+        with session_scope() as s:
+            count = s.execute(
+                select(func.count())
+                .select_from(Project)
+                .where(
+                    Project.owner_id == user_id,
+                    Project.created_at >= since,
+                )
+            ).scalar_one() or 0
+        if count >= cap:
+            return jsonify({
+                "success": False,
+                "code": "daily_quota_exceeded",
+                "error": f"Daily run limit reached ({cap} runs per 24 hours). Please try again later.",
+            }), 429
+    except Exception as e:
+        logger.warning(f"daily run quota check skipped: {e}")
     return None

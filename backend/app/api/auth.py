@@ -319,11 +319,45 @@ def auth_check_invite():
     `approved` is the durable state the frontend should trust; `valid`
     mirrors it for the modal's immediate feedback.
     """
+    from ..utils.rate_limit import (
+        check_rate_limit,
+        client_ip,
+        enforce_rate_limit,
+        rate_limit_response,
+        record_hit,
+    )
+
     body = request.get_json(silent=True) or {}
     code = (body.get("code") or "").strip()
+
+    # Empty-code probe (frontend checking approval state): gentle rate cap.
+    if not code:
+        rl = enforce_rate_limit("invite_probe", limit=30, window_sec=60, by="user_or_ip")
+        if rl is not None:
+            return rl
+        approved = user_is_approved(g.user_id)
+        return jsonify({"success": True,
+                        "data": {"valid": approved, "approved": approved}})
+
     if user_is_approved(g.user_id):
         return jsonify({"success": True,
                         "data": {"valid": True, "approved": True}})
+
+    # Anti-brute-force gate for actual code redemption attempts:
+    # max 5 failed guesses per 5 minutes per user AND per IP.
+    uid_bucket = f"invite_fail:u:{g.user_id}"
+    ip_bucket = f"invite_fail:ip:{client_ip()}"
+    for bucket in (uid_bucket, ip_bucket):
+        ok, retry = check_rate_limit(bucket, limit=5, window_sec=300, consume=False)
+        if not ok:
+            return rate_limit_response(
+                retry,
+                "Too many invalid invite code attempts. Please wait a few minutes and try again.",
+            )
+
     ok = redeem_invite_for_user(g.user_id, code)
+    if not ok:
+        record_hit(uid_bucket, window_sec=300)
+        record_hit(ip_bucket, window_sec=300)
     return jsonify({"success": True,
                     "data": {"valid": ok, "approved": ok}})

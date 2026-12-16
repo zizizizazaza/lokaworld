@@ -50,28 +50,17 @@ _CACHE_LOCK = threading.Lock()
 
 def _invite_gate_response():
     """Shared invite gate for the Studio entry endpoints (intake-triage,
-    analyze-topic, plan, run). Returns a 403 JSON response tuple when the
-    gate is on and the current user hasn't redeemed a code yet, else None.
+    analyze-topic, analyze-personal, plan, refine, run)."""
+    from ..utils.auth import require_invite_or_403
+    return require_invite_or_403()
 
-    Approval is per-USER (users.meta.invite_redeemed) and persists across
-    devices — the gate no longer trusts a per-request header. The user
-    redeems once via POST /api/auth/check-invite; the frontend opens its
-    invite modal on this 403's `code: "invite_required"`.
-    """
-    from .auth import invite_gate_enabled, user_is_approved
-    if not invite_gate_enabled():
+
+def _workflow_rate_limit(scope: str = "workflow_llm", limit: int = 20):
+    from ..utils.auth import is_admin_request, is_internal_request
+    from ..utils.rate_limit import enforce_rate_limit
+    if is_internal_request() or is_admin_request():
         return None
-    if user_is_approved(getattr(g, "user_id", None)):
-        return None
-    logger.info(
-        f"invite gate: rejected {getattr(g, 'user_id', 'unknown')[:24]}… "
-        f"(no redeemed invite)"
-    )
-    return jsonify({
-        "success": False,
-        "code": "invite_required",
-        "error": "A valid invite code is required to use LokaWorld.",
-    }), 403
+    return enforce_rate_limit(scope, limit=limit, window_sec=60, by="user_and_ip")
 
 
 # Shared-disk sidecar for the DAG cache. /plan and /run can land on different
@@ -172,6 +161,13 @@ def workflow_plan():
         gated = _invite_gate_response()
         if gated is not None:
             return gated
+        rl = _workflow_rate_limit("workflow_llm", limit=20)
+        if rl is not None:
+            return rl
+        from ..utils.auth import check_daily_run_quota_or_429
+        quota_block = check_daily_run_quota_or_429(getattr(g, "user_id", None))
+        if quota_block is not None:
+            return quota_block
 
         body = request.get_json(silent=True) or {}
         question = (body.get("question") or "").strip()
@@ -375,6 +371,9 @@ def workflow_analyze_personal():
     gated = _invite_gate_response()
     if gated is not None:
         return gated
+    rl = _workflow_rate_limit("workflow_llm", limit=20)
+    if rl is not None:
+        return rl
     body = request.get_json(silent=True) or {}
     question = (body.get("question") or "").strip()
     force_mode = (body.get("force_mode") or "").strip() or None
@@ -411,6 +410,12 @@ def workflow_refine():
       { success: true, data: { dag: {...}, diff: ["added: ...", ...] } }
     """
     try:
+        gated = _invite_gate_response()
+        if gated is not None:
+            return gated
+        rl = _workflow_rate_limit("workflow_llm", limit=20)
+        if rl is not None:
+            return rl
         body = request.get_json(silent=True) or {}
         workflow_id = (body.get("workflow_id") or "").strip()
         instruction = (body.get("instruction") or "").strip()
@@ -479,6 +484,9 @@ def workflow_intake_triage():
     gated = _invite_gate_response()
     if gated is not None:
         return gated
+    rl = _workflow_rate_limit("workflow_intake", limit=25)
+    if rl is not None:
+        return rl
     message, history, err = _parse_intake_body()
     if err is not None:
         return err
@@ -510,6 +518,9 @@ def workflow_intake_triage_stream():
     gated = _invite_gate_response()
     if gated is not None:
         return gated
+    rl = _workflow_rate_limit("workflow_intake", limit=25)
+    if rl is not None:
+        return rl
     message, history, err = _parse_intake_body()
     if err is not None:
         return err
@@ -521,7 +532,9 @@ def workflow_intake_triage_stream():
                 yield f"data: {_json.dumps(ev, ensure_ascii=False)}\n\n"
         except Exception as e:  # noqa: BLE001
             logger.error(f"intake-triage stream failed: {e}", exc_info=True)
-            yield f"data: {_json.dumps({'error': str(e)})}\n\n"
+            from flask import current_app
+            err_msg = str(e) if current_app.debug else "Intake request failed"
+            yield f"data: {_json.dumps({'error': err_msg})}\n\n"
 
     headers = {
         "Content-Type": "text/event-stream",
@@ -540,6 +553,9 @@ def workflow_analyze_topic():
     gated = _invite_gate_response()
     if gated is not None:
         return gated
+    rl = _workflow_rate_limit("workflow_llm", limit=20)
+    if rl is not None:
+        return rl
     body = request.get_json(silent=True) or {}
     question = (body.get("question") or "").strip()
     if not question:
@@ -657,6 +673,13 @@ def workflow_run():
         gated = _invite_gate_response()
         if gated is not None:
             return gated
+        rl = _workflow_rate_limit("workflow_run", limit=10)
+        if rl is not None:
+            return rl
+        from ..utils.auth import check_daily_run_quota_or_429
+        quota_block = check_daily_run_quota_or_429(getattr(g, "user_id", None))
+        if quota_block is not None:
+            return quota_block
 
         body = request.get_json(silent=True) or {}
         workflow_id = (body.get("workflow_id") or "").strip()

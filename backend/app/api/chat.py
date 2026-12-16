@@ -11,10 +11,16 @@ import json
 from flask import Response, current_app, jsonify, request, stream_with_context
 
 from . import chat_bp
-from ..utils.auth import _verify_or_401, is_admin_request, is_internal_request
+from ..utils.auth import (
+    _verify_or_401,
+    is_admin_request,
+    is_internal_request,
+    require_invite_or_403,
+)
 from ..utils.llm_client import LLMClient
 from ..utils.locale import get_locale
 from ..utils.logger import get_logger
+from ..utils.rate_limit import enforce_rate_limit
 
 logger = get_logger('mirofish.chat')
 
@@ -26,12 +32,25 @@ _MAX_MESSAGE_CHARS = 24_000
 
 @chat_bp.before_request
 def _require_chat_auth():
-    """Require authenticated user (or internal/admin) for /api/chat/*."""
+    """Require authenticated + invite-approved user (or internal/admin)
+    plus per-user rate limiting for /api/chat/*."""
     if request.method == 'OPTIONS':
         return None
     if is_internal_request() or is_admin_request():
         return None
-    return _verify_or_401()
+    guard = _verify_or_401()
+    if guard is not None:
+        return guard
+    inv_guard = require_invite_or_403()
+    if inv_guard is not None:
+        return inv_guard
+    return enforce_rate_limit(
+        "chat",
+        limit=20,
+        window_sec=60,
+        by="user_and_ip",
+        message="Too many chat requests. Please wait a moment.",
+    )
 
 
 def _build_messages(data):

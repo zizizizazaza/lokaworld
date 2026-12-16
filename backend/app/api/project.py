@@ -26,11 +26,14 @@ from ..config import Config
 from ..services.pipeline_runner import run_full_pipeline
 from ..services import chart_aggregator, data_adapter
 from ..utils.auth import (
+    check_daily_run_quota_or_429,
     login_required,
+    require_invite_or_403,
     resolve_share_token_project_id,
     verify_project_access,
 )
 from ..utils.logger import get_logger
+from ..utils.rate_limit import enforce_rate_limit
 
 logger = get_logger('mirofish.project')
 
@@ -227,6 +230,19 @@ def project_run():
         {success: true, data: {run_id: "..."}}
     """
     try:
+        inv_guard = require_invite_or_403()
+        if inv_guard is not None:
+            return inv_guard
+        rl = enforce_rate_limit("project_run", limit=10, window_sec=60, by="user_and_ip")
+        if rl is not None:
+            return rl
+        from .workflow import _concurrent_run_block
+        conc = _concurrent_run_block(getattr(g, "user_id", None))
+        if conc is not None:
+            return conc
+        quota_block = check_daily_run_quota_or_429(getattr(g, "user_id", None))
+        if quota_block is not None:
+            return quota_block
         if request.content_type and 'multipart' in request.content_type:
             requirement = request.form.get('requirement', '').strip()
             project_name = request.form.get('project_name', 'Untitled Analysis').strip()
@@ -409,6 +425,12 @@ def project_extract_doc_text():
     uploads/user_files/<uid>/<date>/ for audit + product analytics. There
     is no auto-purge — retention is an ops-level decision.
     """
+    inv_guard = require_invite_or_403()
+    if inv_guard is not None:
+        return inv_guard
+    rl = enforce_rate_limit("extract_doc", limit=15, window_sec=60, by="user_and_ip")
+    if rl is not None:
+        return rl
     import os
     if "file" not in request.files:
         return jsonify({
@@ -1055,6 +1077,13 @@ def project_report_video_script(project_id: str):
     guard = verify_project_access(project_id, allow_share=False, require_owner=True)
     if guard is not None:
         return guard
+    inv_guard = require_invite_or_403()
+    if inv_guard is not None:
+        return inv_guard
+    if request.method == 'POST':
+        rl = enforce_rate_limit("video_script", limit=10, window_sec=60, by="user_and_ip")
+        if rl is not None:
+            return rl
     d = _project_dir(project_id, create=False)
     if not (d / "05c_report.md").exists():
         return jsonify({"success": False, "error": "no report yet"}), 404
@@ -1098,6 +1127,12 @@ def project_report_video_start(project_id: str):
     guard = verify_project_access(project_id, allow_share=False, require_owner=True)
     if guard is not None:
         return guard
+    inv_guard = require_invite_or_403()
+    if inv_guard is not None:
+        return inv_guard
+    rl = enforce_rate_limit("video_start", limit=5, window_sec=60, by="user_and_ip")
+    if rl is not None:
+        return rl
     d = _project_dir(project_id, create=False)
     if not (d / "05c_report.md").exists():
         return jsonify({"success": False, "error": "no report yet"}), 404
@@ -1183,6 +1218,12 @@ def append_project_chat(project_id: str):
     guard = verify_project_access(project_id, allow_share=False, require_owner=True)
     if guard is not None:
         return guard
+    inv_guard = require_invite_or_403()
+    if inv_guard is not None:
+        return inv_guard
+    rl = enforce_rate_limit("project_chat", limit=30, window_sec=60, by="user_and_ip")
+    if rl is not None:
+        return rl
     d = _project_dir(project_id, create=False)
     if not d.exists():
         return jsonify({"success": False, "error": "project not found"}), 404

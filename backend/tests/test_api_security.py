@@ -59,6 +59,9 @@ def app_ctx(monkeypatch, tmp_path):
     import app.utils.auth as auth_mod
     monkeypatch.setattr(auth_mod, "ALLOW_ANON", False)
 
+    import app.utils.rate_limit as rl_mod
+    rl_mod.reset_rate_limits()
+
     from app import create_app
 
     flask_app = create_app()
@@ -259,3 +262,115 @@ def test_project_dir_rejects_traversal_and_does_not_mkdir(client):
     assert r.status_code == 404
     # Read-only lookup must NOT create an empty directory on disk
     assert not target_dir.exists()
+
+
+def test_invite_gate_enforced_across_all_llm_and_compute_endpoints(client, monkeypatch):
+    import app.utils.auth as auth_mod
+
+    monkeypatch.setenv("INVITE_CODES", "LOKA-SECRET-9999")
+    monkeypatch.setattr(
+        auth_mod,
+        "verify_privy_token",
+        lambda _tok: {"sub": "did:privy:user_b", "linked_accounts": []},
+    )
+    headers = {"Authorization": "Bearer fake-valid-jwt-for-user-b"}
+
+    gated_calls = [
+        ("POST", "/api/chat", {"messages": [{"role": "user", "content": "hi"}]}),
+        ("POST", "/api/chat/stream", {"messages": [{"role": "user", "content": "hi"}]}),
+        ("POST", "/api/project/run", {"requirement": "test"}),
+        ("POST", "/api/project/extract-doc-text", {}),
+        ("POST", "/api/workflow/refine", {"workflow_id": "wf_1", "instruction": "x"}),
+        ("POST", "/api/workflow/plan", {"question": "test"}),
+        ("POST", "/api/workflow/run", {"workflow_id": "wf_1"}),
+        ("POST", "/api/project/proj_owner_b/report/video/script", {}),
+        ("POST", "/api/project/proj_owner_b/report/video", {}),
+        ("POST", "/api/project/proj_owner_b/chat", {"question": "q", "answer": "a"}),
+    ]
+    for method, path, body in gated_calls:
+        r = client.open(path, method=method, json=body, headers=headers)
+        assert r.status_code == 403, f"{method} {path} expected 403, got {r.status_code}"
+        assert (r.get_json() or {}).get("code") == "invite_required", f"{method} {path} body={r.get_json()}"
+
+    # Redeem the valid invite code
+    redeem = client.post("/api/auth/check-invite", json={"code": "LOKA-SECRET-9999"}, headers=headers)
+    assert redeem.status_code == 200
+    assert redeem.get_json()["data"]["approved"] is True
+
+    # Now user_b passes the invite gate (validation/400/404 instead of 403 invite_required)
+    r_chat = client.post("/api/chat", json={"messages": []}, headers=headers)
+    assert r_chat.status_code == 400
+    r_refine = client.post("/api/workflow/refine", json={}, headers=headers)
+    assert r_refine.status_code == 400
+    r_run = client.post("/api/project/run", json={}, headers=headers)
+    assert r_run.status_code == 400
+    r_vid = client.post("/api/project/proj_owner_b/report/video", json={}, headers=headers)
+    assert r_vid.status_code == 404
+
+
+def test_check_invite_brute_force_rate_limited(client, monkeypatch):
+    import app.utils.auth as auth_mod
+
+    monkeypatch.setenv("INVITE_CODES", "LOKA-REAL-CODE-7777")
+    monkeypatch.setattr(
+        auth_mod,
+        "verify_privy_token",
+        lambda _tok: {"sub": "did:privy:user_b", "linked_accounts": []},
+    )
+    headers = {"Authorization": "Bearer fake-valid-jwt-for-user-b"}
+
+    # Empty-code probes must not trigger brute-force lockout
+    for _ in range(3):
+        probe = client.post("/api/auth/check-invite", json={"code": ""}, headers=headers)
+        assert probe.status_code == 200
+        assert probe.get_json()["data"]["approved"] is False
+
+    # 5 invalid guesses allowed, 6th must be 429 rate_limited
+    for i in range(5):
+        r = client.post("/api/auth/check-invite", json={"code": f"WRONG-{i}"}, headers=headers)
+        assert r.status_code == 200
+        assert r.get_json()["data"]["valid"] is False
+
+    blocked = client.post("/api/auth/check-invite", json={"code": "LOKA-REAL-CODE-7777"}, headers=headers)
+    assert blocked.status_code == 429
+    assert blocked.get_json()["code"] == "rate_limited"
+    assert "Retry-After" in blocked.headers
+
+
+def test_admin_token_brute_force_rate_limited(client):
+    for _ in range(10):
+        r = client.get("/api/admin/access", headers={"X-Admin-Token": "wrong-token"})
+        assert r.status_code == 403
+
+    blocked = client.get("/api/admin/access", headers={"X-Admin-Token": "wrong-token"})
+    assert blocked.status_code == 429
+    assert blocked.get_json()["code"] == "rate_limited"
+    assert "Retry-After" in blocked.headers
+
+
+def test_chat_rate_limit_and_daily_quota(client, monkeypatch):
+    import app.utils.auth as auth_mod
+
+    monkeypatch.setenv("INVITE_CODES", "LOKA-OK-1234")
+    monkeypatch.setattr(
+        auth_mod,
+        "verify_privy_token",
+        lambda _tok: {"sub": "did:privy:user_b", "linked_accounts": []},
+    )
+    headers = {"Authorization": "Bearer fake-valid-jwt-for-user-b"}
+    assert client.post("/api/auth/check-invite", json={"code": "LOKA-OK-1234"}, headers=headers).status_code == 200
+
+    # 20 chat hits allowed (400 empty messages still passes auth + rate limit), 21st -> 429
+    for _ in range(20):
+        r = client.post("/api/chat", json={"messages": []}, headers=headers)
+        assert r.status_code == 400
+    r_lim = client.post("/api/chat", json={"messages": []}, headers=headers)
+    assert r_lim.status_code == 429
+    assert r_lim.get_json()["code"] == "rate_limited"
+
+    # Optional DAILY_RUN_LIMIT=1 blocks user_b (who already has 1 project created today)
+    monkeypatch.setenv("DAILY_RUN_LIMIT", "1")
+    r_quota = client.post("/api/project/run", json={"requirement": "test"}, headers=headers)
+    assert r_quota.status_code == 429
+    assert r_quota.get_json()["code"] == "daily_quota_exceeded"
+
