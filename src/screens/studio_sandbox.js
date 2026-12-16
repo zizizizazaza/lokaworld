@@ -285,16 +285,21 @@ export function mountSandboxHome({ homeEl, esc, initialMode = 'personal', onMode
   let droppedShocks = [];
   let twinAttached = false;
   let twinDrawerOpen = false;
-  let twinTraits = { risk: 60, grit: 72, outreach: 40 };
+  let twinProfile = {
+    hasData: true,
+    name: 'Ellie’s Twin',
+    dataFit: 92,
+    similarity: 88,
+    entries: 1284,
+    strengths: ['Product Strategy', 'Solo Business', 'Career Moves', 'Negotiation'],
+  };
   let runState = 'idle';
   let runTimer = null;
   let activeBeatIdx = -1;
 
   function twinTag() {
-    const r = twinTraits.risk >= 65 ? 'Bold risk' : (twinTraits.risk <= 35 ? 'Cautious' : 'Balanced');
-    const g = twinTraits.grit >= 65 ? 'High grit' : 'Steady grit';
-    const o = twinTraits.outreach >= 65 ? 'Proactive seller' : (twinTraits.outreach <= 35 ? 'Dislikes cold sales' : 'Selective sales');
-    return `${r} · ${g} · ${o}`;
+    if (!twinProfile.hasData) return 'No data yet · chat.loka.global';
+    return `${twinProfile.similarity}% like you · ${twinProfile.entries.toLocaleString()} memories`;
   }
 
   function loadScenario(promptText, forcedMode) {
@@ -356,33 +361,52 @@ export function mountSandboxHome({ homeEl, esc, initialMode = 'personal', onMode
 
     const twinDrawer = (isPers && twinDrawerOpen) ? `
       <div class="mx-twin-drawer">
-        <div class="mx-td-head">
-          <div>
-            <b>Use your Loka Twin</b>
-            <span>Optional — import your behavioral model from chat.loka.global or tune traits below.</span>
-          </div>
-          <div class="mx-td-acts">
-            <a class="mx-td-sync" href="https://chat.loka.global/" target="_blank" rel="noopener">Connect chat.loka.global &nearr;</a>
-            <button type="button" class="mx-td-x" id="mx-td-x" aria-label="Close">&times;</button>
-          </div>
-        </div>
-        <div class="mx-td-grid">
-          ${[
-            ['risk', 'Risk appetite'],
-            ['grit', 'Burnout resilience'],
-            ['outreach', 'Sales comfort'],
-          ].map(([k, lbl]) => `
-            <div class="mx-slider-row">
-              <div class="mx-slider-meta"><span>${lbl}</span><b data-tval="${k}">${twinTraits[k]}%</b></div>
-              <div class="mx-pill-track">
-                <div class="mx-pill-fill" data-tfill="${k}" style="width:${twinTraits[k]}%"></div>
-                <input type="range" min="10" max="95" value="${twinTraits[k]}" data-tparam="${k}">
+        <div class="mx-tc-head">
+          <div class="mx-tc-who">
+            <div class="mx-tc-ava">${iconSvg('twin')}</div>
+            <div>
+              <div class="mx-tc-name-row">
+                <b>${esc(twinProfile.name)}</b>
+                <span class="mx-tc-status${twinProfile.hasData ? ' is-ready' : ''}">
+                  <i></i>${twinProfile.hasData ? 'Data Ready' : 'No Data Yet'}
+                </span>
               </div>
-            </div>`).join('')}
+              <span class="mx-tc-sub">${twinProfile.hasData ? 'Synced from chat.loka.global · Ready to step into your simulation' : 'Start a quick chat on chat.loka.global to train your Twin'}</span>
+            </div>
+          </div>
+          <button type="button" class="mx-td-x" id="mx-td-x" aria-label="Close">&times;</button>
         </div>
-        <div class="mx-td-foot">
-          <span id="mx-td-sum">${esc(twinTag())}</span>
-          <button type="button" class="mx-solid-btn" id="mx-td-apply">${twinAttached ? 'Disable Twin' : 'Attach to Sandbox'}</button>
+
+        <div class="mx-tc-stats">
+          <div class="mx-tc-stat">
+            <span class="mx-tc-lbl">Data Fit</span>
+            <b>${twinProfile.hasData ? `${twinProfile.dataFit}%` : '—'}</b>
+            <div class="mx-tc-bar"><i style="width:${twinProfile.hasData ? twinProfile.dataFit : 0}%"></i></div>
+          </div>
+          <div class="mx-tc-stat">
+            <span class="mx-tc-lbl">Similarity to You</span>
+            <b>${twinProfile.hasData ? `${twinProfile.similarity}%` : '—'}</b>
+            <div class="mx-tc-bar"><i style="width:${twinProfile.hasData ? twinProfile.similarity : 0}%"></i></div>
+          </div>
+          <div class="mx-tc-stat">
+            <span class="mx-tc-lbl">Data Entries</span>
+            <b>${twinProfile.hasData ? twinProfile.entries.toLocaleString() : '0'}</b>
+            <span class="mx-tc-note">memories &amp; choices</span>
+          </div>
+        </div>
+
+        <div class="mx-tc-skills">
+          <span class="mx-tc-lbl">Best At</span>
+          <div class="mx-tc-tags">
+            ${twinProfile.strengths.map((st) => `<span class="mx-tc-tag">${esc(st)}</span>`).join('')}
+          </div>
+        </div>
+
+        <div class="mx-tc-foot">
+          <a class="mx-tc-link" href="https://chat.loka.global/" target="_blank" rel="noopener">Manage or add memories on chat.loka.global &nearr;</a>
+          <button type="button" class="mx-tc-cta${twinAttached ? ' is-on' : ''}" id="mx-td-apply">
+            ${twinAttached ? '✓ Using My Twin' : 'Bring Twin into Sandbox'}
+          </button>
         </div>
       </div>` : '';
 
@@ -442,17 +466,7 @@ export function mountSandboxHome({ homeEl, esc, initialMode = 'personal', onMode
       if (twinAttached) twinDrawerOpen = false;
       renderEntry();
     });
-    homeEl.querySelectorAll('[data-tparam]').forEach((sl) => sl.addEventListener('input', () => {
-      const k = sl.dataset.tparam;
-      twinTraits[k] = Number(sl.value);
-      twinAttached = true;
-      const valEl = homeEl.querySelector(`[data-tval="${k}"]`);
-      if (valEl) valEl.textContent = `${twinTraits[k]}%`;
-      const fillEl = homeEl.querySelector(`[data-tfill="${k}"]`);
-      if (fillEl) fillEl.style.width = `${twinTraits[k]}%`;
-      const sumEl = homeEl.querySelector('#mx-td-sum');
-      if (sumEl) sumEl.textContent = twinTag();
-    }));
+
     homeEl.querySelectorAll('[data-preset]').forEach((b) => b.addEventListener('click', () => loadScenario(b.dataset.preset, b.dataset.pmode)));
     homeEl.querySelector('#mx-replay').addEventListener('click', () => onWatchReplay && onWatchReplay());
   }
@@ -496,12 +510,17 @@ export function mountSandboxHome({ homeEl, esc, initialMode = 'personal', onMode
             <div class="mx-twin-card${twinAttached ? ' is-on' : ''}">
               <div class="mx-twin-row">
                 <div>
-                  <b>Loka Twin</b>
-                  <span>${twinAttached ? esc(twinTag()) : 'Optional · chat.loka.global'}</span>
+                  <b>${esc(twinProfile.name)}</b>
+                  <span>${twinAttached ? `${twinProfile.similarity}% match · ${twinProfile.entries.toLocaleString()} entries` : 'Data Ready · chat.loka.global'}</span>
                 </div>
                 <button type="button" class="mx-toggle${twinAttached ? ' is-on' : ''}" id="mx-twin-toggle" aria-pressed="${twinAttached}"><i></i></button>
               </div>
-              ${twinAttached ? `<a class="mx-twin-link" href="https://chat.loka.global/" target="_blank" rel="noopener">Sync on chat.loka.global &nearr;</a>` : ''}
+              ${twinAttached ? `
+                <div class="mx-twin-mini">
+                  <span>Fit <b>${twinProfile.dataFit}%</b></span>
+                  <span>Match <b>${twinProfile.similarity}%</b></span>
+                </div>
+                <a class="mx-twin-link" href="https://chat.loka.global/" target="_blank" rel="noopener">Update on chat.loka.global &nearr;</a>` : ''}
             </div>` : ''}
           </aside>
 
@@ -745,16 +764,40 @@ export const SANDBOX_CSS = `
   .mx-twin-chip:hover{color:#141413; border-color:rgba(20,20,19,.28); background:#fff;}
   .mx-twin-chip.is-on{background:rgba(217,119,87,.12); border-color:rgba(217,119,87,.4); color:#b85636; font-weight:600;}
 
-  .mx-twin-drawer{width:100%; max-width:680px; margin-top:10px; padding:16px 18px; border-radius:18px; background:#fff; border:1px solid rgba(20,20,19,.10); box-shadow:0 12px 32px rgba(20,20,19,.06); text-align:left;}
-  .mx-td-head{display:flex; justify-content:space-between; align-items:flex-start; gap:12px; flex-wrap:wrap; padding-bottom:12px; border-bottom:1px solid rgba(20,20,19,.07);}
-  .mx-td-head b{display:block; font-size:.86rem; color:#141413;}
-  .mx-td-head span{display:block; font-size:.74rem; color:#74726c; margin-top:2px;}
-  .mx-td-acts{display:flex; align-items:center; gap:8px;}
-  .mx-td-sync{font-size:.73rem; font-weight:500; color:#141413; text-decoration:none; padding:5px 10px; border-radius:999px; border:1px solid rgba(20,20,19,.12); background:#f7f7f5;}
-  .mx-td-sync:hover{background:#fff; border-color:#141413;}
-  .mx-td-x{border:0; background:transparent; color:#74726c; font-size:1.1rem; cursor:pointer; padding:2px 6px;}
-  .mx-td-grid{display:grid; grid-template-columns:repeat(3,1fr); gap:14px; margin-top:12px;}
-  .mx-td-foot{display:flex; justify-content:space-between; align-items:center; gap:12px; margin-top:14px; padding-top:10px; border-top:1px solid rgba(20,20,19,.07); font-size:.75rem; color:#6b6a66; font-weight:500;}
+  .mx-twin-drawer{width:100%; max-width:680px; margin-top:12px; padding:18px 20px; border-radius:22px; background:#fff; border:1px solid rgba(20,20,19,.09); box-shadow:0 16px 40px rgba(20,20,19,.07); text-align:left;}
+  .mx-tc-head{display:flex; justify-content:space-between; align-items:flex-start; gap:12px;}
+  .mx-tc-who{display:flex; align-items:center; gap:12px;}
+  .mx-tc-ava{width:42px; height:42px; border-radius:50%; background:linear-gradient(135deg,#141413 0%,#3a3835 60%,#d97757 100%); color:#fff; display:flex; align-items:center; justify-content:center; flex:none;}
+  .mx-tc-ava svg{width:20px; height:20px;}
+  .mx-tc-name-row{display:flex; align-items:center; gap:8px; flex-wrap:wrap;}
+  .mx-tc-name-row b{font-size:.94rem; font-weight:600; color:#141413;}
+  .mx-tc-status{display:inline-flex; align-items:center; gap:5px; font-size:.68rem; font-weight:600; padding:3px 9px; border-radius:999px; background:#f3f2ee; color:#74726c;}
+  .mx-tc-status.is-ready{background:#ecfdf5; color:#047857;}
+  .mx-tc-status i{width:6px; height:6px; border-radius:50%; background:currentColor; display:inline-block;}
+  .mx-tc-sub{display:block; font-size:.76rem; color:#74726c; margin-top:3px;}
+  .mx-td-x{border:0; background:#f7f7f5; color:#74726c; width:28px; height:28px; border-radius:50%; font-size:1rem; cursor:pointer; display:flex; align-items:center; justify-content:center;}
+  .mx-td-x:hover{background:#ecebe7; color:#141413;}
+
+  .mx-tc-stats{display:grid; grid-template-columns:repeat(3,1fr); gap:10px; margin-top:16px;}
+  .mx-tc-stat{padding:12px 14px; border-radius:14px; background:#f7f7f5;}
+  .mx-tc-lbl{display:block; font-size:.7rem; font-weight:500; color:#74726c;}
+  .mx-tc-stat b{display:block; font-family:'Familjen Grotesk','Inter',sans-serif; font-size:1.45rem; font-weight:700; color:#141413; line-height:1.15; margin-top:4px; letter-spacing:-.02em;}
+  .mx-tc-bar{height:5px; border-radius:999px; background:#e5e3dd; overflow:hidden; margin-top:8px;}
+  .mx-tc-bar i{display:block; height:100%; border-radius:999px; background:#d97757;}
+  .mx-tc-note{display:block; font-size:.68rem; color:#8d8b84; margin-top:6px;}
+
+  .mx-tc-skills{margin-top:14px; display:flex; align-items:center; gap:10px; flex-wrap:wrap;}
+  .mx-tc-tags{display:flex; gap:6px; flex-wrap:wrap;}
+  .mx-tc-tag{font-size:.73rem; font-weight:500; color:#2b2a27; background:#f7f7f5; border:1px solid rgba(20,20,19,.07); padding:4px 11px; border-radius:999px;}
+
+  .mx-tc-foot{display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; margin-top:16px; padding-top:14px; border-top:1px solid rgba(20,20,19,.07);}
+  .mx-tc-link{font-size:.74rem; color:#74726c; text-decoration:none; font-weight:500;}
+  .mx-tc-link:hover{color:#141413; text-decoration:underline;}
+  .mx-tc-cta{border:0; background:#141413; color:#fff; font:inherit; font-size:.78rem; font-weight:600; padding:8px 16px; border-radius:999px; cursor:pointer; transition:.15s;}
+  .mx-tc-cta:hover{background:#2b2a27;}
+  .mx-tc-cta.is-on{background:#d97757;}
+  .mx-twin-mini{display:flex; gap:12px; margin-top:8px; font-size:.7rem; color:#74726c;}
+  .mx-twin-mini b{color:#141413;}
 
   .mx-cta{border:0; background:#141413; color:#fff; font:inherit; font-size:.82rem; font-weight:500; padding:9px 17px; border-radius:999px; cursor:pointer; transition:background .15s, transform .15s;}
   .mx-cta:hover{background:#2a2927; transform:translateY(-1px);}
@@ -884,7 +927,7 @@ export const SANDBOX_CSS = `
 
   @media (max-width: 1020px) {
     .mx-stage-grid{grid-template-columns:1fr;}
-    .mx-cards, .mx-td-grid{grid-template-columns:1fr;}
+    .mx-cards, .mx-tc-stats{grid-template-columns:1fr;}
     .mx-world{height:auto; padding:14px; display:flex; flex-direction:column; gap:10px;}
     .mx-curves{display:none;}
     .mx-hub, .mx-node{position:static; transform:none; width:100%;}
