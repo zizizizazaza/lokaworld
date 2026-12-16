@@ -467,7 +467,7 @@ export function createStudio(onExit, onProfile) {
     phase: 'scenario',            // scenario | simulating | report
     // 经济模拟 / 个人决策 — chosen with the toggle above the composer, never
     // inferred. Survives start() so a new session keeps the user's last pick.
-    simKind: 'economic',
+    simKind: 'personal',
     personal: null,               // personal mode: the profile card's data (analyze-personal → user edits)
     activeSession: null,          // nav rail — which Recents item is loaded (null = current/new)
     role: null,                   // individual | organization
@@ -2277,88 +2277,212 @@ export function createStudio(onExit, onProfile) {
       <div class="${NS}-rep-para"><i></i><i class="${NS}-sh"></i></div>
     </div>`;
   let homePill = null;
-  // Watches the composer's WIDTH. Rewrapping is the one thing that changes the
-  // required height without an input event — narrow the window and the text
-  // reflows onto more lines while the inline height stays where it was. Held
-  // here and disconnected before each re-observe, because renderHome() runs
-  // again on every pill toggle and a listener per render would pile up.
   let homeGrowRO = null;
+  let castMode = 'twin'; // 'baseline' | 'twin'
+  let twinParams = { risk: 62, grit: 74, outreach: 38, runway: '$5,000' };
+
+  const PLAYGROUND_DECK = {
+    personal: [
+      {
+        tag: 'SOLO BUSINESS',
+        badge: '10,000 lives',
+        title: 'If you start a one-person business with $5,000…',
+        cast: '200 actors: SMB owners, 48-hr AI clone rivals, platforms',
+        report: '/research/one-person-business-12-month-simulation',
+        prompt: 'Starting with $5,000 capital, 0 followers, and 15 spare hours/week alongside an $80,000 day job, compare building a Micro-SaaS, selling digital templates, or offering custom SMB automation services over 12 months.'
+      },
+      {
+        tag: 'CAREER MOAT',
+        badge: '30,000 lives',
+        title: 'If AI resets your tool skills every 6 months…',
+        cast: '200 actors: hiring managers, enterprise CFOs, course sellers',
+        report: '/research/ai-six-month-skill-reset-career-moat-24-month-simulation',
+        prompt: 'As a 30-year-old earning $90,000/year while AI absorbs prompt and workflow tricks every 6 months, compare chasing AI tool mastery, deepening client trust, or pivoting to physical-world hybrid roles over 24 months.'
+      },
+      {
+        tag: 'VIBE-CODED BOT',
+        badge: '30,000 lives',
+        title: 'If you drop $10,000 into a weekend AI trading bot…',
+        cast: '200 actors: Nasdaq swings, retail panic triggers, spouse',
+        report: '/research/vibe-coded-ai-trading-bot-6-month-simulation',
+        prompt: 'A non-quant office worker vibe-codes an RSI and news-sentiment Nasdaq trading bot over a weekend and puts $10,000 live for 6 months vs. passively holding an S&P 500 ETF (VOO).'
+      }
+    ],
+    economic: [
+      {
+        tag: 'CITY SHOCK',
+        badge: '12 months',
+        title: 'If every Uber & taxi turns into a robotaxi overnight…',
+        cast: '200 actors: 60K drivers, parking garages, delivery couriers',
+        report: '/research/city-replaces-ride-hailing-with-robotaxis-12-month-simulation',
+        prompt: 'A 5-million-person city replaces all 60,000 ride-hailing and taxi drivers overnight with 24/7 autonomous robotaxis at 50% lower fares. Simulate the 12-month ripple effects across drivers, delivery pay, parking garages, traffic, and nightlife.'
+      },
+      {
+        tag: 'INFRASTRUCTURE',
+        badge: '30 days',
+        title: 'If every cloud AI service goes offline for 30 days…',
+        cast: '200 institutions: ER doctors, bank fraud chiefs, hackers',
+        report: '/research/global-cloud-ai-offline-30-days-simulation',
+        prompt: 'Every major cloud AI service — medical triage, bank fraud APIs, security models, and consumer chatbots — goes offline globally for 30 days. Simulate what breaks first across hospitals, banks, cybersecurity, and research labs.'
+      },
+      {
+        tag: 'AI PRICE WAR',
+        badge: '502 actors',
+        title: 'If open-source AI cuts API prices another 50%…',
+        cast: '502 actors: frontier labs, VCs, GPU data centers, CIOs',
+        report: '/research/open-source-ai-api-price-cut-50-percent-12-month-simulation',
+        prompt: 'Open-weight and budget inference providers slash frontier AI API prices by another 50% overnight while 70% of enterprises already run multi-model routers. Simulate 12 months across closed labs, startups, VCs, and data center capex.'
+      }
+    ]
+  };
+
+  const SURPRISE_PROMPTS = {
+    personal: [
+      'A 32-year-old earning $35,000/year with $42,000 in savings considers quitting to open a neighborhood food shop or franchise vs. keeping their day job over 10 years.',
+      'A 0-follower software engineer with $50,000 in savings quits a $160,000 job ($4,000/mo burn) to build a $19/month AI micro-SaaS full-time for 12 months.',
+      'A 30-year-old office worker with 0 followers, $5,000 capital, and 12 spare hours/week tests 3 AI side hustles for 12 months: freelance client work, selling AI courses, or AI-assisted stock trading.'
+    ],
+    economic: [
+      'Every major university makes AI coding and writing assistants mandatory in exams while employers ban unsupervised take-home tests. Simulate the 24-month impact on graduate hiring.',
+      'A major city bans short-term rentals overnight to ease housing costs. Simulate 12 months across landlords, hotel chains, local restaurants, and young renters.',
+      'Autonomous delivery drones capture 40% of urban lunch orders within 6 months. Simulate the impact on gig couriers, neighborhood restaurants, and city airspace regulators.'
+    ]
+  };
+  let surpriseIdx = 0;
+
+  function twinSummaryTag() {
+    const r = twinParams.risk >= 65 ? 'Bold risk-taker' : (twinParams.risk <= 35 ? 'Risk-averse' : 'Balanced risk');
+    const g = twinParams.grit >= 65 ? 'High grit' : (twinParams.grit <= 35 ? 'Burnout-sensitive' : 'Steady grit');
+    const o = twinParams.outreach >= 65 ? 'Loves cold outreach' : (twinParams.outreach <= 35 ? 'Dislikes cold selling' : 'Selective outreach');
+    return `${r} · ${g} · ${o} · ${twinParams.runway} runway`;
+  }
+
   function renderHome(keepText) {
     const personal = isPersonal();
-    const modes = `<div class="${NS}-modes ${NS}-home-modes" role="radiogroup" aria-label="Simulation type">
-          <div class="${NS}-review-seg">
-            <button type="button" role="radio" data-kind="economic" class="${!personal ? 'is-on' : ''}" aria-checked="${!personal}">Economic / social scenario</button>
-            <button type="button" role="radio" data-kind="personal" class="${personal ? 'is-on' : ''}" aria-checked="${personal}">Personal decision</button>
-          </div>
+    const deck = personal ? PLAYGROUND_DECK.personal : PLAYGROUND_DECK.economic;
+    const modes = `<div class="${NS}-pg-modes" role="radiogroup" aria-label="Simulation mode">
+          <button type="button" role="radio" data-kind="personal" class="${NS}-pg-mode${personal ? ' is-on' : ''}" aria-checked="${personal}">
+            <span class="${NS}-pg-mode-ico">◎</span>
+            <span class="${NS}-pg-mode-txt"><b>Personal Life &amp; Career</b><em>Test a choice for yourself or your Twin</em></span>
+          </button>
+          <button type="button" role="radio" data-kind="economic" class="${NS}-pg-mode${!personal ? ' is-on' : ''}" aria-checked="${!personal}">
+            <span class="${NS}-pg-mode-ico">◈</span>
+            <span class="${NS}-pg-mode-txt"><b>World &amp; Market Shock</b><em>Simulate 200+ actors reacting to an event</em></span>
+          </button>
         </div>`;
-    const pills = personal ? '' : HOME_PILLS.map((p) => `
-      <button type="button" class="${NS}-pill${homePill === p.id ? ' is-on' : ''}" data-pill="${p.id}">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${p.icon}</svg>
-        <span>${_esc(p.label)}</span>
-      </button>`).join('');
-    const active = personal ? null : HOME_PILLS.find((p) => p.id === homePill);
-    const egList = personal ? [] : (active ? active.egs : []);
-    const egs = personal
-      ? `<div class="${NS}-peg-grid">${PERSONAL_EXAMPLE_CARDS.map((c) => `
-          <button type="button" class="${NS}-peg" data-eg="${_esc(c.prompt)}">
-            <div class="${NS}-peg-top">
-              <span class="${NS}-peg-tag">${_esc(c.tag)}</span>
-              <span class="${NS}-peg-arrow">↗</span>
-            </div>
-            <div class="${NS}-peg-title">${_esc(c.title)}</div>
-            <div class="${NS}-peg-sum">${_esc(c.summary)}</div>
-          </button>`).join('')}</div>`
-      : (egList.length ? `<div class="${NS}-egs">${egList.map((e) => `<button type="button" class="${NS}-eg" data-eg="${_esc(e)}"><span>${_esc(e)}</span><i>→</i></button>`).join('')}</div>` : '');
-    const placeholder = personal
-      ? 'Describe the person, their numbers, and the choice they face…'
-      : 'Describe a scenario, policy, or event…';
-    homeEl.innerHTML = `
-      <div class="${NS}-home-in">
-        <h1 class="${NS}-home-title">Test any decision before you make it.</h1>
-        ${modes}
-        <div class="${NS}-home-box">
-          <textarea id="${NS}-home-input" rows="1" placeholder="${placeholder}"></textarea>
-          <div class="${NS}-home-bar">
-            <button type="button" class="${NS}-home-send" id="${NS}-home-send" aria-label="Run"><i>↑</i></button>
+
+    const castBar = personal ? `
+      <div class="${NS}-cast-wrap">
+        <div class="${NS}-cast-bar">
+          <span class="${NS}-cast-lbl">WHO ENTERS THE SANDBOX?</span>
+          <div class="${NS}-cast-tabs">
+            <button type="button" class="${NS}-cast-tab${castMode === 'baseline' ? ' is-on' : ''}" data-cast="baseline">Average Person</button>
+            <button type="button" class="${NS}-cast-tab${castMode === 'twin' ? ' is-on' : ''}" data-cast="twin">
+              <span class="${NS}-twin-dot"></span>My Loka Twin <span class="${NS}-cast-chip">chat.loka.global</span>
+            </button>
           </div>
         </div>
-        <div class="${NS}-home-pills">${pills}</div>
-        ${egs}
-        <div class="${NS}-home-demo" id="${NS}-home-demo">
-          <div class="${NS}-demo-fig">${DEMO_CHART}</div>
-          <div class="${NS}-demo-body">
-            <h3>${_esc(HOME_DEMO.title)}</h3>
-            <p>${HOME_DEMO.blurb}</p>
-            <button type="button" class="${NS}-demo-play" id="${NS}-demo-play"><span class="${NS}-demo-ptri">▶</span> Live demo</button>
+        ${castMode === 'twin' ? `
+        <div class="${NS}-twin-panel">
+          <div class="${NS}-twin-head">
+            <div class="${NS}-twin-id">
+              <span class="${NS}-twin-ava">LT</span>
+              <div>
+                <b>Behavioral Twin Active</b>
+                <span class="${NS}-twin-sum" id="${NS}-twin-sum">${_esc(twinSummaryTag())}</span>
+              </div>
+            </div>
+            <a class="${NS}-twin-sync" href="https://chat.loka.global/" target="_blank" rel="noopener">Sync from chat.loka.global ↗</a>
           </div>
+          <div class="${NS}-twin-sliders">
+            <label><span>Risk appetite <b data-tval="risk">${twinParams.risk}%</b></span><input type="range" min="10" max="95" value="${twinParams.risk}" data-tparam="risk"></label>
+            <label><span>Burnout resilience <b data-tval="grit">${twinParams.grit}%</b></span><input type="range" min="10" max="95" value="${twinParams.grit}" data-tparam="grit"></label>
+            <label><span>Sales / outreach comfort <b data-tval="outreach">${twinParams.outreach}%</b></span><input type="range" min="10" max="95" value="${twinParams.outreach}" data-tparam="outreach"></label>
+            <label><span>Cash runway</span>
+              <div class="${NS}-runway-pills">
+                ${['$5,000', '$20,000', '$50,000'].map((rv) => `<button type="button" class="${NS}-rpill${twinParams.runway === rv ? ' is-on' : ''}" data-runway="${rv}">${rv}</button>`).join('')}
+              </div>
+            </label>
+          </div>
+        </div>` : ''}
+      </div>` : '';
+
+    const cardsHtml = `<div class="${NS}-pg-deck-head">
+        <span>PLAYABLE PARALLEL WORLDS</span>
+        <em>Click any scenario to load it into the sandbox</em>
+      </div>
+      <div class="${NS}-pg-deck">${deck.map((c) => `
+        <div class="${NS}-pg-card" data-eg="${_esc(c.prompt)}" role="button" tabindex="0">
+          <div class="${NS}-pg-card-top">
+            <span class="${NS}-pg-tag">${_esc(c.tag)}</span>
+            <span class="${NS}-pg-badge">${_esc(c.badge)}</span>
+          </div>
+          <h3>${_esc(c.title)}</h3>
+          <p class="${NS}-pg-cast">${_esc(c.cast)}</p>
+          <div class="${NS}-pg-card-foot">
+            <span class="${NS}-pg-use">Load scenario →</span>
+            <a class="${NS}-pg-study" href="${c.report}" target="_blank" rel="noopener" data-stop-card>Published report ↗</a>
+          </div>
+        </div>`).join('')}</div>`;
+
+    const placeholder = personal
+      ? 'If I quit my job with $20,000 to launch an AI studio, what happens over the next 12 months?'
+      : 'If a major city replaces all taxis with robotaxis overnight, what happens in 12 months?';
+
+    homeEl.innerHTML = `
+      <div class="${NS}-home-in ${NS}-pg-in">
+        <div class="${NS}-pg-kicker"><span class="${NS}-pg-live"></span>LIVE MULTI-AGENT SANDBOX &middot; 200+ AUTONOMOUS ACTORS</div>
+        <h1 class="${NS}-home-title">What if you could live it twice?</h1>
+        <p class="${NS}-pg-sub">Drop a decision — or your <strong>Loka Twin</strong> — into a simulated market of real buyers, rivals, and institutions before committing in real life.</p>
+        ${modes}
+        ${castBar}
+        <div class="${NS}-home-box ${NS}-pg-box">
+          <div class="${NS}-pg-box-top">
+            <span class="${NS}-pg-whatif">WHAT IF</span>
+            <button type="button" class="${NS}-pg-dice" id="${NS}-pg-dice">🎲 Surprise me</button>
+          </div>
+          <textarea id="${NS}-home-input" rows="2" placeholder="${placeholder}"></textarea>
+          <div class="${NS}-home-bar ${NS}-pg-bar">
+            <div class="${NS}-pg-chips">
+              <span class="${NS}-pg-chips-lbl">Horizon:</span>
+              ${['6 months', '12 months', '24 months', '10 years'].map((h) => `<button type="button" class="${NS}-pg-chip" data-horizon="${h}">${h}</button>`).join('')}
+            </div>
+            <button type="button" class="${NS}-home-send ${NS}-pg-send" id="${NS}-home-send" aria-label="Simulate">
+              <span>Simulate</span><i>→</i>
+            </button>
+          </div>
+        </div>
+        ${cardsHtml}
+        <div class="${NS}-pg-replay" id="${NS}-home-demo">
+          <div class="${NS}-pg-replay-txt">
+            <span class="${NS}-pg-tag">INTERACTIVE REPLAY</span>
+            <b>${_esc(HOME_DEMO.title)}</b>
+            <span>Watch how 100 agents debate and converge in real time.</span>
+          </div>
+          <button type="button" class="${NS}-demo-play" id="${NS}-demo-play"><span class="${NS}-demo-ptri">▶</span> Watch replay</button>
         </div>
       </div>`;
-    // wire home input
+
     const hi = homeEl.querySelector(`#${NS}-home-input`);
     const sendBtn = homeEl.querySelector(`#${NS}-home-send`);
-    // Send button stays gray until there's something to send, then goes accent.
+    const boxEl = homeEl.querySelector(`.${NS}-pg-box`);
     const syncSend = () => sendBtn.classList.toggle('is-ready', !!hi.value.trim());
-    // Proactive invite gate before the run pipeline (same as submitInput) —
-    // Cancel here does nothing instead of launching a run that later 403s.
-    // Then the concurrency gate: one run per account, so a user who already
-    // has one in flight is stopped here (stop-or-wait modal) rather than
-    // walking the whole intake only to bounce off the backend's 429 at launch.
+
     const submit = async () => {
-      const t = hi.value.trim();
+      let t = hi.value.trim();
       if (!t) return;
+      if (personal && castMode === 'twin' && !t.includes('[Loka Twin Profile:')) {
+        t = `${t}\n\n[Loka Twin Profile: ${twinSummaryTag()}]`;
+      }
       if (!requireLogin()) return;
       if (!await requireInvite()) return;
       if (!await requireNoActiveRun()) return;
       beginFromScenario(t);
     };
-    // Measure only. The ceiling is max-height in CSS, so there is no second
-    // number here to drift out of step with the line box.
+
     const grow = () => { hi.style.height = 'auto'; hi.style.height = hi.scrollHeight + 'px'; };
     hi.addEventListener('input', () => { grow(); syncSend(); });
     if (homeGrowRO) homeGrowRO.disconnect();
-    // Width only. The box's HEIGHT changes as a result of grow(), so reacting
-    // to every resize would feed back into itself; the wrap can only change
-    // when the box gets wider or narrower.
     let lastW = 0;
     homeGrowRO = new ResizeObserver(([entry]) => {
       const w = Math.round(entry.contentRect.width);
@@ -2366,24 +2490,79 @@ export function createStudio(onExit, onProfile) {
       lastW = w;
       grow();
     });
-    homeGrowRO.observe(homeEl.querySelector(`.${NS}-home-box`));
+    homeGrowRO.observe(boxEl);
     hi.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit(); } });
     sendBtn.addEventListener('click', submit);
-    homeEl.querySelectorAll(`.${NS}-pill`).forEach((b) => b.addEventListener('click', () => { homePill = homePill === b.dataset.pill ? null : b.dataset.pill; renderHome(); }));
-    homeEl.querySelectorAll(`.${NS}-home-modes [data-kind]`).forEach((b) => b.addEventListener('click', () => {
+
+    const flashInput = (text) => {
+      hi.value = text;
+      grow();
+      syncSend();
+      hi.focus();
+      boxEl.classList.remove('is-flash');
+      void boxEl.offsetWidth;
+      boxEl.classList.add('is-flash');
+    };
+
+    homeEl.querySelector(`#${NS}-pg-dice`)?.addEventListener('click', () => {
+      const pool = personal ? SURPRISE_PROMPTS.personal : SURPRISE_PROMPTS.economic;
+      const pick = pool[surpriseIdx % pool.length];
+      surpriseIdx += 1;
+      flashInput(pick);
+    });
+
+    homeEl.querySelectorAll(`.${NS}-pg-chip`).forEach((b) => b.addEventListener('click', () => {
+      const h = b.dataset.horizon;
+      const cur = hi.value.trim();
+      if (!cur) {
+        flashInput(personal
+          ? `If I start a new venture with ${twinParams.runway}, what happens over the next ${h}?`
+          : `What happens over the next ${h} if `);
+      } else if (/\b\d+\s+(months?|years?|days?)\b/i.test(cur)) {
+        flashInput(cur.replace(/\b\d+\s+(months?|years?|days?)\b/i, h));
+      } else {
+        flashInput(`${cur.replace(/[.?]+$/, '')} over the next ${h}?`);
+      }
+    }));
+
+    homeEl.querySelectorAll(`.${NS}-pg-modes [data-kind]`).forEach((b) => b.addEventListener('click', () => {
       if (b.dataset.kind === state.simKind) return;
       setSimKind(b.dataset.kind);
       homePill = null;
-      renderHome(hi.value);   // keep whatever the user already typed
+      renderHome(hi.value);
     }));
+
+    homeEl.querySelectorAll('[data-cast]').forEach((b) => b.addEventListener('click', () => {
+      castMode = b.dataset.cast;
+      renderHome(hi.value);
+    }));
+
+    homeEl.querySelectorAll('[data-tparam]').forEach((inp) => inp.addEventListener('input', () => {
+      const k = inp.dataset.tparam;
+      twinParams[k] = Number(inp.value);
+      const valEl = homeEl.querySelector(`[data-tval="${k}"]`);
+      if (valEl) valEl.textContent = `${twinParams[k]}%`;
+      const sumEl = homeEl.querySelector(`#${NS}-twin-sum`);
+      if (sumEl) sumEl.textContent = twinSummaryTag();
+    }));
+
+    homeEl.querySelectorAll('[data-runway]').forEach((b) => b.addEventListener('click', () => {
+      twinParams.runway = b.dataset.runway;
+      homeEl.querySelectorAll('[data-runway]').forEach((x) => x.classList.toggle('is-on', x === b));
+      const sumEl = homeEl.querySelector(`#${NS}-twin-sum`);
+      if (sumEl) sumEl.textContent = twinSummaryTag();
+    }));
+
+    homeEl.querySelectorAll('[data-stop-card]').forEach((a) => a.addEventListener('click', (e) => e.stopPropagation()));
+    homeEl.querySelectorAll(`.${NS}-pg-card`).forEach((card) => {
+      const pick = () => flashInput(card.dataset.eg);
+      card.addEventListener('click', pick);
+      card.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); } });
+    });
+
     if (keepText) { hi.value = keepText; grow(); }
-    homeEl.querySelectorAll(`.${NS}-eg`).forEach((b) => b.addEventListener('click', () => {
-      hi.value = b.dataset.eg;
-      grow();
-      hi.focus(); syncSend();
-    }));
     syncSend();
-    homeEl.querySelector(`#${NS}-demo-play`).addEventListener('click', () => playDemo(HOME_DEMO));
+    homeEl.querySelector(`#${NS}-demo-play`)?.addEventListener('click', () => playDemo(HOME_DEMO));
   }
   function goHome() {
     newSession();        // invalidate any in-flight async from the session we're leaving
@@ -8678,7 +8857,91 @@ function _injectStyles() {
   #screen-studio.st-share .st-work{margin:16px;}
   body.st-studio-active .loka-share-banner{display:none;}   /* rail brand covers it — no double top bar */
   .st-home{padding:clamp(44px,12vh,124px) 5vw 6vh; flex-direction:column; justify-content:flex-start; align-items:center; min-height:100%; box-sizing:border-box;}
-  .st-home-in{width:100%; max-width:720px; margin:0 auto; display:flex; flex-direction:column; align-items:center; text-align:center;}
+  .st-home{background-image:radial-gradient(rgba(16,17,22,.085) 1px, transparent 1px); background-size:22px 22px; padding:clamp(28px,5.5vh,64px) 4vw 6vh;}
+  .st-home-in{width:100%; max-width:920px; margin:0 auto; display:flex; flex-direction:column; align-items:center; text-align:center;}
+  .st-pg-kicker{display:inline-flex; align-items:center; gap:8px; padding:6px 12px; border-radius:999px; background:#fff; border:1px solid var(--st-line); font-family:'JetBrains Mono',monospace; font-size:.66rem; letter-spacing:.08em; color:var(--st-mut); margin-bottom:14px; box-shadow:0 4px 14px rgba(16,17,22,.04);}
+  .st-pg-live{width:7px; height:7px; border-radius:50%; background:#10b981; box-shadow:0 0 0 4px rgba(16,185,129,.18);}
+  .st-pg-sub{max-width:600px; margin:12px 0 0; font-size:.96rem; color:var(--st-mut); line-height:1.55;}
+  .st-pg-sub strong{color:var(--st-ink); font-weight:600;}
+
+  .st-pg-modes{display:grid; grid-template-columns:1fr 1fr; gap:12px; width:100%; max-width:660px; margin:22px 0 0;}
+  .st-pg-mode{display:flex; align-items:center; gap:12px; text-align:left; padding:12px 15px; border-radius:14px; border:1px solid var(--st-line); background:rgba(255,255,255,.78); cursor:pointer; transition:all .18s ease;}
+  .st-pg-mode:hover{border-color:#b8bcc8; background:#fff; transform:translateY(-1px);}
+  .st-pg-mode.is-on{border-color:var(--st-ink); background:#fff; box-shadow:0 10px 26px rgba(16,17,22,.08);}
+  .st-pg-mode-ico{width:34px; height:34px; border-radius:10px; display:grid; place-items:center; background:var(--st-paper); font-size:1rem; color:var(--st-ink); flex:none;}
+  .st-pg-mode.is-on .st-pg-mode-ico{background:var(--st-ink); color:#fff;}
+  .st-pg-mode-txt{display:flex; flex-direction:column; gap:2px;}
+  .st-pg-mode-txt b{font-size:.88rem; color:var(--st-ink); font-weight:600;}
+  .st-pg-mode-txt em{font-style:normal; font-size:.75rem; color:var(--st-mut);}
+
+  .st-cast-wrap{width:100%; max-width:820px; margin:14px 0 0; text-align:left;}
+  .st-cast-bar{display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; padding:8px 12px; border-radius:12px; background:rgba(255,255,255,.72); border:1px solid var(--st-line);}
+  .st-cast-lbl{font-family:'JetBrains Mono',monospace; font-size:.66rem; letter-spacing:.08em; color:var(--st-mut);}
+  .st-cast-tabs{display:flex; gap:6px; flex-wrap:wrap;}
+  .st-cast-tab{display:inline-flex; align-items:center; gap:6px; padding:6px 12px; border-radius:999px; border:1px solid transparent; background:transparent; font:inherit; font-size:.78rem; font-weight:500; color:var(--st-mut); cursor:pointer; transition:.15s;}
+  .st-cast-tab:hover{color:var(--st-ink); background:rgba(16,17,22,.04);}
+  .st-cast-tab.is-on{background:var(--st-ink); color:#fff; border-color:var(--st-ink);}
+  .st-twin-dot{width:7px; height:7px; border-radius:50%; background:#3a5cff;}
+  .st-cast-tab.is-on .st-twin-dot{background:#60a5fa; box-shadow:0 0 8px #60a5fa;}
+  .st-cast-chip{font-family:'JetBrains Mono',monospace; font-size:.62rem; padding:2px 6px; border-radius:999px; background:rgba(58,92,255,.12); color:#3a5cff;}
+  .st-cast-tab.is-on .st-cast-chip{background:rgba(255,255,255,.16); color:#e2e8f0;}
+
+  .st-twin-panel{margin-top:8px; padding:14px 16px; border-radius:14px; background:#fff; border:1px solid rgba(58,92,255,.28); box-shadow:0 10px 26px rgba(58,92,255,.07);}
+  .st-twin-head{display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; padding-bottom:10px; border-bottom:1px solid var(--st-line-soft);}
+  .st-twin-id{display:flex; align-items:center; gap:10px;}
+  .st-twin-ava{width:32px; height:32px; border-radius:10px; background:linear-gradient(135deg,#101116,#3a5cff); color:#fff; font-family:'JetBrains Mono',monospace; font-size:.72rem; font-weight:700; display:grid; place-items:center;}
+  .st-twin-id b{display:block; font-size:.84rem; color:var(--st-ink);}
+  .st-twin-sum{display:block; font-size:.74rem; color:#3a5cff; font-weight:500;}
+  .st-twin-sync{font-family:'JetBrains Mono',monospace; font-size:.68rem; color:var(--st-ink); text-decoration:none; padding:5px 10px; border-radius:8px; border:1px solid var(--st-line); transition:.15s;}
+  .st-twin-sync:hover{border-color:var(--st-ink); background:var(--st-paper);}
+  .st-twin-sliders{display:grid; grid-template-columns:repeat(4,1fr); gap:12px; margin-top:12px;}
+  .st-twin-sliders label{display:flex; flex-direction:column; gap:6px; font-size:.72rem; color:var(--st-mut);}
+  .st-twin-sliders label span{display:flex; justify-content:space-between; align-items:center;}
+  .st-twin-sliders label b{color:var(--st-ink); font-family:'JetBrains Mono',monospace; font-size:.7rem;}
+  .st-twin-sliders input[type="range"]{width:100%; accent-color:#3a5cff; cursor:pointer; margin:0;}
+  .st-runway-pills{display:flex; gap:4px;}
+  .st-rpill{flex:1; padding:4px 0; border-radius:6px; border:1px solid var(--st-line); background:var(--st-paper); font-family:'JetBrains Mono',monospace; font-size:.66rem; color:var(--st-ink); cursor:pointer;}
+  .st-rpill.is-on{background:var(--st-ink); color:#fff; border-color:var(--st-ink);}
+
+  .st-pg-box{max-width:820px; margin:14px 0 0 !important; padding:14px 18px 14px !important; border-radius:18px !important; border:1.5px solid rgba(16,17,22,.16) !important; box-shadow:0 14px 36px rgba(16,17,22,.07) !important;}
+  .st-pg-box.is-flash{animation:st-pg-pulse .45s ease;}
+  @keyframes st-pg-pulse{0%{box-shadow:0 0 0 0 rgba(58,92,255,.35);}100%{box-shadow:0 14px 36px rgba(16,17,22,.07);}}
+  .st-pg-box-top{display:flex; align-items:center; justify-content:space-between; margin-bottom:6px;}
+  .st-pg-whatif{font-family:'JetBrains Mono',monospace; font-size:.68rem; font-weight:600; letter-spacing:.1em; color:#3a5cff; background:rgba(58,92,255,.09); padding:3px 8px; border-radius:6px;}
+  .st-pg-dice{border:1px solid var(--st-line); background:var(--st-paper); color:var(--st-ink); font:inherit; font-size:.76rem; font-weight:500; padding:5px 11px; border-radius:999px; cursor:pointer; transition:.15s;}
+  .st-pg-dice:hover{border-color:var(--st-ink); background:#fff; transform:translateY(-1px);}
+  .st-pg-bar{justify-content:space-between !important; gap:12px; flex-wrap:wrap; padding-top:10px; border-top:1px solid var(--st-line-soft);}
+  .st-pg-chips{display:flex; align-items:center; gap:6px; flex-wrap:wrap;}
+  .st-pg-chips-lbl{font-family:'JetBrains Mono',monospace; font-size:.66rem; color:var(--st-mut); text-transform:uppercase;}
+  .st-pg-chip{padding:4px 9px; border-radius:999px; border:1px solid var(--st-line); background:transparent; font-family:'JetBrains Mono',monospace; font-size:.68rem; color:var(--st-ink); cursor:pointer; transition:.14s;}
+  .st-pg-chip:hover{background:var(--st-ink); color:#fff; border-color:var(--st-ink);}
+  .st-pg-send{width:auto !important; padding:0 16px !important; gap:6px; display:inline-flex !important; align-items:center; font-family:'JetBrains Mono',monospace; font-size:.74rem !important; font-weight:600; letter-spacing:.04em; text-transform:uppercase; border-radius:10px !important;}
+
+  .st-pg-deck-head{width:100%; display:flex; align-items:baseline; justify-content:space-between; gap:12px; margin:28px 0 12px; flex-wrap:wrap;}
+  .st-pg-deck-head span{font-family:'JetBrains Mono',monospace; font-size:.7rem; letter-spacing:.09em; color:var(--st-ink); font-weight:600;}
+  .st-pg-deck-head em{font-style:normal; font-size:.78rem; color:var(--st-mut);}
+  .st-pg-deck{width:100%; display:grid; grid-template-columns:repeat(3,1fr); gap:14px; text-align:left;}
+  .st-pg-card{display:flex; flex-direction:column; padding:16px 16px 14px; border-radius:14px; background:#fff; border:1px solid var(--st-line); cursor:pointer; transition:transform .22s ease, box-shadow .22s ease, border-color .22s ease;}
+  .st-pg-card:hover{transform:translateY(-3px); border-color:var(--st-ink); box-shadow:0 16px 32px rgba(16,17,22,.08);}
+  .st-pg-card-top{display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:10px;}
+  .st-pg-tag{font-family:'JetBrains Mono',monospace; font-size:.62rem; letter-spacing:.07em; padding:3px 7px; border-radius:5px; background:var(--st-paper); color:var(--st-ink); font-weight:600;}
+  .st-pg-badge{font-family:'JetBrains Mono',monospace; font-size:.64rem; color:#3a5cff; font-weight:600;}
+  .st-pg-card h3{font-family:'Cormorant Garamond','Source Serif 4',Georgia,serif; font-size:1.3rem; font-weight:500; line-height:1.18; color:var(--st-ink); margin:0 0 8px;}
+  .st-pg-cast{margin:0; font-size:.76rem; color:var(--st-mut); line-height:1.45;}
+  .st-pg-card-foot{display:flex; justify-content:space-between; align-items:center; gap:8px; margin-top:auto; padding-top:12px; border-top:1px solid var(--st-line-soft); margin-top:14px;}
+  .st-pg-use{font-family:'JetBrains Mono',monospace; font-size:.68rem; font-weight:600; color:var(--st-ink);}
+  .st-pg-study{font-family:'JetBrains Mono',monospace; font-size:.64rem; color:var(--st-mut); text-decoration:none;}
+  .st-pg-study:hover{color:#3a5cff; text-decoration:underline;}
+
+  .st-pg-replay{width:100%; margin:22px 0 0; padding:14px 18px; border-radius:14px; background:rgba(255,255,255,.78); border:1px solid var(--st-line); display:flex; align-items:center; justify-content:space-between; gap:16px; flex-wrap:wrap; text-align:left;}
+  .st-pg-replay-txt{display:flex; align-items:center; gap:10px; flex-wrap:wrap; font-size:.84rem; color:var(--st-mut);}
+  .st-pg-replay-txt b{color:var(--st-ink);}
+  .st-pg-replay .st-demo-play{margin-top:0 !important;}
+  @media (max-width:860px){
+    .st-pg-modes{grid-template-columns:1fr;}
+    .st-twin-sliders{grid-template-columns:1fr 1fr;}
+    .st-pg-deck{grid-template-columns:1fr;}
+  }
   .st-home-title{font-family:'Cormorant Garamond','Source Serif 4',Georgia,serif; font-weight:400; font-size:clamp(2rem,3.2vw,2.9rem); line-height:1.08; letter-spacing:-.02em; color:var(--st-ink); margin:0;}
   .st-home-modes{justify-content:center; margin:24px 0 0; padding:0;}
   .st-home-modes + .st-home-box{margin-top:14px;}
