@@ -2336,7 +2336,7 @@ export function createStudio(onExit, onProfile) {
   function goWork() {
     state.view = 'work';
     el.querySelector(`.${NS}-body`).classList.remove(`${NS}-body--home`);
-    el.querySelector(`.${NS}-shell`).classList.remove(`${NS}-athome`, `${NS}-entry-clean`);
+    el.querySelector(`.${NS}-shell`).classList.remove(`${NS}-athome`, `${NS}-collapsed`);
   }
   // Submit from the landing → open the workspace and triage (chat vs scenario).
   function beginFromScenario(text) {
