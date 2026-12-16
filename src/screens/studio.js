@@ -2308,6 +2308,7 @@ export function createStudio(onExit, onProfile) {
         if (payload.simKind === 'personal' && payload.personalCard) {
           setSimKind('personal');
           const card = normalizeCard(payload.personalCard);
+          card.weights_confirmed = true;
           if (payload.twinAttached && payload.twinProfile) {
             const tp = payload.twinProfile;
             card.summary = `${card.summary || promptText}\n[Loka Twin: ${tp.name} · fit ${tp.dataFit}% · similarity ${tp.similarity}% · ${tp.entries} entries]`;
@@ -2347,12 +2348,20 @@ export function createStudio(onExit, onProfile) {
             const hit = state.decisionCore.find((c) => (c.name || '').trim().toLowerCase() === t);
             return hit ? hit.id : null;
           };
-          state.axes = (td.axes || []).map((ax, i) => ({
-            short: String(ax || '').trim().slice(0, 40),
-            desc: String(ax || '').trim(),
-            eg: '',
-            by: findOrgId(owners[i]),
-          }));
+          state.axes = (td.axes || [])
+            .map((ax, i) => ({ x: String(ax || '').trim(), owner: owners[i] }))
+            .filter((p) => p.x)
+            .map(({ x, owner }) => {
+              const m = x.match(/^([^:：]{1,40})[:：]\s*(.*)$/);
+              const desc = m ? m[2] : '';
+              const eg = (desc.match(/[（(]([^（）()]+)[）)]\s*$/) || [])[1] || '';
+              return {
+                short: (m ? m[1] : x).trim(),
+                desc: desc.replace(/[（(][^（）()]+[）)]\s*$/, '').trim(),
+                eg,
+                by: findOrgId(owner),
+              };
+            });
           state._structEdited = true;
           state.config = {
             ...state.config,

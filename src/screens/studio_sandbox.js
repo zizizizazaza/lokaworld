@@ -346,8 +346,24 @@ export function mountSandboxHome({ homeEl, shellEl, esc, initialMode = 'personal
   let mode = initialMode === 'economic' ? 'economic' : 'personal';
   let currentPrompt = '';
   let dataSource = 'schema'; // 'live' | 'schema'
+  let dataSourceReason = 'offline'; // 'live' | 'auth' | 'invite' | 'offline'
   let personalCard = null;
   let topicData = null;
+
+  function classifyAuthErr(err) {
+    const s = err && err.status;
+    const m = String((err && err.message) || '');
+    if (s === 401 || /\b401\b|auth_missing/i.test(m)) return 'auth';
+    if (s === 403 || /\b403\b|invite/i.test(m)) return 'invite';
+    return 'offline';
+  }
+
+  function sourceStatusText() {
+    if (dataSource === 'live' || dataSourceReason === 'live') return 'Live Loka engine connected';
+    if (dataSourceReason === 'auth') return 'Backend connected · Sign in required for live AI analysis (preview mode)';
+    if (dataSourceReason === 'invite') return 'Backend connected · Invite code required for live AI analysis (preview mode)';
+    return 'Offline preview · Ready to run';
+  }
 
   // Loka Twin state (Step 1 modal -> To C card -> synced into Personal workbench)
   let twinAuthorized = false;
@@ -408,13 +424,16 @@ export function mountSandboxHome({ homeEl, shellEl, esc, initialMode = 'personal
             sim: { agents: 50, rounds: 6, storylines: 3, models: 3, ...(res.sim || {}) },
           };
           dataSource = 'live';
+          dataSourceReason = 'live';
         } else {
           personalCard = fallbackPersonalCard(currentPrompt);
           dataSource = 'schema';
+          dataSourceReason = 'offline';
         }
-      } catch (_) {
+      } catch (err) {
         personalCard = fallbackPersonalCard(currentPrompt);
         dataSource = 'schema';
+        dataSourceReason = classifyAuthErr(err);
       }
     } else {
       try {
@@ -429,13 +448,16 @@ export function mountSandboxHome({ homeEl, shellEl, esc, initialMode = 'personal
             config: { agents: 200, rounds: 6, mode: 'triple', models: ['io', 'cge', 'mc'], time_horizon: res.time_horizon || '12m' },
           };
           dataSource = 'live';
+          dataSourceReason = 'live';
         } else {
           topicData = fallbackTopicAnalysis(currentPrompt);
           dataSource = 'schema';
+          dataSourceReason = 'offline';
         }
-      } catch (_) {
+      } catch (err) {
         topicData = fallbackTopicAnalysis(currentPrompt);
         dataSource = 'schema';
+        dataSourceReason = classifyAuthErr(err);
       }
     }
 
@@ -1055,7 +1077,7 @@ export function mountSandboxHome({ homeEl, shellEl, esc, initialMode = 'personal
             </div>
 
             <div class="sb2-dr-foot">
-              <span>${dataSource === 'live' ? 'Live Loka engine connected' : 'Offline preview · Ready to run'}</span>
+              <span>${esc(sourceStatusText())}</span>
             </div>
           </aside>
         </div>` : ''}
@@ -1116,8 +1138,25 @@ export function mountSandboxHome({ homeEl, shellEl, esc, initialMode = 'personal
     });
 
     homeEl.querySelectorAll('[data-eng]').forEach((b) => b.addEventListener('click', () => {
-      c.template = b.dataset.eng === 'personal' ? 'generic' : b.dataset.eng;
+      const nextEng = b.dataset.eng;
+      c.template = nextEng === 'personal' ? 'generic' : nextEng;
+      c.router_meta = { ...(c.router_meta || {}), mode: nextEng };
       renderPersonalWorkbench();
+      if (dataSource === 'live') {
+        analyzePersonal(currentPrompt, { force_mode: nextEng }).then((res) => {
+          if (res && res.kind !== 'safety' && step === 'workbench' && mode === 'personal') {
+            personalCard = {
+              ...res,
+              options: res.options || [],
+              inputs: res.inputs || [],
+              dimensions: res.dimensions || [],
+              variants: res.variants || [],
+              sim: { ...c.sim, ...(res.sim || {}) },
+            };
+            renderPersonalWorkbench();
+          }
+        }).catch(() => {});
+      }
     }));
     homeEl.querySelector('#sb2-horizon')?.addEventListener('input', (e) => {
       c.horizon_years = e.target.value === '' ? null : Number(e.target.value);
@@ -1320,7 +1359,7 @@ export function mountSandboxHome({ homeEl, shellEl, esc, initialMode = 'personal
             </div>
 
             <div class="sb2-dr-foot">
-              <span>${dataSource === 'live' ? 'Live Loka engine connected' : 'Offline preview · Ready to run'}</span>
+              <span>${esc(sourceStatusText())}</span>
             </div>
           </aside>
         </div>` : ''}`;
