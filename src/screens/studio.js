@@ -8505,9 +8505,9 @@ function _injectStyles() {
   s.id = NS + '-style';
   s.textContent = PERSONAL_CSS + SANDBOX_CSS + `
   .flow-screen--studio{
-    --st-paper:#eeeeef; --st-card:#ffffff; --st-nav:#f4f4f6; --st-ink:#16171d; --st-mut:#6a6f7c;
-    --st-line:#e4e5e9; --st-line-soft:#ededf0; --st-accent:#2547f4; --st-accent-soft:#8497ff;
-    --st-accent-bg:#eef1fb; --st-ok:#16a34a; --st-warn:#c2790b;
+    --st-paper:#f7f7f5; --st-card:#ffffff; --st-nav:#f2f1ec; --st-ink:#141413; --st-mut:#74726c;
+    --st-line:rgba(20,20,19,.08); --st-line-soft:rgba(20,20,19,.05); --st-accent:#d97757; --st-accent-soft:#e89b7e;
+    --st-accent-bg:rgba(217,119,87,.11); --st-ok:#047857; --st-warn:#c2790b;
     position:absolute; inset:0; background:var(--st-paper);
     font-family:'Inter Tight',Inter,system-ui,sans-serif; color:var(--st-ink);
     display:flex; flex-direction:column;
@@ -8550,38 +8550,40 @@ function _injectStyles() {
   .st-nav{flex:0 0 256px; max-width:256px; min-width:0; background:var(--st-nav); border-right:1px solid var(--st-line);
     display:flex; flex-direction:column; padding:14px 12px 12px; min-height:0; transition:flex-basis .18s ease;}
   .st-nav-head{display:flex; align-items:center; justify-content:space-between; gap:6px; padding:2px 4px 0; margin-bottom:16px;}
-  .st-nav-logo{display:flex; align-items:center; gap:9px; background:none; border:0; cursor:pointer; font:inherit;
-    font-weight:700; font-size:1.08rem; letter-spacing:-.01em; color:var(--st-ink); padding:2px; min-width:0;}
-  .st-nav-mark{flex:none; width:24px; height:24px; border-radius:8px; background:linear-gradient(135deg,var(--st-accent),var(--st-accent-soft));
-    box-shadow:0 2px 8px rgba(37,71,244,.28);}
+  .st-nav-logo{display:flex; align-items:center; gap:9px; background:none; border:0; cursor:pointer;
+    font-family:'Familjen Grotesk','Inter Tight',Inter,system-ui,sans-serif;
+    font-weight:700; font-size:1.08rem; letter-spacing:-.015em; color:var(--st-ink); padding:2px; min-width:0;}
+  .st-nav-mark{flex:none; width:24px; height:24px; border-radius:8px; background:#141413;}
   .st-nav-icon{flex:none; width:30px; height:30px; display:grid; place-items:center; border:0; border-radius:8px; background:none;
     color:var(--st-mut); cursor:pointer; transition:.12s;}
   .st-nav-icon svg{width:18px; height:18px;}
-  .st-nav-icon:hover{background:rgba(20,22,32,.06); color:var(--st-ink);}
-  .st-nav-new{display:flex; align-items:center; gap:9px; width:100%; padding:9px 10px; border:0; border-radius:9px;
-    background:none; font:inherit; font-size:.82rem; font-weight:500; color:var(--st-ink); cursor:pointer; transition:background .12s; margin-bottom:6px;}
+  .st-nav-icon:hover{background:rgba(20,20,19,.06); color:var(--st-ink);}
+  .st-nav-new{display:flex; align-items:center; gap:9px; width:100%; padding:9px 11px;
+    border:1px solid rgba(20,20,19,.07); border-radius:10px;
+    background:rgba(255,255,255,.72); font:inherit; font-size:.82rem; font-weight:500; color:var(--st-ink); cursor:pointer;
+    transition:background .14s, border-color .14s, box-shadow .14s; margin-bottom:6px;}
   .st-nav-new svg{flex:none; width:16px; height:16px; color:var(--st-mut); transition:transform .25s cubic-bezier(.34,1.56,.64,1), color .12s;}
-  .st-nav-new:hover{background:rgba(20,22,32,.05);}
+  .st-nav-new:hover{background:#fff; border-color:rgba(20,20,19,.16); box-shadow:0 2px 8px rgba(20,20,19,.04);}
   .st-nav-new:hover svg{color:var(--st-accent); transform:rotate(90deg);}
   .st-nav-new:active svg{transform:rotate(90deg) scale(.85);}
-  .st-nav-scroll{flex:1; min-height:0; overflow-y:auto; overflow-x:hidden; display:flex; flex-direction:column; gap:1px; padding-top:6px;
+  .st-nav-scroll{flex:1; min-height:0; overflow-y:auto; overflow-x:hidden; display:flex; flex-direction:column; gap:2px; padding-top:6px;
     scrollbar-width:thin; scrollbar-color:transparent transparent;}
-  .st-nav-scroll:hover{scrollbar-color:rgba(20,22,32,.18) transparent;}
+  .st-nav-scroll:hover{scrollbar-color:rgba(20,20,19,.18) transparent;}
   /* Overlay-style: transparent track (no white gutter), and the thumb's border
      is transparent + clipped to the padding box so there's no white edge — it
      only appears while hovering the list. */
   .st-nav-scroll::-webkit-scrollbar{width:8px;}
   .st-nav-scroll::-webkit-scrollbar-track{background:transparent;}
   .st-nav-scroll::-webkit-scrollbar-thumb{background:transparent; border-radius:99px; border:2px solid transparent; background-clip:padding-box;}
-  .st-nav-scroll:hover::-webkit-scrollbar-thumb{background:rgba(20,22,32,.2); background-clip:padding-box;}
+  .st-nav-scroll:hover::-webkit-scrollbar-thumb{background:rgba(20,20,19,.18); background-clip:padding-box;}
   .st-nav-lbl{font-size:.62rem; font-weight:600; letter-spacing:.03em; color:var(--st-mut); padding:12px 10px 4px;}
   .st-nav-lbl:first-child{padding-top:2px;}
   .st-nav-item{position:relative; display:flex; align-items:center; width:100%; padding:8px 10px; border:0;
-    border-radius:8px; background:none; cursor:pointer; font:inherit; transition:background .1s;}
-  .st-nav-item:hover{background:rgba(20,22,32,.05);}
-  .st-nav-item.is-on{background:var(--st-accent-bg);}
+    border-radius:9px; background:none; cursor:pointer; font:inherit; transition:background .12s, box-shadow .12s;}
+  .st-nav-item:hover{background:rgba(20,20,19,.05);}
+  .st-nav-item.is-on{background:#fff; box-shadow:inset 0 0 0 1px rgba(20,20,19,.06), 0 1px 4px rgba(20,20,19,.05);}
   .st-nav-item b{flex:1; min-width:0; font-size:.78rem; font-weight:500; color:var(--st-ink); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; text-align:left;}
-  .st-nav-item.is-on b{color:var(--st-accent); font-weight:600;}
+  .st-nav-item.is-on b{color:var(--st-ink); font-weight:600;}
   .st-nav-live{flex:none; width:8px; height:8px; border-radius:50%; background:var(--st-ok);
     margin-left:6px; animation:st-blink 1.4s ease infinite;}
   /* In-app confirm dialog (replaces window.confirm). */
@@ -8601,7 +8603,7 @@ function _injectStyles() {
   .st-cfm-btn--danger{background:#dc2626; border-color:#dc2626; color:#fff;}
   .st-cfm-btn--danger:hover{background:#dc2626; filter:brightness(1.08);}
   .st-nav-skel{height:14px; margin:7px 10px; border-radius:6px;
-    background:linear-gradient(90deg, rgba(20,22,32,.06) 25%, rgba(20,22,32,.11) 50%, rgba(20,22,32,.06) 75%);
+    background:linear-gradient(90deg, rgba(20,20,19,.05) 25%, rgba(20,20,19,.10) 50%, rgba(20,20,19,.05) 75%);
     background-size:200% 100%; animation:st-skel 1.2s linear infinite;}
   @keyframes st-skel{from{background-position:200% 0;}to{background-position:-200% 0;}}
   .st-nav-more{flex:none; width:24px; height:24px; margin-right:-4px; display:grid; place-items:center; border:0; border-radius:6px;
@@ -8620,11 +8622,11 @@ function _injectStyles() {
   .st-nav-menu button:hover{background:var(--st-paper);}
   .st-nav-menu button.is-danger{color:#dc2626;}
   .st-nav-menu button.is-danger:hover{background:rgba(220,38,38,.08);}
-  .st-nav-user{display:flex; align-items:center; gap:10px; width:100%; padding:8px 10px; border:0; border-radius:10px;
+  .st-nav-user{display:flex; align-items:center; gap:10px; width:100%; padding:9px 10px 8px; border:0; border-top:1px solid var(--st-line-soft); border-radius:10px;
     background:none; cursor:pointer; font:inherit; transition:.12s; margin-top:8px;}
-  .st-nav-user:hover{background:rgba(20,22,32,.05);}
+  .st-nav-user:hover{background:rgba(20,20,19,.05);}
   .st-nav-ava{flex:none; width:30px; height:30px; border-radius:50%; display:grid; place-items:center;
-    background:linear-gradient(135deg,var(--st-accent),var(--st-accent-soft)); color:#fff; font-weight:700; font-size:.78rem;}
+    background:#141413; color:#f7f7f5; font-weight:700; font-size:.78rem;}
   .st-nav-uinfo{flex:1; min-width:0; display:flex; flex-direction:column; text-align:left;}
   .st-nav-uinfo b{font-size:.82rem; font-weight:600; color:var(--st-ink);}
   .st-nav-uinfo span{font-size:.66rem; color:var(--st-mut);}
@@ -8632,10 +8634,10 @@ function _injectStyles() {
   /* collapsed: hide the whole rail; only a floating expand button remains */
   .st-collapsed .st-nav{display:none;}
   .st-navexpand{position:absolute; top:14px; left:14px; z-index:30; width:32px; height:32px; display:none;
-    place-items:center; border:0; border-radius:9px; background:transparent; color:var(--st-mut); cursor:pointer;
-    transition:background .16s ease, color .16s ease, transform .12s ease;}
+    place-items:center; border:1px solid transparent; border-radius:9px; background:transparent; color:var(--st-mut); cursor:pointer;
+    transition:background .16s ease, color .16s ease, border-color .16s ease, box-shadow .16s ease, transform .12s ease;}
   .st-navexpand svg{width:18px; height:18px; transition:transform .18s ease;}
-  .st-navexpand:hover{background:rgba(20,22,32,.07); color:var(--st-ink);}
+  .st-navexpand:hover{background:#fff; color:var(--st-ink); border-color:var(--st-line); box-shadow:0 2px 8px rgba(20,20,19,.07);}
   .st-navexpand:hover svg{transform:translateX(1px);}
   .st-navexpand:active{transform:scale(.9);}
   .st-collapsed .st-navexpand{display:grid; animation:st-fade .2s ease;}
