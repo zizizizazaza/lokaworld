@@ -420,24 +420,55 @@ export function mountSandboxHome({ homeEl, esc, initialMode = 'personal', onMode
     const authModal = twinAuthModal ? `
       <div class="mx-modal-scrim" id="mx-auth-scrim">
         <div class="mx-modal" role="dialog" aria-modal="true" aria-labelledby="mx-auth-title">
-          <div class="mx-auth-pair">
-            <span class="mx-auth-logo">Loka World</span>
-            <span class="mx-auth-bridge">&harr;</span>
-            <span class="mx-auth-logo is-chat">${iconSvg('twin')} chat.loka.global</span>
+          <div class="mx-imp-head">
+            <div>
+              <h3 id="mx-auth-title">Import your Twin</h3>
+              <p>Choose a platform to sync your behavioral profile</p>
+            </div>
+            <button type="button" class="mx-td-x" id="mx-auth-cancel" aria-label="Close">&times;</button>
           </div>
-          <h3 id="mx-auth-title">Connect your Loka Twin</h3>
-          <p class="mx-auth-desc">Authorize Loka World to read your behavioral Twin summary from <strong>chat.loka.global</strong> so simulations reflect how you actually decide.</p>
-          <ul class="mx-auth-perms">
-            <li>${iconSvg('shield')}<span>Read-only access to Twin fit, similarity, memory count &amp; strengths</span></li>
-            <li>${iconSvg('user')}<span>Never reads raw private chats or posts anything to your account</span></li>
-          </ul>
-          <div class="mx-auth-acts">
-            <button type="button" class="mx-ghost-btn" id="mx-auth-cancel">Cancel</button>
-            <button type="button" class="mx-cta" id="mx-auth-confirm" ${twinAuthorizing ? 'disabled' : ''}>
-              ${twinAuthorizing ? 'Authorizing...' : 'Authorize &amp; Sync Twin'}
-            </button>
+
+          <div class="mx-imp-list">
+            <div class="mx-imp-row is-primary">
+              <div class="mx-imp-l">
+                <span class="mx-imp-ico is-loka">${iconSvg('twin')}</span>
+                <div>
+                  <b>Loka Chat</b>
+                  <span>chat.loka.global</span>
+                </div>
+              </div>
+              <button type="button" class="mx-cta mx-imp-btn" id="mx-auth-confirm" ${twinAuthorizing ? 'disabled' : ''}>
+                ${twinAuthorizing ? 'Connecting...' : 'Connect'}
+              </button>
+            </div>
+
+            <div class="mx-imp-row is-soon">
+              <div class="mx-imp-l">
+                <span class="mx-imp-ico">${iconSvg('cpu')}</span>
+                <div>
+                  <b>ChatGPT Memory</b>
+                  <span>Import personal preferences</span>
+                </div>
+              </div>
+              <span class="mx-soon-tag">Soon</span>
+            </div>
+
+            <div class="mx-imp-row is-soon">
+              <div class="mx-imp-l">
+                <span class="mx-imp-ico">${iconSvg('globe')}</span>
+                <div>
+                  <b>X / Social Profile</b>
+                  <span>Public voice &amp; interests</span>
+                </div>
+              </div>
+              <span class="mx-soon-tag">Soon</span>
+            </div>
           </div>
-          <a class="mx-auth-new" href="https://chat.loka.global/" target="_blank" rel="noopener">Don&rsquo;t have a Twin yet? Create one on chat.loka.global &nearr;</a>
+
+          <div class="mx-imp-foot">
+            <span>Read-only &middot; Never posts on your behalf</span>
+            <a href="https://chat.loka.global/" target="_blank" rel="noopener">New to Loka Chat? &nearr;</a>
+          </div>
         </div>
       </div>` : '';
 
@@ -1011,18 +1042,23 @@ export const SANDBOX_CSS = `
 
   .mx-modal-scrim{position:fixed; inset:0; background:rgba(20,20,19,.38); backdrop-filter:blur(6px); display:flex; align-items:center; justify-content:center; padding:20px; z-index:999; animation:mx-fade .16s ease;}
   @keyframes mx-fade{from{opacity:0;}to{opacity:1;}}
-  .mx-modal{width:100%; max-width:420px; background:#fff; border:1px solid rgba(20,20,19,.08); border-radius:22px; padding:24px; box-shadow:0 24px 64px rgba(20,20,19,.18); text-align:left;}
-  .mx-auth-pair{display:flex; align-items:center; gap:8px; margin-bottom:16px;}
-  .mx-auth-logo{display:inline-flex; align-items:center; gap:6px; font-size:.74rem; font-weight:600; color:#141413; padding:5px 10px; border-radius:999px; background:#f7f7f5; border:1px solid rgba(20,20,19,.08);}
-  .mx-auth-logo.is-chat{background:rgba(217,119,87,.1); border-color:rgba(217,119,87,.25); color:#b85636;}
-  .mx-auth-logo svg{width:13px; height:13px;}
-  .mx-auth-bridge{font-size:.85rem; color:#9b9992;}
-  .mx-modal h3{margin:0 0 8px; font-family:'Familjen Grotesk','Inter',sans-serif; font-size:1.35rem; font-weight:700; color:#141413; letter-spacing:-.02em;}
-  .mx-auth-desc{margin:0 0 16px; font-size:.82rem; color:#52514d; line-height:1.5;}
-  .mx-auth-perms{list-style:none; padding:12px 14px; margin:0 0 18px; border-radius:14px; background:#f7f7f5; display:flex; flex-direction:column; gap:9px;}
-  .mx-auth-perms li{display:flex; align-items:flex-start; gap:9px; font-size:.76rem; color:#3f3e3b; line-height:1.4;}
-  .mx-auth-perms svg{width:15px; height:15px; flex:none; color:#141413; margin-top:1px;}
-  .mx-auth-acts{display:flex; justify-content:flex-end; gap:8px;}
-  .mx-auth-new{display:block; margin-top:16px; padding-top:12px; border-top:1px solid rgba(20,20,19,.07); font-size:.74rem; color:#74726c; text-decoration:none; text-align:center;}
-  .mx-auth-new:hover{color:#141413; text-decoration:underline;}
+  .mx-modal{width:100%; max-width:410px; background:#fff; border:1px solid rgba(20,20,19,.08); border-radius:20px; padding:20px 22px 18px; box-shadow:0 24px 64px rgba(20,20,19,.18); text-align:left;}
+  .mx-imp-head{display:flex; justify-content:space-between; align-items:flex-start; gap:12px; margin-bottom:16px;}
+  .mx-imp-head h3{margin:0; font-family:'Familjen Grotesk','Inter',sans-serif; font-size:1.25rem; font-weight:700; color:#141413; letter-spacing:-.02em;}
+  .mx-imp-head p{margin:3px 0 0; font-size:.78rem; color:#74726c;}
+  .mx-imp-list{display:flex; flex-direction:column; gap:8px;}
+  .mx-imp-row{display:flex; justify-content:space-between; align-items:center; gap:12px; padding:11px 13px; border-radius:14px; background:#f7f7f5; border:1px solid rgba(20,20,19,.06);}
+  .mx-imp-row.is-primary{background:#fff; border-color:rgba(20,20,19,.14); box-shadow:0 4px 14px rgba(20,20,19,.04);}
+  .mx-imp-row.is-soon{opacity:.62;}
+  .mx-imp-l{display:flex; align-items:center; gap:11px;}
+  .mx-imp-ico{width:34px; height:34px; border-radius:10px; background:#fff; border:1px solid rgba(20,20,19,.08); color:#141413; display:flex; align-items:center; justify-content:center; flex:none;}
+  .mx-imp-ico.is-loka{background:#141413; color:#fff; border-color:#141413;}
+  .mx-imp-ico svg{width:16px; height:16px;}
+  .mx-imp-l b{display:block; font-size:.84rem; font-weight:600; color:#141413;}
+  .mx-imp-l > div > span{display:block; font-size:.72rem; color:#74726c; margin-top:1px;}
+  .mx-imp-btn{padding:7px 14px !important; font-size:.76rem !important;}
+  .mx-soon-tag{font-size:.68rem; font-weight:600; color:#8d8b84; background:#ecebe7; padding:3px 9px; border-radius:999px;}
+  .mx-imp-foot{display:flex; justify-content:space-between; align-items:center; gap:10px; margin-top:16px; padding-top:12px; border-top:1px solid rgba(20,20,19,.07); font-size:.71rem; color:#8d8b84;}
+  .mx-imp-foot a{color:#52514d; text-decoration:none; font-weight:500;}
+  .mx-imp-foot a:hover{color:#141413; text-decoration:underline;}
 `;
