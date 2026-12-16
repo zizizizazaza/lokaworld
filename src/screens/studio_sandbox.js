@@ -37,23 +37,38 @@ const ICONS = {
   users: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>',
   user: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>',
   sliders: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>',
+  dice: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="4"/><circle cx="8.5" cy="8.5" r="1" fill="currentColor"/><circle cx="15.5" cy="8.5" r="1" fill="currentColor"/><circle cx="12" cy="12" r="1" fill="currentColor"/><circle cx="8.5" cy="15.5" r="1" fill="currentColor"/><circle cx="15.5" cy="15.5" r="1" fill="currentColor"/></svg>',
+  arrowUpRight: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><line x1="7" y1="17" x2="17" y2="7"/><polyline points="7 7 17 7 17 17"/></svg>',
 };
 const iconSvg = (k) => ICONS[k] || ICONS.globe;
 
 const CUTE_AGENT_AVATAR = `<svg viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
   <rect width="64" height="64" rx="32" fill="#F4EFE6"/>
-  <line x1="32" y1="11" x2="32" y2="18" stroke="#141413" stroke-width="2.6" stroke-linecap="round"/>
-  <circle cx="32" cy="9.5" r="4" fill="#D97757"/>
+  <g class="mx-bot-ant">
+    <line x1="32" y1="11" x2="32" y2="18" stroke="#141413" stroke-width="2.6" stroke-linecap="round"/>
+    <circle cx="32" cy="9.5" r="4" fill="#D97757"/>
+  </g>
   <rect x="13" y="27" width="5" height="11" rx="2.5" fill="#D97757"/>
   <rect x="46" y="27" width="5" height="11" rx="2.5" fill="#D97757"/>
   <rect x="16" y="18" width="32" height="30" rx="13" fill="#FFFFFF" stroke="#141413" stroke-width="2.4"/>
   <rect x="21" y="24" width="22" height="15" rx="7.5" fill="#141413"/>
-  <path d="M25.5 31.5C26.3 29.8 28.2 29.8 29 31.5" stroke="#FFF8F1" stroke-width="2.2" stroke-linecap="round"/>
-  <path d="M35 31.5C35.8 29.8 37.7 29.8 38.5 31.5" stroke="#FFF8F1" stroke-width="2.2" stroke-linecap="round"/>
+  <g class="mx-bot-eyes">
+    <path d="M25.5 31.5C26.3 29.8 28.2 29.8 29 31.5" stroke="#FFF8F1" stroke-width="2.2" stroke-linecap="round"/>
+    <path d="M35 31.5C35.8 29.8 37.7 29.8 38.5 31.5" stroke="#FFF8F1" stroke-width="2.2" stroke-linecap="round"/>
+  </g>
   <circle cx="24" cy="39.5" r="2.2" fill="#F2A68D" opacity="0.85"/>
   <circle cx="40" cy="39.5" r="2.2" fill="#F2A68D" opacity="0.85"/>
   <path d="M29.2 42.5C30.4 43.9 33.6 43.9 34.8 42.5" stroke="#141413" stroke-width="2" stroke-linecap="round"/>
 </svg>`;
+
+const SURPRISE_PROMPTS = [
+  'If I take $12,000 from savings to launch a weekend coffee stand vs. keeping my $95,000 tech job, what happens over 18 months?',
+  'Starting with $8,000 and 12 spare hours a week, compare launching a paid newsletter, startup consulting, or staying put over 12 months.',
+  'If I move from a $3,200/month downtown apartment to work remotely from Lisbon on a $70,000 salary, how do savings and burnout change in 12 months?',
+  'With $15,000 in cash and $85,000 income, compare paying down debt fast, buying S&P 500 index funds, or funding a 6-month sabbatical.',
+  'As a designer earning $110,000/year, compare learning AI product engineering, selling Figma systems, or joining an early startup over 24 months.',
+  'If I drop hourly freelancing for a $2,500/month productized retainer with $3,000 runway, how does monthly income stabilize over 12 months?',
+];
 
 const ENTRY_CARDS = {
   personal: [
@@ -291,6 +306,18 @@ export function mountSandboxHome({ homeEl, shellEl, esc, initialMode = 'personal
   let twinDrawerOpen = false;
   let drawerOpen = false;
   let addingGroup = false;
+  let shouldAnimateEntry = true;
+  let shouldAnimateWb = false;
+  let prevModeForSlide = mode;
+  let surpriseTimer = null;
+  let lastSurpriseIdx = -1;
+
+  function stopSurpriseTyping() {
+    if (surpriseTimer) {
+      clearInterval(surpriseTimer);
+      surpriseTimer = null;
+    }
+  }
   let twinProfile = {
     hasData: true,
     name: 'Ellie’s Twin',
@@ -307,11 +334,13 @@ export function mountSandboxHome({ homeEl, shellEl, esc, initialMode = 'personal
       mode = forcedMode;
       onModeChange && onModeChange(mode);
     }
+    stopSurpriseTyping();
     currentPrompt = promptText.trim();
     if (!currentPrompt) return;
     twinDrawerOpen = false;
     drawerOpen = false;
     addingGroup = false;
+    shouldAnimateWb = true;
     step = 'analyzing';
     render();
 
@@ -479,10 +508,19 @@ export function mountSandboxHome({ homeEl, shellEl, esc, initialMode = 'personal
         </div>
       </div>` : '';
 
+    const animateEntry = shouldAnimateEntry;
+    shouldAnimateEntry = false;
+    const initialSlideClass = prevModeForSlide === 'economic' ? 'is-world' : 'is-life';
+    const targetSlideClass = isPers ? 'is-life' : 'is-world';
+    const shouldSlideThumb = prevModeForSlide !== mode;
+    prevModeForSlide = mode;
+
     homeEl.innerHTML = `
-      <div class="mx-entry">
-        <h1 class="mx-title">What if<span class="mx-q">...?</span></h1>
-        <div class="mx-mode-pills" role="radiogroup" aria-label="Simulation mode">
+      <div class="mx-ambient ${targetSlideClass}" aria-hidden="true"><i></i><b></b></div>
+      <div class="mx-entry${animateEntry ? ' is-entering' : ''}">
+        <h1 class="mx-title">What if<span class="mx-dots" aria-hidden="true"><span class="mx-dot mx-d1">.</span><span class="mx-dot mx-d2">.</span><span class="mx-dot mx-d3">.</span></span><span class="mx-q">?</span></h1>
+        <div class="mx-mode-pills ${initialSlideClass}" role="radiogroup" aria-label="Simulation mode">
+          <span class="mx-mode-thumb" aria-hidden="true"></span>
           <button type="button" role="radio" class="mx-mode-pill${isPers ? ' is-on' : ''}" data-mode="personal" aria-checked="${isPers}">My Life</button>
           <button type="button" role="radio" class="mx-mode-pill${!isPers ? ' is-on' : ''}" data-mode="economic" aria-checked="${!isPers}">The World</button>
         </div>
@@ -491,17 +529,28 @@ export function mountSandboxHome({ homeEl, shellEl, esc, initialMode = 'personal
           <textarea id="mx-input" rows="2" placeholder="${placeholder}">${esc(currentPrompt)}</textarea>
           <div class="mx-comp-bar">
             <div class="mx-comp-left">
-              ${isPers ? `<button type="button" class="mx-twin-chip${twinAttached ? ' is-on' : ''}" id="mx-twin-open">${twinAttached ? '● Loka Twin on' : '+ Use Loka Twin'}</button>` : `<span class="mx-hint">Structured via /api/workflow/analyze-topic</span>`}
+              ${isPers ? `
+                <button type="button" class="mx-twin-chip${twinAttached ? ' is-on' : ''}" id="mx-twin-open">
+                  <span class="mx-chip-bot">${CUTE_AGENT_AVATAR}</span>
+                  <span>${twinAttached ? 'Loka Twin on' : 'Use Loka Twin'}</span>
+                </button>
+                <button type="button" class="mx-surprise-btn" id="mx-surprise" title="Pick a fun personal scenario">
+                  <span class="mx-dice-ico">${iconSvg('dice')}</span>
+                  <span>Surprise me</span>
+                </button>` : `<span class="mx-hint">Structured via /api/workflow/analyze-topic</span>`}
             </div>
-            <button type="button" class="mx-cta" id="mx-enter">Configure Sandbox <span>&rarr;</span></button>
+            <button type="button" class="mx-cta" id="mx-enter">Configure Sandbox <span class="mx-cta-arr">&rarr;</span></button>
           </div>
         </div>
         ${twinDrawer}
 
         <div class="mx-cards">
-          ${deck.map((p) => `
-            <button type="button" class="mx-card" data-preset="${esc(p.prompt)}" data-pmode="${mode}">
-              <span class="mx-card-ico">${iconSvg(p.ico)}</span>
+          ${deck.map((p, idx) => `
+            <button type="button" class="mx-card" data-preset="${esc(p.prompt)}" data-pmode="${mode}" data-ico="${esc(p.ico)}" style="--ci:${idx}">
+              <div class="mx-card-top">
+                <span class="mx-card-ico">${iconSvg(p.ico)}</span>
+                <span class="mx-card-go" aria-hidden="true">${iconSvg('arrowUpRight')}</span>
+              </div>
               <span class="mx-card-title">${esc(p.title)}</span>
             </button>`).join('')}
         </div>
@@ -509,18 +558,67 @@ export function mountSandboxHome({ homeEl, shellEl, esc, initialMode = 'personal
       </div>
       ${authModal}`;
 
+    if (shouldSlideThumb) {
+      const pillsEl = homeEl.querySelector('.mx-mode-pills');
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        if (pillsEl) {
+          pillsEl.classList.remove('is-life', 'is-world');
+          pillsEl.classList.add(targetSlideClass);
+        }
+      }));
+    }
+
     const inp = homeEl.querySelector('#mx-input');
     const go = () => enterWorkbench(inp.value.trim() || deck[0].prompt, mode);
     homeEl.querySelector('#mx-enter').addEventListener('click', go);
+    inp.addEventListener('input', () => {
+      stopSurpriseTyping();
+      currentPrompt = inp.value;
+    });
     inp.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); go(); } });
     homeEl.querySelectorAll('[data-mode]').forEach((b) => b.addEventListener('click', () => {
+      stopSurpriseTyping();
       currentPrompt = inp.value;
-      mode = b.dataset.mode;
+      const nextMode = b.dataset.mode;
+      if (nextMode === mode) return;
+      mode = nextMode;
       twinDrawerOpen = false;
+      shouldAnimateEntry = true;
       onModeChange && onModeChange(mode);
       renderEntry();
     }));
+    homeEl.querySelector('#mx-surprise')?.addEventListener('click', (e) => {
+      const btn = e.currentTarget;
+      const diceEl = btn.querySelector('.mx-dice-ico');
+      if (diceEl) {
+        diceEl.classList.remove('is-spin');
+        void diceEl.offsetWidth;
+        diceEl.classList.add('is-spin');
+      }
+      let nextIdx = Math.floor(Math.random() * SURPRISE_PROMPTS.length);
+      if (SURPRISE_PROMPTS.length > 1 && nextIdx === lastSurpriseIdx) {
+        nextIdx = (nextIdx + 1) % SURPRISE_PROMPTS.length;
+      }
+      lastSurpriseIdx = nextIdx;
+      const words = SURPRISE_PROMPTS[nextIdx].split(' ');
+      stopSurpriseTyping();
+      let cursor = 0;
+      inp.value = '';
+      currentPrompt = '';
+      inp.focus();
+      surpriseTimer = setInterval(() => {
+        cursor = Math.min(words.length, cursor + 2);
+        const partial = words.slice(0, cursor).join(' ');
+        inp.value = partial;
+        currentPrompt = partial;
+        inp.scrollTop = inp.scrollHeight;
+        if (cursor >= words.length) {
+          stopSurpriseTyping();
+        }
+      }, 22);
+    });
     homeEl.querySelector('#mx-twin-open')?.addEventListener('click', () => {
+      stopSurpriseTyping();
       currentPrompt = inp.value;
       if (!twinAuthorized) {
         twinAuthModal = true;
@@ -560,7 +658,14 @@ export function mountSandboxHome({ homeEl, shellEl, esc, initialMode = 'personal
       if (twinAttached) twinDrawerOpen = false;
       renderEntry();
     });
-    homeEl.querySelectorAll('[data-preset]').forEach((b) => b.addEventListener('click', () => enterWorkbench(b.dataset.preset, b.dataset.pmode)));
+    homeEl.querySelectorAll('.mx-card').forEach((card) => {
+      card.addEventListener('pointermove', (e) => {
+        const r = card.getBoundingClientRect();
+        card.style.setProperty('--mx', `${(e.clientX - r.left).toFixed(1)}px`);
+        card.style.setProperty('--my', `${(e.clientY - r.top).toFixed(1)}px`);
+      });
+      card.addEventListener('click', () => enterWorkbench(card.dataset.preset, card.dataset.pmode));
+    });
     homeEl.querySelector('#mx-replay').addEventListener('click', () => onWatchReplay && onWatchReplay());
   }
 
@@ -662,7 +767,9 @@ export function mountSandboxHome({ homeEl, shellEl, esc, initialMode = 'personal
     const paths = [];
     for (let i = 0; i < count; i += 1) {
       const x = (((i + 0.5) / totalCols) * 600).toFixed(1);
-      paths.push(`<path d="M300 0 C300 24 ${x} 22 ${x} 46" fill="none" stroke="#d5d2ca" stroke-width="1.5"/>`);
+      const d = `M300 0 C300 24 ${x} 22 ${x} 46`;
+      paths.push(`<path d="${d}" fill="none" stroke="#d5d2ca" stroke-width="1.5"/>`);
+      paths.push(`<path class="sb2-flow-pulse" d="${d}" fill="none" stroke="#d97757" stroke-opacity="0.58" stroke-width="1.8" stroke-linecap="round" stroke-dasharray="14 88" style="animation-delay:${(i * 0.35).toFixed(2)}s"/>`);
       paths.push(`<circle cx="${x}" cy="46" r="2.6" fill="#d97757"/>`);
     }
     return `<svg class="sb2-fork-svg" viewBox="0 0 600 48" preserveAspectRatio="none" aria-hidden="true">${paths.join('')}</svg>`;
@@ -672,12 +779,16 @@ export function mountSandboxHome({ homeEl, shellEl, esc, initialMode = 'personal
     const up = [];
     for (let i = 0; i < topCount; i += 1) {
       const x = (((i + 0.5) / Math.max(1, topCount)) * 600).toFixed(1);
-      up.push(`<path d="M${x} 0 C${x} 16 300 10 300 22" fill="none" stroke="#dad7cf" stroke-width="1.35"/>`);
+      const d = `M${x} 0 C${x} 16 300 10 300 22`;
+      up.push(`<path d="${d}" fill="none" stroke="#dad7cf" stroke-width="1.35"/>`);
+      up.push(`<path class="sb2-flow-pulse" d="${d}" fill="none" stroke="#d97757" stroke-opacity="0.48" stroke-width="1.6" stroke-linecap="round" stroke-dasharray="14 88" style="animation-delay:${(i * 0.3).toFixed(2)}s"/>`);
     }
     const down = [];
     for (let j = 0; j < bottomCount; j += 1) {
       const x = (((j + 0.5) / Math.max(1, bottomCount)) * 600).toFixed(1);
-      down.push(`<path d="M300 22 C300 34 ${x} 28 ${x} 44" fill="none" stroke="#dad7cf" stroke-width="1.35"/>`);
+      const d = `M300 22 C300 34 ${x} 28 ${x} 44`;
+      down.push(`<path d="${d}" fill="none" stroke="#dad7cf" stroke-width="1.35"/>`);
+      down.push(`<path class="sb2-flow-pulse" d="${d}" fill="none" stroke="#d97757" stroke-opacity="0.48" stroke-width="1.6" stroke-linecap="round" stroke-dasharray="14 88" style="animation-delay:${(0.2 + j * 0.25).toFixed(2)}s"/>`);
       down.push(`<circle cx="${x}" cy="43" r="2.3" fill="#b7b4ac"/>`);
     }
     return `<svg class="sb2-flow-svg" viewBox="0 0 600 46" preserveAspectRatio="none" aria-hidden="true">${up.join('')}${down.join('')}<circle cx="300" cy="22" r="3.2" fill="#d97757"/></svg>`;
@@ -685,6 +796,8 @@ export function mountSandboxHome({ homeEl, shellEl, esc, initialMode = 'personal
 
   function renderPersonalWorkbench() {
     const c = personalCard;
+    const animateWb = shouldAnimateWb;
+    shouldAnimateWb = false;
     const activeEngine = c.template === 'experiment' ? 'experiment'
       : c.template === 'survey' ? 'survey'
         : c.template === 'sandbox' ? 'sandbox' : 'personal';
@@ -705,7 +818,7 @@ export function mountSandboxHome({ homeEl, shellEl, esc, initialMode = 'personal
         </header>
 
         <main class="sb2-stage">
-          <div class="sb2-canvas sb2-canvas-pers">
+          <div class="sb2-canvas sb2-canvas-pers${animateWb ? ' is-entering' : ''}">
             <!-- Protagonist + inline variables -->
             <section class="sb2-protag">
               <div class="sb2-protag-head">
@@ -880,7 +993,12 @@ export function mountSandboxHome({ homeEl, shellEl, esc, initialMode = 'personal
         </div>` : ''}
       ${renderAuthModal()}`;
 
-    homeEl.querySelector('#sb2-back').addEventListener('click', () => { drawerOpen = false; step = 'entry'; render(); });
+    homeEl.querySelector('#sb2-back').addEventListener('click', () => {
+      drawerOpen = false;
+      shouldAnimateEntry = true;
+      step = 'entry';
+      render();
+    });
     homeEl.querySelector('#sb2-twin-switch')?.addEventListener('click', () => {
       if (!twinAttached && !twinAuthorized) {
         twinAuthModal = true;
@@ -984,6 +1102,8 @@ export function mountSandboxHome({ homeEl, shellEl, esc, initialMode = 'personal
   function renderEconomicWorkbench() {
     const t = topicData;
     const cfg = t.config;
+    const animateWb = shouldAnimateWb;
+    shouldAnimateWb = false;
     const scopeParts = ['The World', ...(t.countries.length ? [t.countries.join(' · ')] : []), cfg.time_horizon];
     const bottomSlots = Math.min(4, Math.max(1, t.axes.length));
 
@@ -996,7 +1116,7 @@ export function mountSandboxHome({ homeEl, shellEl, esc, initialMode = 'personal
         </header>
 
         <main class="sb2-stage">
-          <div class="sb2-canvas sb2-canvas-world">
+          <div class="sb2-canvas sb2-canvas-world${animateWb ? ' is-entering' : ''}">
             <!-- Tier 1: Core Institutions -->
             <div class="sb2-tier">
               <div class="sb2-tier-head">
@@ -1140,6 +1260,7 @@ export function mountSandboxHome({ homeEl, shellEl, esc, initialMode = 'personal
     homeEl.querySelector('#sb2-back').addEventListener('click', () => {
       drawerOpen = false;
       addingGroup = false;
+      shouldAnimateEntry = true;
       step = 'entry';
       render();
     });
@@ -1247,6 +1368,7 @@ export function mountSandboxHome({ homeEl, shellEl, esc, initialMode = 'personal
   render();
   return {
     destroy: () => {
+      stopSurpriseTyping();
       document.removeEventListener('keydown', handleEscKey);
       if (shellEl) shellEl.classList.remove('st-collapsed');
     },
@@ -1255,34 +1377,112 @@ export function mountSandboxHome({ homeEl, shellEl, esc, initialMode = 'personal
 
 export const SANDBOX_CSS = `
   .st-home{
+    position:relative;
+    overflow-x:hidden;
     background:#f7f7f5 !important;
     padding:22px 2.5vw 32px !important;
     align-items:stretch !important;
     font-family:'Inter',system-ui,-apple-system,sans-serif !important;
   }
 
-  /* STEP 1: ENTRY */
-  .mx-entry{max-width:760px; width:100%; margin:clamp(40px,10vh,108px) auto 0; display:flex; flex-direction:column; align-items:center; text-align:center;}
-  .mx-title{font-family:'Familjen Grotesk','Inter Tight',sans-serif; font-weight:700; font-size:clamp(3.6rem,6.6vw,5.2rem); line-height:1; letter-spacing:-.045em; color:#141413; margin:0;}
-  .mx-q{display:inline-block; color:#d97757; transform:rotate(-2deg); margin-left:2px;}
+  /* STEP 1: AMBIENT GLOW & ENTRY MOTION */
+  .mx-ambient{position:absolute; inset:0; overflow:hidden; pointer-events:none; z-index:0;}
+  .mx-ambient i, .mx-ambient b{
+    position:absolute; border-radius:50%; filter:blur(72px);
+    will-change:transform, opacity; transition:background .5s ease, opacity .5s ease;
+  }
+  .mx-ambient i{
+    width:min(520px, 55vw); height:min(520px, 55vw); top:-14%; left:14%;
+    background:radial-gradient(circle, rgba(217,119,87,.14) 0%, rgba(217,119,87,0) 72%);
+    animation:mx-orb-a 16s ease-in-out infinite alternate;
+  }
+  .mx-ambient b{
+    width:min(460px, 48vw); height:min(460px, 48vw); top:18%; right:10%;
+    background:radial-gradient(circle, rgba(242,190,152,.16) 0%, rgba(242,190,152,0) 72%);
+    animation:mx-orb-b 20s ease-in-out infinite alternate;
+  }
+  .mx-ambient.is-world i{
+    background:radial-gradient(circle, rgba(132,155,179,.12) 0%, rgba(132,155,179,0) 72%);
+  }
+  .mx-ambient.is-world b{
+    background:radial-gradient(circle, rgba(217,119,87,.07) 0%, rgba(217,119,87,0) 72%);
+  }
+  @keyframes mx-orb-a{from{transform:translate3d(0,0,0) scale(1);} to{transform:translate3d(28px,18px,0) scale(1.06);}}
+  @keyframes mx-orb-b{from{transform:translate3d(0,0,0) scale(1);} to{transform:translate3d(-24px,22px,0) scale(.95);}}
 
-  .mx-mode-pills{display:inline-flex; gap:3px; padding:3px; border-radius:999px; background:rgba(20,20,19,.055); margin-top:22px;}
-  .mx-mode-pill{border:0; background:transparent; padding:7px 17px; border-radius:999px; font:inherit; font-size:.82rem; font-weight:500; color:#6b6a66; cursor:pointer; transition:.15s;}
+  .mx-entry{position:relative; z-index:1; max-width:760px; width:100%; margin:clamp(40px,10vh,108px) auto 0; display:flex; flex-direction:column; align-items:center; text-align:center;}
+  .mx-entry.is-entering .mx-title{animation:mx-rise .42s cubic-bezier(.16,1,.3,1) both;}
+  .mx-entry.is-entering .mx-mode-pills{animation:mx-rise .42s cubic-bezier(.16,1,.3,1) .06s both;}
+  .mx-entry.is-entering .mx-composer{animation:mx-rise .46s cubic-bezier(.16,1,.3,1) .11s both;}
+  .mx-entry.is-entering .mx-card{animation:mx-rise .44s cubic-bezier(.16,1,.3,1) calc(.16s + var(--ci, 0) * .05s) both;}
+  .mx-entry.is-entering .mx-replay{animation:mx-rise .42s cubic-bezier(.16,1,.3,1) .30s both;}
+  @keyframes mx-rise{from{opacity:0; transform:translate3d(0,12px,0);} to{opacity:1; transform:translate3d(0,0,0);}}
+
+  .mx-title{font-family:'Familjen Grotesk','Inter Tight',sans-serif; font-weight:700; font-size:clamp(3.6rem,6.6vw,5.2rem); line-height:1; letter-spacing:-.045em; color:#141413; margin:0; user-select:none;}
+  .mx-dots{display:inline-flex; margin-left:1px; color:#d97757;}
+  .mx-dot{display:inline-block; animation:mx-dot-pulse 3.2s ease-in-out infinite;}
+  .mx-d1{animation-delay:0s;}
+  .mx-d2{animation-delay:.18s;}
+  .mx-d3{animation-delay:.36s;}
+  @keyframes mx-dot-pulse{0%,60%,100%{opacity:1; transform:translateY(0);} 30%{opacity:.45; transform:translateY(-3px);}}
+  .mx-q{display:inline-block; color:#d97757; transform:rotate(-3deg); margin-left:2px; transition:transform .26s cubic-bezier(.16,1,.3,1);}
+  .mx-title:hover .mx-q{transform:rotate(6deg) translateY(-3px);}
+
+  /* SLIDING MODE PILL SWITCH */
+  .mx-mode-pills{
+    position:relative; display:grid; grid-template-columns:1fr 1fr; min-width:214px;
+    padding:3px; border-radius:999px; background:rgba(20,20,19,.06); margin-top:22px;
+  }
+  .mx-mode-thumb{
+    position:absolute; top:3px; bottom:3px; left:3px; width:calc(50% - 3px);
+    border-radius:999px; background:#fff; box-shadow:0 2px 8px rgba(20,20,19,.08);
+    transition:transform .26s cubic-bezier(.16,1,.3,1); z-index:0; pointer-events:none;
+  }
+  .mx-mode-pills.is-world .mx-mode-thumb{transform:translateX(100%);}
+  .mx-mode-pill{position:relative; z-index:1; border:0; background:transparent; padding:7px 18px; border-radius:999px; font:inherit; font-size:.82rem; font-weight:500; color:#6b6a66; cursor:pointer; transition:color .18s;}
   .mx-mode-pill:hover{color:#141413;}
-  .mx-mode-pill.is-on{background:#fff; color:#141413; font-weight:600; box-shadow:0 1px 4px rgba(20,20,19,.08);}
+  .mx-mode-pill.is-on{color:#141413; font-weight:600;}
 
   .mx-composer{width:100%; max-width:680px; margin-top:18px; background:#fff; border:1px solid rgba(20,20,19,.10); border-radius:20px; padding:18px 20px 14px; box-shadow:0 8px 30px rgba(20,20,19,.04); transition:border-color .18s, box-shadow .18s;}
-  .mx-composer:focus-within{border-color:rgba(20,20,19,.28); box-shadow:0 12px 36px rgba(20,20,19,.07);}
+  .mx-composer:focus-within{border-color:rgba(20,20,19,.28); box-shadow:0 14px 38px rgba(20,20,19,.08);}
   .mx-composer textarea{width:100%; border:0; outline:none; resize:none; background:transparent; font:inherit; font-size:.98rem; line-height:1.55; color:#141413;}
   .mx-composer textarea::placeholder{color:#9b9992;}
-  .mx-comp-bar{display:flex; justify-content:space-between; align-items:center; gap:12px; margin-top:10px;}
-  .mx-comp-left{display:flex; align-items:center; gap:8px;}
+  .mx-comp-bar{display:flex; justify-content:space-between; align-items:center; gap:12px; margin-top:10px; flex-wrap:wrap;}
+  .mx-comp-left{display:flex; align-items:center; gap:8px; flex-wrap:wrap;}
   .mx-hint{font-size:.75rem; color:#8d8b84;}
-  .mx-twin-chip{border:1px solid rgba(20,20,19,.10); background:#f7f7f5; color:#52514d; font:inherit; font-size:.76rem; font-weight:500; padding:6px 12px; border-radius:999px; cursor:pointer; transition:.15s;}
-  .mx-twin-chip:hover{color:#141413; border-color:rgba(20,20,19,.28); background:#fff;}
-  .mx-twin-chip.is-on{background:rgba(217,119,87,.12); border-color:rgba(217,119,87,.4); color:#b85636; font-weight:600;}
 
-  .mx-twin-drawer{width:100%; max-width:680px; margin-top:12px; padding:18px 20px; border-radius:22px; background:#fff; border:1px solid rgba(20,20,19,.09); box-shadow:0 16px 40px rgba(20,20,19,.07); text-align:left;}
+  /* CUTE ROBOT BLINK + TWIN CHIP + SURPRISE ME */
+  .mx-bot-eyes{transform-box:fill-box; transform-origin:center; animation:mx-blink 4.6s ease-in-out infinite;}
+  .mx-bot-ant{transform-box:fill-box; transform-origin:bottom center; transition:transform .24s cubic-bezier(.16,1,.3,1);}
+  @keyframes mx-blink{0%,91%,100%{transform:scaleY(1);} 94%{transform:scaleY(.12);} 97%{transform:scaleY(1);}}
+
+  .mx-twin-chip{
+    display:inline-flex; align-items:center; gap:7px;
+    border:1px solid rgba(20,20,19,.10); background:#f7f7f5; color:#52514d;
+    font:inherit; font-size:.76rem; font-weight:500; padding:4px 12px 4px 5px; border-radius:999px;
+    cursor:pointer; transition:border-color .16s, background .16s, color .16s, transform .14s;
+  }
+  .mx-twin-chip:hover{color:#141413; border-color:rgba(20,20,19,.26); background:#fff; transform:translateY(-1px);}
+  .mx-twin-chip:hover .mx-bot-ant, .sb2-twin-btn:hover .mx-bot-ant{transform:rotate(-10deg);}
+  .mx-twin-chip.is-on{background:rgba(217,119,87,.12); border-color:rgba(217,119,87,.42); color:#b85636; font-weight:600; box-shadow:0 0 0 3px rgba(217,119,87,.08);}
+  .mx-chip-bot{width:20px; height:20px; border-radius:50%; overflow:hidden; display:flex; align-items:center; justify-content:center; flex:none;}
+  .mx-chip-bot svg{width:100%; height:100%; display:block;}
+
+  .mx-surprise-btn{
+    display:inline-flex; align-items:center; gap:6px;
+    border:1px solid rgba(20,20,19,.09); background:#fff; color:#6b6a66;
+    font:inherit; font-size:.75rem; font-weight:500; padding:5px 11px; border-radius:999px;
+    cursor:pointer; transition:border-color .15s, color .15s, background .15s, transform .14s;
+  }
+  .mx-surprise-btn:hover{border-color:rgba(217,119,87,.45); color:#141413; background:#fffaf8; transform:translateY(-1px);}
+  .mx-surprise-btn:active{transform:scale(.97);}
+  .mx-dice-ico{width:14px; height:14px; display:inline-flex; color:#d97757;}
+  .mx-dice-ico svg{width:14px; height:14px;}
+  .mx-dice-ico.is-spin{animation:mx-dice-roll .42s cubic-bezier(.16,1,.3,1);}
+  @keyframes mx-dice-roll{from{transform:rotate(0deg) scale(.9);} 50%{transform:rotate(190deg) scale(1.12);} to{transform:rotate(360deg) scale(1);}}
+
+  .mx-twin-drawer{width:100%; max-width:680px; margin-top:12px; padding:18px 20px; border-radius:22px; background:#fff; border:1px solid rgba(20,20,19,.09); box-shadow:0 16px 40px rgba(20,20,19,.07); text-align:left; animation:mx-pop .24s cubic-bezier(.16,1,.3,1) both;}
+  @keyframes mx-pop{from{opacity:0; transform:translate3d(0,8px,0) scale(.985);} to{opacity:1; transform:translate3d(0,0,0) scale(1);}}
   .mx-tc-head{display:flex; justify-content:space-between; align-items:flex-start; gap:12px;}
   .mx-tc-who{display:flex; align-items:center; gap:12px;}
   .mx-tc-ava{width:46px; height:46px; border-radius:50%; overflow:hidden; border:1px solid rgba(20,20,19,.08); box-shadow:0 4px 12px rgba(217,119,87,.16); flex:none;}
@@ -1293,7 +1493,7 @@ export const SANDBOX_CSS = `
   .mx-tc-status.is-ready{background:#ecfdf5; color:#047857;}
   .mx-tc-status i{width:6px; height:6px; border-radius:50%; background:currentColor; display:inline-block;}
   .mx-tc-sub{display:block; font-size:.76rem; color:#74726c; margin-top:3px;}
-  .mx-td-x{border:0; background:#f7f7f5; color:#74726c; width:28px; height:28px; border-radius:50%; font-size:1rem; cursor:pointer; display:flex; align-items:center; justify-content:center;}
+  .mx-td-x{border:0; background:#f7f7f5; color:#74726c; width:28px; height:28px; border-radius:50%; font-size:1rem; cursor:pointer; display:flex; align-items:center; justify-content:center; transition:.15s;}
   .mx-td-x:hover{background:#ecebe7; color:#141413;}
   .mx-tc-stats{display:grid; grid-template-columns:repeat(3,1fr); gap:10px; margin-top:16px;}
   .mx-tc-stat{padding:12px 14px; border-radius:14px; background:#f7f7f5;}
@@ -1311,21 +1511,46 @@ export const SANDBOX_CSS = `
   .mx-tc-link:hover{color:#141413; text-decoration:underline;}
   .mx-tc-disc{border:0; background:transparent; padding:0; font:inherit; font-size:.72rem; color:#9b9992; cursor:pointer;}
   .mx-tc-disc:hover{color:#b85636; text-decoration:underline;}
-  .mx-tc-cta{border:0; background:#141413; color:#fff; font:inherit; font-size:.78rem; font-weight:600; padding:8px 16px; border-radius:999px; cursor:pointer;}
+  .mx-tc-cta{border:0; background:#141413; color:#fff; font:inherit; font-size:.78rem; font-weight:600; padding:8px 16px; border-radius:999px; cursor:pointer; transition:.15s;}
   .mx-tc-cta.is-on{background:#d97757;}
 
-  .mx-cta{border:0; background:#141413; color:#fff; font:inherit; font-size:.82rem; font-weight:500; padding:9px 17px; border-radius:999px; cursor:pointer; transition:background .15s, transform .15s;}
+  .mx-cta{border:0; background:#141413; color:#fff; font:inherit; font-size:.82rem; font-weight:500; padding:9px 17px; border-radius:999px; cursor:pointer; transition:background .15s, transform .15s cubic-bezier(.16,1,.3,1); display:inline-flex; align-items:center; gap:6px;}
   .mx-cta:hover{background:#2a2927; transform:translateY(-1px);}
+  .mx-cta:active{transform:scale(.98);}
   .mx-cta:disabled{opacity:.55; cursor:wait; transform:none;}
+  .mx-cta-arr{display:inline-block; transition:transform .18s cubic-bezier(.16,1,.3,1);}
+  .mx-cta:hover .mx-cta-arr{transform:translateX(3px);}
 
+  /* INTERACTIVE CARDS WITH WARM CURSOR SPOTLIGHT */
   .mx-cards{width:100%; max-width:740px; display:grid; grid-template-columns:repeat(3,1fr); gap:12px; margin-top:22px;}
-  .mx-card{display:flex; flex-direction:column; align-items:flex-start; justify-content:space-between; gap:16px; min-height:124px; padding:16px 18px 18px; border-radius:16px; border:1px solid rgba(20,20,19,.08); background:#fff; text-align:left; cursor:pointer; transition:transform .18s cubic-bezier(.16,1,.3,1), border-color .18s, box-shadow .18s;}
-  .mx-card:hover{transform:translateY(-2px); border-color:rgba(20,20,19,.22); box-shadow:0 12px 26px rgba(20,20,19,.05);}
-  .mx-card-ico{width:32px; height:32px; border-radius:9px; background:#f7f7f5; color:#141413; display:flex; align-items:center; justify-content:center; border:1px solid rgba(20,20,19,.06);}
-  .mx-card-ico svg{width:16px; height:16px;}
+  .mx-card{
+    position:relative; overflow:hidden;
+    display:flex; flex-direction:column; align-items:flex-start; justify-content:space-between;
+    gap:16px; min-height:124px; padding:16px 18px 18px; border-radius:16px;
+    border:1px solid rgba(20,20,19,.08); background:#fff; text-align:left; cursor:pointer;
+    transition:transform .22s cubic-bezier(.16,1,.3,1), border-color .2s, box-shadow .22s;
+  }
+  .mx-card::before{
+    content:''; position:absolute; inset:0; pointer-events:none; opacity:0; transition:opacity .25s ease;
+    background:radial-gradient(220px circle at var(--mx, 50%) var(--my, 50%), rgba(217,119,87,.12), transparent 72%);
+  }
+  .mx-card:hover::before{opacity:1;}
+  .mx-card:hover{transform:translateY(-3px); border-color:rgba(217,119,87,.35); box-shadow:0 14px 30px rgba(20,20,19,.06);}
+  .mx-card:active{transform:translateY(-1px) scale(.99);}
+  .mx-card-top{position:relative; z-index:1; width:100%; display:flex; align-items:center; justify-content:space-between;}
+  .mx-card-ico{width:32px; height:32px; border-radius:9px; background:#f7f7f5; color:#141413; display:flex; align-items:center; justify-content:center; border:1px solid rgba(20,20,19,.06); transition:background .18s, color .18s, border-color .18s, transform .22s cubic-bezier(.16,1,.3,1);}
+  .mx-card-ico svg{width:16px; height:16px; transition:transform .24s cubic-bezier(.16,1,.3,1);}
   .mx-card:hover .mx-card-ico{background:#141413; color:#fff; border-color:#141413;}
-  .mx-card-title{font-family:'Familjen Grotesk','Inter',sans-serif; font-size:1.02rem; font-weight:600; line-height:1.28; color:#141413; letter-spacing:-.015em;}
-  .mx-replay{margin-top:22px; border:0; background:transparent; color:#74726c; font:inherit; font-size:.8rem; font-weight:500; cursor:pointer; padding:6px 12px; border-radius:999px; transition:.15s;}
+  .mx-card[data-ico="rocket"]:hover .mx-card-ico svg{transform:translate(1.5px,-1.5px) rotate(-6deg);}
+  .mx-card[data-ico="zap"]:hover .mx-card-ico svg{transform:scale(1.12);}
+  .mx-card[data-ico="cpu"]:hover .mx-card-ico svg{transform:rotate(12deg);}
+  .mx-card[data-ico="car"]:hover .mx-card-ico svg{transform:translateX(2px);}
+  .mx-card-go{width:22px; height:22px; border-radius:999px; color:#d97757; display:flex; align-items:center; justify-content:center; opacity:0; transform:translate(-4px,4px); transition:opacity .2s, transform .22s cubic-bezier(.16,1,.3,1);}
+  .mx-card-go svg{width:14px; height:14px;}
+  .mx-card:hover .mx-card-go{opacity:1; transform:translate(0,0);}
+  .mx-card-title{position:relative; z-index:1; font-family:'Familjen Grotesk','Inter',sans-serif; font-size:1.02rem; font-weight:600; line-height:1.28; color:#141413; letter-spacing:-.015em;}
+
+  .mx-replay{margin-top:22px; border:0; background:transparent; color:#74726c; font:inherit; font-size:.8rem; font-weight:500; cursor:pointer; padding:6px 12px; border-radius:999px; transition:.16s;}
   .mx-replay:hover{color:#141413; background:rgba(20,20,19,.05);}
 
   /* LOADING */
@@ -1403,6 +1628,13 @@ export const SANDBOX_CSS = `
   /* FORK SVG & BRANCH CARDS */
   .sb2-fork-wrap{height:48px; width:100%; display:block;}
   .sb2-fork-svg{width:100%; height:100%; display:block;}
+  .sb2-flow-pulse{animation:sb2-dash 2.8s linear infinite;}
+  @keyframes sb2-dash{from{stroke-dashoffset:0;} to{stroke-dashoffset:-102;}}
+
+  .sb2-canvas.is-entering .sb2-protag,
+  .sb2-canvas.is-entering .sb2-tier:first-child{animation:mx-rise .38s cubic-bezier(.16,1,.3,1) both;}
+  .sb2-canvas.is-entering .sb2-paths,
+  .sb2-canvas.is-entering .sb2-tier:last-child{animation:mx-rise .42s cubic-bezier(.16,1,.3,1) .08s both;}
 
   .sb2-paths{display:grid; grid-template-columns:repeat(var(--cols, 3), minmax(0, 1fr)); gap:12px; align-items:stretch;}
   .sb2-path-card{
@@ -1517,13 +1749,17 @@ export const SANDBOX_CSS = `
   .sb2-drawer-scrim{
     position:fixed; inset:0; background:rgba(20,20,19,.24); backdrop-filter:blur(3px);
     display:flex; justify-content:flex-end; z-index:960;
+    animation:sb2-fade .2s ease both;
   }
   .sb2-drawer{
     width:min(368px, 92vw); height:100%; background:#fff;
     border-left:1px solid rgba(20,20,19,.08);
     box-shadow:-16px 0 44px rgba(20,20,19,.12);
     display:flex; flex-direction:column;
+    animation:sb2-slide-in .26s cubic-bezier(.16,1,.3,1) both;
   }
+  @keyframes sb2-fade{from{opacity:0;} to{opacity:1;}}
+  @keyframes sb2-slide-in{from{opacity:0; transform:translate3d(24px,0,0);} to{opacity:1; transform:translate3d(0,0,0);}}
   .sb2-dr-head{
     display:flex; justify-content:space-between; align-items:flex-start; gap:12px;
     padding:20px 22px 16px; border-bottom:1px solid rgba(20,20,19,.07);
@@ -1584,8 +1820,8 @@ export const SANDBOX_CSS = `
   .sb2-dr-foot{padding:12px 22px; border-top:1px solid rgba(20,20,19,.07); font-size:.69rem; color:#9b9992; text-align:center;}
 
   /* MODAL */
-  .mx-modal-scrim{position:fixed; inset:0; background:rgba(20,20,19,.38); backdrop-filter:blur(6px); display:flex; align-items:center; justify-content:center; padding:20px; z-index:999;}
-  .mx-modal{width:100%; max-width:410px; background:#fff; border:1px solid rgba(20,20,19,.08); border-radius:20px; padding:20px 22px 18px; box-shadow:0 24px 64px rgba(20,20,19,.18); text-align:left;}
+  .mx-modal-scrim{position:fixed; inset:0; background:rgba(20,20,19,.38); backdrop-filter:blur(6px); display:flex; align-items:center; justify-content:center; padding:20px; z-index:999; animation:sb2-fade .18s ease both;}
+  .mx-modal{width:100%; max-width:410px; background:#fff; border:1px solid rgba(20,20,19,.08); border-radius:20px; padding:20px 22px 18px; box-shadow:0 24px 64px rgba(20,20,19,.18); text-align:left; animation:mx-pop .22s cubic-bezier(.16,1,.3,1) both;}
   .mx-imp-head{display:flex; justify-content:space-between; align-items:flex-start; gap:12px; margin-bottom:16px;}
   .mx-imp-head h3{margin:0; font-family:'Familjen Grotesk','Inter',sans-serif; font-size:1.25rem; font-weight:700; color:#141413; letter-spacing:-.02em;}
   .mx-imp-head p{margin:3px 0 0; font-size:.78rem; color:#74726c;}
@@ -1613,5 +1849,12 @@ export const SANDBOX_CSS = `
     .sb2-paths{grid-template-columns:1fr;}
     .sb2-dock{flex-wrap:wrap; border-radius:20px; padding:10px 12px;}
     .mx-cards, .mx-tc-stats{grid-template-columns:1fr;}
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .st-home *, .st-home *::before, .st-home *::after {
+      animation-duration:0.01ms !important;
+      animation-iteration-count:1 !important;
+      transition-duration:0.01ms !important;
+    }
   }
 `;
