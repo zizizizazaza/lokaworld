@@ -2283,6 +2283,8 @@ export function createStudio(onExit, onProfile) {
     sandboxHandle = mountSandboxHome({
       homeEl,
       esc: _esc,
+      initialMode: state.simKind,
+      onModeChange: (m) => setSimKind(m),
       onWatchReplay: () => playDemo(HOME_DEMO),
       onRunRealBackend: async (promptText) => {
         if (!requireLogin()) return;
