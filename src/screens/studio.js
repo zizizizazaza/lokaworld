@@ -2288,10 +2288,86 @@ export function createStudio(onExit, onProfile) {
       initialMode: state.simKind,
       onModeChange: (m) => setSimKind(m),
       onWatchReplay: () => playDemo(HOME_DEMO),
-      onRunRealBackend: async (promptText) => {
+      onRunRealBackend: async (promptText, payload) => {
         if (!requireLogin()) return;
         if (!await requireInvite()) return;
         if (!await requireNoActiveRun()) return;
+        if (!payload) {
+          beginFromScenario(promptText);
+          return;
+        }
+        goWork();
+        start();
+        askSlot.innerHTML = '';
+        thread.innerHTML = '';
+        input.value = '';
+        input.style.height = 'auto';
+        state.scenario = promptText;
+        bubble('user', _esc(promptText));
+
+        if (payload.simKind === 'personal' && payload.personalCard) {
+          setSimKind('personal');
+          const card = normalizeCard(payload.personalCard);
+          if (payload.twinAttached && payload.twinProfile) {
+            const tp = payload.twinProfile;
+            card.summary = `${card.summary || promptText}\n[Loka Twin: ${tp.name} · fit ${tp.dataFit}% · similarity ${tp.similarity}% · ${tp.entries} entries]`;
+          }
+          state.personal = card;
+          if (!card.options || card.options.filter((o) => (o.label || '').trim()).length < 2) {
+            beginFromScenario(promptText);
+            return;
+          }
+          bubble('sys', '✓ Configuration confirmed in sandbox — starting your multi-agent simulation.');
+          runSimulation();
+          return;
+        }
+
+        if (payload.simKind === 'economic' && payload.topicData) {
+          setSimKind('economic');
+          const td = payload.topicData;
+          const cfg = td.config || {};
+          state._analysis = {
+            angle: td.angle || 'market',
+            summary: td.summary || promptText,
+            marginals: td.marginals || {},
+            countries: Array.isArray(td.countries) ? td.countries : [],
+            time_horizon: cfg.time_horizon || td.time_horizon || state.config.horizon,
+          };
+          state.decisionCore = (td.structure || []).map((org, i) => ({
+            id: `o${i + 1}`,
+            name: org.name || '',
+            role: org.role || org.mandate || '',
+            units: Array.isArray(org.units) ? org.units.slice() : (Array.isArray(org.children) ? org.children.slice() : []),
+          }));
+          state._orgSeq = state.decisionCore.length;
+          const owners = Array.isArray(td.axis_owners) ? td.axis_owners : [];
+          const findOrgId = (ownerName) => {
+            const t = String(ownerName || '').trim().toLowerCase();
+            if (!t) return null;
+            const hit = state.decisionCore.find((c) => (c.name || '').trim().toLowerCase() === t);
+            return hit ? hit.id : null;
+          };
+          state.axes = (td.axes || []).map((ax, i) => ({
+            short: String(ax || '').trim().slice(0, 40),
+            desc: String(ax || '').trim(),
+            eg: '',
+            by: findOrgId(owners[i]),
+          }));
+          state._structEdited = true;
+          state.config = {
+            ...state.config,
+            horizon: cfg.time_horizon || state.config.horizon,
+            mode: cfg.mode || state.config.mode,
+            models: Array.isArray(cfg.models) && cfg.models.length ? cfg.models.slice() : state.config.models,
+            agents: cfg.agents || state.config.agents,
+            rounds: cfg.rounds || state.config.rounds,
+          };
+          state.ready = true;
+          bubble('sys', '✓ Core institutions, stakeholder groups & engine config confirmed — starting simulation.');
+          runSimulation();
+          return;
+        }
+
         beginFromScenario(promptText);
       },
     });
