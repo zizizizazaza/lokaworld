@@ -22,7 +22,68 @@
  * and labels the top badge "SCHEMA PREVIEW" instead of faking a live run.
  */
 
+import gsap from 'gsap';
 import { analyzePersonal, analyzeTopic } from '../lib/workflow_client.js';
+
+const LIQUID_SVG_DEFS = `<svg class="lg-svg-defs" width="0" height="0" aria-hidden="true" focusable="false">
+  <defs>
+    <filter id="lg-goo" x="-25%" y="-50%" width="150%" height="200%">
+      <feGaussianBlur in="SourceGraphic" stdDeviation="5.5" result="blur"/>
+      <feColorMatrix in="blur" mode="matrix" values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 21 -9" result="goo"/>
+      <feComposite in="SourceGraphic" in2="goo" operator="atop"/>
+    </filter>
+  </defs>
+</svg>`;
+
+function prefersReducedMotion() {
+  return typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+
+function renderMergeButton(id, label, extraClass = '') {
+  return `
+    <button type="button" class="lg-merge-btn${extraClass ? ` ${extraClass}` : ''}" id="${id}">
+      <span class="lg-goo-layer" aria-hidden="true">
+        <span class="lg-goo-pill"></span>
+        <span class="lg-goo-drop"></span>
+      </span>
+      <span class="lg-merge-fg">
+        <span class="lg-merge-lbl">${label}</span>
+        <span class="lg-merge-arr">&rarr;</span>
+      </span>
+    </button>`;
+}
+
+function bindMergeButton(btnEl) {
+  if (!btnEl) return;
+  const pill = btnEl.querySelector('.lg-goo-pill');
+  const drop = btnEl.querySelector('.lg-goo-drop');
+  const arr = btnEl.querySelector('.lg-merge-arr');
+  if (!pill || !drop || !arr) return;
+
+  btnEl.addEventListener('pointerenter', () => {
+    if (prefersReducedMotion()) return;
+    gsap.killTweensOf([pill, drop, arr]);
+    gsap.to(drop, { x: -10, duration: 0.34, ease: 'power3.out' });
+    gsap.to(arr, { x: -6, scale: 1.08, duration: 0.34, ease: 'power3.out' });
+    gsap.to(pill, { scaleX: 1.025, duration: 0.34, ease: 'power3.out' });
+  });
+  btnEl.addEventListener('pointerleave', () => {
+    if (prefersReducedMotion()) return;
+    gsap.killTweensOf([pill, drop, arr]);
+    gsap.to([drop, arr], { x: 0, scale: 1, duration: 0.38, ease: 'power3.out' });
+    gsap.to(pill, { scaleX: 1, duration: 0.38, ease: 'power3.out' });
+  });
+  btnEl.addEventListener('pointerdown', () => {
+    if (prefersReducedMotion()) return;
+    gsap.to(btnEl, { scale: 0.97, duration: 0.12, ease: 'power2.out' });
+  });
+  const resetPress = () => {
+    if (prefersReducedMotion()) return;
+    gsap.to(btnEl, { scale: 1, duration: 0.24, ease: 'power3.out' });
+  };
+  btnEl.addEventListener('pointerup', resetPress);
+  btnEl.addEventListener('pointercancel', resetPress);
+}
 
 const ICONS = {
   rocket: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09z"/><path d="M12 15l-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2z"/><path d="M9 12H4s.55-3.03 2-4c1.62-1.08 5 0 5 0"/><path d="M12 15v5s3.03-.55 4-2c1.08-1.62 0-5 0-5"/></svg>',
@@ -510,16 +571,17 @@ export function mountSandboxHome({ homeEl, shellEl, esc, initialMode = 'personal
 
     const animateEntry = shouldAnimateEntry;
     shouldAnimateEntry = false;
-    const initialSlideClass = prevModeForSlide === 'economic' ? 'is-world' : 'is-life';
+    const prevWasWorld = prevModeForSlide === 'economic';
     const targetSlideClass = isPers ? 'is-life' : 'is-world';
     const shouldSlideThumb = prevModeForSlide !== mode;
     prevModeForSlide = mode;
 
     homeEl.innerHTML = `
-      <div class="mx-ambient ${targetSlideClass}" aria-hidden="true"><i></i><b></b></div>
+      ${LIQUID_SVG_DEFS}
+      <div class="mx-ambient ${targetSlideClass}" aria-hidden="true"><i></i><b></b><em></em></div>
       <div class="mx-entry${animateEntry ? ' is-entering' : ''}">
         <h1 class="mx-title">What if<span class="mx-dots" aria-hidden="true"><span class="mx-dot mx-d1">.</span><span class="mx-dot mx-d2">.</span><span class="mx-dot mx-d3">.</span></span><span class="mx-q">?</span></h1>
-        <div class="mx-mode-pills ${initialSlideClass}" role="radiogroup" aria-label="Simulation mode">
+        <div class="mx-mode-pills lg-tabs ${targetSlideClass}" role="radiogroup" aria-label="Simulation mode">
           <span class="mx-mode-thumb" aria-hidden="true"></span>
           <button type="button" role="radio" class="mx-mode-pill${isPers ? ' is-on' : ''}" data-mode="personal" aria-checked="${isPers}">My Life</button>
           <button type="button" role="radio" class="mx-mode-pill${!isPers ? ' is-on' : ''}" data-mode="economic" aria-checked="${!isPers}">The World</button>
@@ -539,7 +601,7 @@ export function mountSandboxHome({ homeEl, shellEl, esc, initialMode = 'personal
                   <span>Surprise me</span>
                 </button>` : `<span class="mx-hint">Structured via /api/workflow/analyze-topic</span>`}
             </div>
-            <button type="button" class="mx-cta" id="mx-enter">Configure Sandbox <span class="mx-cta-arr">&rarr;</span></button>
+            ${renderMergeButton('mx-enter', 'Configure Sandbox')}
           </div>
         </div>
         ${twinDrawer}
@@ -558,19 +620,29 @@ export function mountSandboxHome({ homeEl, shellEl, esc, initialMode = 'personal
       </div>
       ${authModal}`;
 
-    if (shouldSlideThumb) {
-      const pillsEl = homeEl.querySelector('.mx-mode-pills');
-      requestAnimationFrame(() => requestAnimationFrame(() => {
-        if (pillsEl) {
-          pillsEl.classList.remove('is-life', 'is-world');
-          pillsEl.classList.add(targetSlideClass);
-        }
-      }));
+    const thumbEl = homeEl.querySelector('.mx-mode-thumb');
+    if (thumbEl) {
+      const targetX = isPers ? 0 : 100;
+      if (shouldSlideThumb && !prefersReducedMotion()) {
+        const startX = prevWasWorld ? 100 : 0;
+        gsap.set(thumbEl, { xPercent: startX, scaleX: 1, scaleY: 1 });
+        gsap.to(thumbEl, { xPercent: targetX, duration: 0.36, ease: 'power3.out' });
+        gsap.to(thumbEl, {
+          keyframes: [
+            { scaleX: 1.15, scaleY: 0.90, duration: 0.14, ease: 'power2.out' },
+            { scaleX: 1, scaleY: 1, duration: 0.24, ease: 'power3.out' },
+          ],
+        });
+      } else {
+        gsap.set(thumbEl, { xPercent: targetX, scaleX: 1, scaleY: 1 });
+      }
     }
 
     const inp = homeEl.querySelector('#mx-input');
     const go = () => enterWorkbench(inp.value.trim() || deck[0].prompt, mode);
-    homeEl.querySelector('#mx-enter').addEventListener('click', go);
+    const enterBtn = homeEl.querySelector('#mx-enter');
+    bindMergeButton(enterBtn);
+    enterBtn.addEventListener('click', go);
     inp.addEventListener('input', () => {
       stopSurpriseTyping();
       currentPrompt = inp.value;
@@ -810,6 +882,7 @@ export function mountSandboxHome({ homeEl, shellEl, esc, initialMode = 'personal
       : `${c.sim.agents} agents · ${c.sim.rounds} rounds`;
 
     homeEl.innerHTML = `
+      ${LIQUID_SVG_DEFS}
       <div class="sb2-shell">
         <header class="sb2-top">
           <button type="button" class="mx-back" id="sb2-back">&larr; What if...?</button>
@@ -886,7 +959,7 @@ export function mountSandboxHome({ homeEl, shellEl, esc, initialMode = 'personal
               ${iconSvg('sliders')}
               <span>Customize</span>
             </button>
-            <button type="button" class="mx-cta sb2-run" id="sb2-run">Run Simulation &rarr;</button>
+            ${renderMergeButton('sb2-run', 'Run Simulation', 'is-sm')}
           </div>
         </main>
       </div>
@@ -1094,7 +1167,9 @@ export function mountSandboxHome({ homeEl, shellEl, esc, initialMode = 'personal
       }
     }));
 
-    homeEl.querySelector('#sb2-run').addEventListener('click', () => {
+    const runBtn = homeEl.querySelector('#sb2-run');
+    bindMergeButton(runBtn);
+    runBtn.addEventListener('click', () => {
       onRunRealBackend && onRunRealBackend(currentPrompt, { simKind: 'personal', personalCard: c, twinAttached, twinProfile });
     });
   }
@@ -1108,6 +1183,7 @@ export function mountSandboxHome({ homeEl, shellEl, esc, initialMode = 'personal
     const bottomSlots = Math.min(4, Math.max(1, t.axes.length));
 
     homeEl.innerHTML = `
+      ${LIQUID_SVG_DEFS}
       <div class="sb2-shell">
         <header class="sb2-top">
           <button type="button" class="mx-back" id="sb2-back">&larr; What if...?</button>
@@ -1180,7 +1256,7 @@ export function mountSandboxHome({ homeEl, shellEl, esc, initialMode = 'personal
               ${iconSvg('sliders')}
               <span>Customize</span>
             </button>
-            <button type="button" class="mx-cta sb2-run" id="sb2-run">Run Simulation &rarr;</button>
+            ${renderMergeButton('sb2-run', 'Run Simulation', 'is-sm')}
           </div>
         </main>
       </div>
@@ -1341,7 +1417,9 @@ export function mountSandboxHome({ homeEl, shellEl, esc, initialMode = 'personal
       if (metaEl) metaEl.textContent = `${cfg.agents} agents · ${cfg.rounds} rounds · ${cfg.time_horizon}`;
     }));
 
-    homeEl.querySelector('#sb2-run').addEventListener('click', () => {
+    const runBtn = homeEl.querySelector('#sb2-run');
+    bindMergeButton(runBtn);
+    runBtn.addEventListener('click', () => {
       onRunRealBackend && onRunRealBackend(currentPrompt, { simKind: 'economic', topicData: t });
     });
   }
@@ -1385,28 +1463,41 @@ export const SANDBOX_CSS = `
     font-family:'Inter',system-ui,-apple-system,sans-serif !important;
   }
 
-  /* STEP 1: AMBIENT GLOW & ENTRY MOTION */
-  .mx-ambient{position:absolute; inset:0; overflow:hidden; pointer-events:none; z-index:0;}
-  .mx-ambient i, .mx-ambient b{
-    position:absolute; border-radius:50%; filter:blur(72px);
-    will-change:transform, opacity; transition:background .5s ease, opacity .5s ease;
+  /* STEP 1: LIQUID GLASS AMBIENT GLOW & ENTRY MOTION */
+  .lg-svg-defs{position:absolute; width:0; height:0; pointer-events:none; overflow:hidden;}
+
+  .mx-ambient{
+    position:absolute; inset:0; overflow:hidden; pointer-events:none; z-index:0;
+    background-image:radial-gradient(rgba(20,20,19,.045) 1px, transparent 1px);
+    background-size:26px 26px;
+  }
+  .mx-ambient i, .mx-ambient b, .mx-ambient em{
+    position:absolute; border-radius:50%; filter:blur(76px);
+    will-change:transform, opacity; transition:background .55s ease, opacity .55s ease;
   }
   .mx-ambient i{
-    width:min(520px, 55vw); height:min(520px, 55vw); top:-14%; left:14%;
-    background:radial-gradient(circle, rgba(217,119,87,.14) 0%, rgba(217,119,87,0) 72%);
+    width:min(540px, 56vw); height:min(540px, 56vw); top:-16%; left:10%;
+    background:radial-gradient(circle, rgba(217,119,87,.20) 0%, rgba(217,119,87,0) 70%);
     animation:mx-orb-a 16s ease-in-out infinite alternate;
   }
   .mx-ambient b{
-    width:min(460px, 48vw); height:min(460px, 48vw); top:18%; right:10%;
-    background:radial-gradient(circle, rgba(242,190,152,.16) 0%, rgba(242,190,152,0) 72%);
+    width:min(480px, 50vw); height:min(480px, 50vw); top:14%; right:8%;
+    background:radial-gradient(circle, rgba(242,190,152,.22) 0%, rgba(242,190,152,0) 70%);
     animation:mx-orb-b 20s ease-in-out infinite alternate;
   }
+  .mx-ambient em{
+    font-style:normal;
+    width:min(380px, 42vw); height:min(380px, 42vw); bottom:2%; left:34%;
+    background:radial-gradient(circle, rgba(247,214,174,.20) 0%, rgba(247,214,174,0) 72%);
+    animation:mx-orb-a 24s ease-in-out infinite alternate-reverse;
+  }
   .mx-ambient.is-world i{
-    background:radial-gradient(circle, rgba(132,155,179,.12) 0%, rgba(132,155,179,0) 72%);
+    background:radial-gradient(circle, rgba(132,155,179,.16) 0%, rgba(132,155,179,0) 72%);
   }
   .mx-ambient.is-world b{
-    background:radial-gradient(circle, rgba(217,119,87,.07) 0%, rgba(217,119,87,0) 72%);
+    background:radial-gradient(circle, rgba(217,119,87,.09) 0%, rgba(217,119,87,0) 72%);
   }
+  .mx-ambient.is-world em{opacity:.45;}
   @keyframes mx-orb-a{from{transform:translate3d(0,0,0) scale(1);} to{transform:translate3d(28px,18px,0) scale(1.06);}}
   @keyframes mx-orb-b{from{transform:translate3d(0,0,0) scale(1);} to{transform:translate3d(-24px,22px,0) scale(.95);}}
 
@@ -1428,60 +1519,96 @@ export const SANDBOX_CSS = `
   .mx-q{display:inline-block; color:#d97757; transform:rotate(-3deg); margin-left:2px; transition:transform .26s cubic-bezier(.16,1,.3,1);}
   .mx-title:hover .mx-q{transform:rotate(6deg) translateY(-3px);}
 
-  /* SLIDING MODE PILL SWITCH */
+  /* LIQUID GLASS LENS TABS */
   .mx-mode-pills{
-    position:relative; display:grid; grid-template-columns:1fr 1fr; min-width:214px;
-    padding:3px; border-radius:999px; background:rgba(20,20,19,.06); margin-top:22px;
+    position:relative; display:grid; grid-template-columns:1fr 1fr; min-width:218px;
+    padding:4px; border-radius:999px; margin-top:22px;
+    background:rgba(255,255,255,.46);
+    backdrop-filter:blur(18px) saturate(180%); -webkit-backdrop-filter:blur(18px) saturate(180%);
+    border:1px solid rgba(255,255,255,.72);
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.85), inset 0 -1px 2px rgba(20,20,19,.04), 0 4px 16px rgba(20,20,19,.05);
   }
   .mx-mode-thumb{
-    position:absolute; top:3px; bottom:3px; left:3px; width:calc(50% - 3px);
-    border-radius:999px; background:#fff; box-shadow:0 2px 8px rgba(20,20,19,.08);
-    transition:transform .26s cubic-bezier(.16,1,.3,1); z-index:0; pointer-events:none;
+    position:absolute; top:4px; bottom:4px; left:4px; width:calc(50% - 4px);
+    border-radius:999px; z-index:0; pointer-events:none; will-change:transform;
+    background:linear-gradient(180deg, rgba(255,255,255,.95) 0%, rgba(255,255,255,.74) 100%);
+    border:1px solid rgba(255,255,255,.9);
+    box-shadow:inset 0 1px 1px rgba(255,255,255,1), 0 3px 12px rgba(20,20,19,.09);
   }
-  .mx-mode-pills.is-world .mx-mode-thumb{transform:translateX(100%);}
+  .mx-mode-thumb::after{
+    content:''; position:absolute; left:12%; right:12%; top:2px; height:42%; border-radius:999px;
+    background:linear-gradient(180deg, rgba(255,255,255,.95), rgba(255,255,255,0));
+    pointer-events:none;
+  }
   .mx-mode-pill{position:relative; z-index:1; border:0; background:transparent; padding:7px 18px; border-radius:999px; font:inherit; font-size:.82rem; font-weight:500; color:#6b6a66; cursor:pointer; transition:color .18s;}
   .mx-mode-pill:hover{color:#141413;}
   .mx-mode-pill.is-on{color:#141413; font-weight:600;}
 
-  .mx-composer{width:100%; max-width:680px; margin-top:18px; background:#fff; border:1px solid rgba(20,20,19,.10); border-radius:20px; padding:18px 20px 14px; box-shadow:0 8px 30px rgba(20,20,19,.04); transition:border-color .18s, box-shadow .18s;}
-  .mx-composer:focus-within{border-color:rgba(20,20,19,.28); box-shadow:0 14px 38px rgba(20,20,19,.08);}
+  /* LIQUID GLASS COMPOSER */
+  .mx-composer{
+    width:100%; max-width:680px; margin-top:18px; border-radius:22px; padding:18px 20px 14px;
+    background:linear-gradient(145deg, rgba(255,255,255,.82) 0%, rgba(255,255,255,.58) 100%);
+    backdrop-filter:blur(22px) saturate(185%); -webkit-backdrop-filter:blur(22px) saturate(185%);
+    border:1px solid rgba(255,255,255,.82);
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.95), inset 0 -1px 0 rgba(20,20,19,.03), 0 14px 36px rgba(20,20,19,.06);
+    transition:border-color .2s, box-shadow .22s, background .2s;
+  }
+  .mx-composer:focus-within{
+    background:linear-gradient(145deg, rgba(255,255,255,.92) 0%, rgba(255,255,255,.72) 100%);
+    border-color:rgba(217,119,87,.42);
+    box-shadow:inset 0 1px 0 rgba(255,255,255,1), 0 18px 42px rgba(20,20,19,.08);
+  }
   .mx-composer textarea{width:100%; border:0; outline:none; resize:none; background:transparent; font:inherit; font-size:.98rem; line-height:1.55; color:#141413;}
   .mx-composer textarea::placeholder{color:#9b9992;}
   .mx-comp-bar{display:flex; justify-content:space-between; align-items:center; gap:12px; margin-top:10px; flex-wrap:wrap;}
   .mx-comp-left{display:flex; align-items:center; gap:8px; flex-wrap:wrap;}
   .mx-hint{font-size:.75rem; color:#8d8b84;}
 
-  /* CUTE ROBOT BLINK + TWIN CHIP + SURPRISE ME */
+  /* CUTE ROBOT BLINK + GLASS CHIPS */
   .mx-bot-eyes{transform-box:fill-box; transform-origin:center; animation:mx-blink 4.6s ease-in-out infinite;}
   .mx-bot-ant{transform-box:fill-box; transform-origin:bottom center; transition:transform .24s cubic-bezier(.16,1,.3,1);}
   @keyframes mx-blink{0%,91%,100%{transform:scaleY(1);} 94%{transform:scaleY(.12);} 97%{transform:scaleY(1);}}
 
   .mx-twin-chip{
     display:inline-flex; align-items:center; gap:7px;
-    border:1px solid rgba(20,20,19,.10); background:#f7f7f5; color:#52514d;
-    font:inherit; font-size:.76rem; font-weight:500; padding:4px 12px 4px 5px; border-radius:999px;
-    cursor:pointer; transition:border-color .16s, background .16s, color .16s, transform .14s;
+    border:1px solid rgba(255,255,255,.85);
+    background:rgba(255,255,255,.65);
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.95), 0 2px 8px rgba(20,20,19,.04);
+    color:#52514d; font:inherit; font-size:.76rem; font-weight:500;
+    padding:4px 12px 4px 5px; border-radius:999px; cursor:pointer;
+    transition:border-color .16s, background .16s, color .16s, transform .18s cubic-bezier(.16,1,.3,1), box-shadow .18s;
   }
-  .mx-twin-chip:hover{color:#141413; border-color:rgba(20,20,19,.26); background:#fff; transform:translateY(-1px);}
+  .mx-twin-chip:hover{color:#141413; background:rgba(255,255,255,.92); transform:translateY(-1px) scale(1.02); box-shadow:inset 0 1px 0 #fff, 0 5px 14px rgba(20,20,19,.07);}
+  .mx-twin-chip:active{transform:scale(.97);}
   .mx-twin-chip:hover .mx-bot-ant, .sb2-twin-btn:hover .mx-bot-ant{transform:rotate(-10deg);}
-  .mx-twin-chip.is-on{background:rgba(217,119,87,.12); border-color:rgba(217,119,87,.42); color:#b85636; font-weight:600; box-shadow:0 0 0 3px rgba(217,119,87,.08);}
+  .mx-twin-chip.is-on{background:rgba(217,119,87,.14); border-color:rgba(217,119,87,.46); color:#b85636; font-weight:600; box-shadow:0 0 0 3px rgba(217,119,87,.09);}
   .mx-chip-bot{width:20px; height:20px; border-radius:50%; overflow:hidden; display:flex; align-items:center; justify-content:center; flex:none;}
   .mx-chip-bot svg{width:100%; height:100%; display:block;}
 
   .mx-surprise-btn{
     display:inline-flex; align-items:center; gap:6px;
-    border:1px solid rgba(20,20,19,.09); background:#fff; color:#6b6a66;
-    font:inherit; font-size:.75rem; font-weight:500; padding:5px 11px; border-radius:999px;
-    cursor:pointer; transition:border-color .15s, color .15s, background .15s, transform .14s;
+    border:1px solid rgba(255,255,255,.85);
+    background:rgba(255,255,255,.65);
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.95), 0 2px 8px rgba(20,20,19,.04);
+    color:#6b6a66; font:inherit; font-size:.75rem; font-weight:500;
+    padding:5px 11px; border-radius:999px; cursor:pointer;
+    transition:border-color .15s, color .15s, background .15s, transform .18s cubic-bezier(.16,1,.3,1), box-shadow .18s;
   }
-  .mx-surprise-btn:hover{border-color:rgba(217,119,87,.45); color:#141413; background:#fffaf8; transform:translateY(-1px);}
+  .mx-surprise-btn:hover{border-color:rgba(217,119,87,.45); color:#141413; background:rgba(255,250,248,.94); transform:translateY(-1px) scale(1.02); box-shadow:inset 0 1px 0 #fff, 0 5px 14px rgba(217,119,87,.09);}
   .mx-surprise-btn:active{transform:scale(.97);}
   .mx-dice-ico{width:14px; height:14px; display:inline-flex; color:#d97757;}
   .mx-dice-ico svg{width:14px; height:14px;}
   .mx-dice-ico.is-spin{animation:mx-dice-roll .42s cubic-bezier(.16,1,.3,1);}
   @keyframes mx-dice-roll{from{transform:rotate(0deg) scale(.9);} 50%{transform:rotate(190deg) scale(1.12);} to{transform:rotate(360deg) scale(1);}}
 
-  .mx-twin-drawer{width:100%; max-width:680px; margin-top:12px; padding:18px 20px; border-radius:22px; background:#fff; border:1px solid rgba(20,20,19,.09); box-shadow:0 16px 40px rgba(20,20,19,.07); text-align:left; animation:mx-pop .24s cubic-bezier(.16,1,.3,1) both;}
+  .mx-twin-drawer{
+    width:100%; max-width:680px; margin-top:12px; padding:18px 20px; border-radius:22px;
+    background:linear-gradient(145deg, rgba(255,255,255,.88), rgba(255,255,255,.68));
+    backdrop-filter:blur(22px) saturate(185%); -webkit-backdrop-filter:blur(22px) saturate(185%);
+    border:1px solid rgba(255,255,255,.86);
+    box-shadow:inset 0 1px 0 #fff, 0 16px 40px rgba(20,20,19,.08);
+    text-align:left; animation:mx-pop .24s cubic-bezier(.16,1,.3,1) both;
+  }
   @keyframes mx-pop{from{opacity:0; transform:translate3d(0,8px,0) scale(.985);} to{opacity:1; transform:translate3d(0,0,0) scale(1);}}
   .mx-tc-head{display:flex; justify-content:space-between; align-items:flex-start; gap:12px;}
   .mx-tc-who{display:flex; align-items:center; gap:12px;}
@@ -1521,22 +1648,66 @@ export const SANDBOX_CSS = `
   .mx-cta-arr{display:inline-block; transition:transform .18s cubic-bezier(.16,1,.3,1);}
   .mx-cta:hover .mx-cta-arr{transform:translateX(3px);}
 
-  /* INTERACTIVE CARDS WITH WARM CURSOR SPOTLIGHT */
+  /* LIQUID GOOEY MERGE ACTION BUTTON */
+  .lg-merge-btn{
+    position:relative; display:inline-flex; align-items:center; padding:0; border:0;
+    background:transparent; color:#fff; font:inherit; cursor:pointer;
+    filter:drop-shadow(0 6px 16px rgba(20,20,19,.16));
+    transform-origin:center; white-space:nowrap;
+  }
+  .lg-goo-layer{
+    position:absolute; inset:0; z-index:1; display:flex; align-items:center;
+    pointer-events:none; filter:url(#lg-goo);
+  }
+  .lg-goo-pill{
+    flex:1; height:100%; border-radius:999px; background:#141413;
+    transform-origin:right center; will-change:transform;
+  }
+  .lg-goo-drop{
+    width:38px; height:38px; margin-left:7px; border-radius:50%;
+    background:#141413; flex:none; will-change:transform;
+  }
+  .lg-merge-fg{position:relative; z-index:2; display:inline-flex; align-items:center; gap:7px; pointer-events:none;}
+  .lg-merge-lbl{
+    display:inline-flex; align-items:center; justify-content:center; height:38px;
+    padding:0 18px; font-size:.82rem; font-weight:500; letter-spacing:-.01em; color:#fff;
+  }
+  .lg-merge-arr{
+    display:inline-flex; align-items:center; justify-content:center;
+    width:38px; height:38px; font-size:.92rem; color:#fff; will-change:transform;
+  }
+  .lg-merge-btn.is-sm .lg-goo-drop{width:34px; height:34px; margin-left:6px;}
+  .lg-merge-btn.is-sm .lg-merge-fg{gap:6px;}
+  .lg-merge-btn.is-sm .lg-merge-lbl{height:34px; padding:0 16px; font-size:.79rem;}
+  .lg-merge-btn.is-sm .lg-merge-arr{width:34px; height:34px; font-size:.86rem;}
+
+  /* INTERACTIVE LIQUID GLASS CARDS */
   .mx-cards{width:100%; max-width:740px; display:grid; grid-template-columns:repeat(3,1fr); gap:12px; margin-top:22px;}
   .mx-card{
     position:relative; overflow:hidden;
     display:flex; flex-direction:column; align-items:flex-start; justify-content:space-between;
-    gap:16px; min-height:124px; padding:16px 18px 18px; border-radius:16px;
-    border:1px solid rgba(20,20,19,.08); background:#fff; text-align:left; cursor:pointer;
-    transition:transform .22s cubic-bezier(.16,1,.3,1), border-color .2s, box-shadow .22s;
+    gap:16px; min-height:124px; padding:16px 18px 18px; border-radius:18px;
+    background:linear-gradient(145deg, rgba(255,255,255,.78) 0%, rgba(255,255,255,.52) 100%);
+    backdrop-filter:blur(20px) saturate(180%); -webkit-backdrop-filter:blur(20px) saturate(180%);
+    border:1px solid rgba(255,255,255,.8);
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.95), 0 8px 24px rgba(20,20,19,.045);
+    text-align:left; cursor:pointer;
+    transition:transform .22s cubic-bezier(.16,1,.3,1), border-color .2s, box-shadow .22s, background .2s;
   }
   .mx-card::before{
     content:''; position:absolute; inset:0; pointer-events:none; opacity:0; transition:opacity .25s ease;
-    background:radial-gradient(220px circle at var(--mx, 50%) var(--my, 50%), rgba(217,119,87,.12), transparent 72%);
+    background:
+      radial-gradient(240px circle at var(--mx, 50%) var(--my, 50%), rgba(217,119,87,.14), transparent 68%),
+      radial-gradient(140px circle at var(--mx, 50%) var(--my, 50%), rgba(255,255,255,.55), transparent 70%);
   }
   .mx-card:hover::before{opacity:1;}
-  .mx-card:hover{transform:translateY(-3px); border-color:rgba(217,119,87,.35); box-shadow:0 14px 30px rgba(20,20,19,.06);}
-  .mx-card:active{transform:translateY(-1px) scale(.99);}
+  .mx-card:hover{
+    transform:translateY(-3px) scale(1.012);
+    background:linear-gradient(145deg, rgba(255,255,255,.9) 0%, rgba(255,255,255,.68) 100%);
+    border-color:rgba(217,119,87,.38);
+    box-shadow:inset 0 1px 0 #fff, 0 16px 34px rgba(20,20,19,.07);
+  }
+  .mx-card:active{transform:translateY(-1px) scale(.988);}
   .mx-card-top{position:relative; z-index:1; width:100%; display:flex; align-items:center; justify-content:space-between;}
   .mx-card-ico{width:32px; height:32px; border-radius:9px; background:#f7f7f5; color:#141413; display:flex; align-items:center; justify-content:center; border:1px solid rgba(20,20,19,.06); transition:background .18s, color .18s, border-color .18s, transform .22s cubic-bezier(.16,1,.3,1);}
   .mx-card-ico svg{width:16px; height:16px; transition:transform .24s cubic-bezier(.16,1,.3,1);}
@@ -1564,10 +1735,26 @@ export const SANDBOX_CSS = `
   /* STEP 2: LIGHTWEIGHT SPATIAL SANDBOX */
   .sb2-shell{width:100%; max-width:980px; margin:0 auto; min-height:calc(100vh - 54px); display:flex; flex-direction:column;}
   .sb2-top{display:flex; align-items:center; justify-content:space-between; gap:12px; padding-bottom:14px;}
-  .mx-back{border:1px solid rgba(20,20,19,.10); background:#fff; color:#141413; font:inherit; font-size:.77rem; font-weight:500; padding:6px 14px; border-radius:999px; cursor:pointer; flex:none; transition:.15s;}
-  .mx-back:hover{border-color:#141413;}
+  .mx-back{
+    border:1px solid rgba(255,255,255,.85);
+    background:rgba(255,255,255,.78);
+    backdrop-filter:blur(16px) saturate(180%); -webkit-backdrop-filter:blur(16px) saturate(180%);
+    box-shadow:inset 0 1px 0 #fff, 0 2px 10px rgba(20,20,19,.04);
+    color:#141413; font:inherit; font-size:.77rem; font-weight:500;
+    padding:6px 14px; border-radius:999px; cursor:pointer; flex:none;
+    transition:border-color .15s, background .15s, transform .18s cubic-bezier(.16,1,.3,1);
+  }
+  .mx-back:hover{border-color:#141413; background:#fff; transform:translateY(-1px);}
+  .mx-back:active{transform:scale(.97);}
   .sb2-title{flex:1; min-width:160px; font-size:.84rem; font-weight:500; color:#2b2a27; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; text-align:center; padding:0 8px;}
-  .sb2-scope{flex:none; font-size:.72rem; font-weight:600; color:#52514d; background:#fff; border:1px solid rgba(20,20,19,.08); padding:5px 12px; border-radius:999px; white-space:nowrap;}
+  .sb2-scope{
+    flex:none; font-size:.72rem; font-weight:600; color:#52514d;
+    background:rgba(255,255,255,.78);
+    backdrop-filter:blur(16px) saturate(180%); -webkit-backdrop-filter:blur(16px) saturate(180%);
+    border:1px solid rgba(255,255,255,.85);
+    box-shadow:inset 0 1px 0 #fff, 0 2px 10px rgba(20,20,19,.04);
+    padding:5px 12px; border-radius:999px; white-space:nowrap;
+  }
 
   .sb2-stage{
     flex:1; display:flex; flex-direction:column; align-items:center; justify-content:space-between;
@@ -1581,8 +1768,10 @@ export const SANDBOX_CSS = `
 
   /* PERSONAL STAGE: PROTAGONIST & NUMBER PILLS */
   .sb2-protag{
-    background:#fff; border:1px solid rgba(20,20,19,.08); border-radius:22px;
-    padding:18px 22px; box-shadow:0 8px 28px rgba(20,20,19,.04);
+    background:linear-gradient(145deg, rgba(255,255,255,.88), rgba(255,255,255,.68));
+    backdrop-filter:blur(20px) saturate(180%); -webkit-backdrop-filter:blur(20px) saturate(180%);
+    border:1px solid rgba(255,255,255,.85); border-radius:22px;
+    padding:18px 22px; box-shadow:inset 0 1px 0 #fff, 0 10px 30px rgba(20,20,19,.05);
   }
   .sb2-protag-head{display:flex; align-items:center; justify-content:space-between; gap:14px; flex-wrap:wrap;}
   .sb2-who{display:flex; align-items:center; gap:12px; min-width:0;}
@@ -1723,27 +1912,32 @@ export const SANDBOX_CSS = `
   .sb2-add-inline input{flex:1; min-width:0; border:0; outline:none; font:inherit; font-size:.78rem; color:#141413;}
   .sb2-add-inline button{border:0; background:#141413; color:#fff; font:inherit; font-size:.72rem; font-weight:600; padding:6px 11px; border-radius:999px; cursor:pointer;}
 
-  /* BOTTOM FLOATING DOCK */
+  /* BOTTOM FLOATING LIQUID GLASS DOCK */
   .sb2-dock-spacer{height:18px;}
   .sb2-dock{
     position:sticky; bottom:16px; z-index:20;
     display:inline-flex; align-items:center; gap:10px;
-    padding:7px 8px 7px 18px; border-radius:999px;
-    background:rgba(255,255,255,.94); backdrop-filter:blur(10px);
-    border:1px solid rgba(20,20,19,.10);
-    box-shadow:0 12px 34px rgba(20,20,19,.10);
+    padding:7px 9px 7px 18px; border-radius:999px;
+    background:linear-gradient(180deg, rgba(255,255,255,.78) 0%, rgba(255,255,255,.56) 100%);
+    backdrop-filter:blur(24px) saturate(190%); -webkit-backdrop-filter:blur(24px) saturate(190%);
+    border:1px solid rgba(255,255,255,.86);
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.98), inset 0 -1px 0 rgba(20,20,19,.04), 0 14px 36px rgba(20,20,19,.11);
   }
-  .sb2-dock-meta{font-size:.76rem; font-weight:500; color:#6b6a66; white-space:nowrap; font-variant-numeric:tabular-nums;}
-  .sb2-dock-sep{width:1px; height:18px; background:rgba(20,20,19,.10);}
+  .sb2-dock-meta{font-size:.76rem; font-weight:500; color:#52514d; white-space:nowrap; font-variant-numeric:tabular-nums;}
+  .sb2-dock-sep{width:1px; height:18px; background:rgba(20,20,19,.12);}
   .sb2-dock-btn{
     display:inline-flex; align-items:center; gap:6px;
-    border:1px solid rgba(20,20,19,.10); background:#f7f7f5; color:#141413;
-    font:inherit; font-size:.78rem; font-weight:500; padding:7px 13px; border-radius:999px;
-    cursor:pointer; transition:.15s; white-space:nowrap;
+    border:1px solid rgba(255,255,255,.88);
+    background:rgba(255,255,255,.64);
+    box-shadow:inset 0 1px 0 #fff, 0 2px 6px rgba(20,20,19,.04);
+    color:#141413; font:inherit; font-size:.78rem; font-weight:500;
+    padding:7px 13px; border-radius:999px;
+    cursor:pointer; white-space:nowrap;
+    transition:background .15s, border-color .15s, transform .18s cubic-bezier(.16,1,.3,1);
   }
   .sb2-dock-btn svg{width:14px; height:14px;}
-  .sb2-dock-btn:hover, .sb2-dock-btn.is-on{background:#ecebe7; border-color:rgba(20,20,19,.24);}
-  .sb2-run{padding:8px 18px !important; font-size:.8rem !important; white-space:nowrap;}
+  .sb2-dock-btn:hover, .sb2-dock-btn.is-on{background:rgba(255,255,255,.92); border-color:rgba(20,20,19,.2); transform:translateY(-1px) scale(1.02);}
+  .sb2-dock-btn:active{transform:scale(.97);}
 
   /* RIGHT SLIDE-OUT CUSTOMIZE DRAWER */
   .sb2-drawer-scrim{
