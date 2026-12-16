@@ -22,6 +22,21 @@ const ICONS = {
   twin: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="7" r="3.5"/><path d="M3 20v-1a5 5 0 0 1 5-5h2a5 5 0 0 1 5 5v1"/><path d="M16 4.5a3.2 3.2 0 0 1 0 6.2"/><path d="M18.5 14.5A4.5 4.5 0 0 1 21 18.5V20"/></svg>',
 };
 const iconSvg = (k) => ICONS[k] || ICONS.layers;
+const CUTE_AGENT_AVATAR = `<svg viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+  <rect width="64" height="64" rx="32" fill="#F4EFE6"/>
+  <line x1="32" y1="11" x2="32" y2="18" stroke="#141413" stroke-width="2.6" stroke-linecap="round"/>
+  <circle cx="32" cy="9.5" r="4" fill="#D97757"/>
+  <rect x="13" y="27" width="5" height="11" rx="2.5" fill="#D97757"/>
+  <rect x="46" y="27" width="5" height="11" rx="2.5" fill="#D97757"/>
+  <rect x="16" y="18" width="32" height="30" rx="13" fill="#FFFFFF" stroke="#141413" stroke-width="2.4"/>
+  <rect x="21" y="24" width="22" height="15" rx="7.5" fill="#141413"/>
+  <path d="M25.5 31.5C26.3 29.8 28.2 29.8 29 31.5" stroke="#FFF8F1" stroke-width="2.2" stroke-linecap="round"/>
+  <path d="M35 31.5C35.8 29.8 37.7 29.8 38.5 31.5" stroke="#FFF8F1" stroke-width="2.2" stroke-linecap="round"/>
+  <circle cx="24" cy="39.5" r="2.2" fill="#F2A68D" opacity="0.85"/>
+  <circle cx="40" cy="39.5" r="2.2" fill="#F2A68D" opacity="0.85"/>
+  <path d="M29.2 42.5C30.4 43.9 33.6 43.9 34.8 42.5" stroke="#141413" stroke-width="2" stroke-linecap="round"/>
+</svg>`;
+
 
 const PRESETS = [
   // PERSONAL (My Life)
@@ -366,7 +381,7 @@ export function mountSandboxHome({ homeEl, esc, initialMode = 'personal', onMode
       <div class="mx-twin-drawer">
         <div class="mx-tc-head">
           <div class="mx-tc-who">
-            <div class="mx-tc-ava">${iconSvg('twin')}</div>
+            <div class="mx-tc-ava">${CUTE_AGENT_AVATAR}</div>
             <div>
               <div class="mx-tc-name-row">
                 <b>${esc(twinProfile.name)}</b>
@@ -640,7 +655,7 @@ export function mountSandboxHome({ homeEl, esc, initialMode = 'personal', onMode
               </svg>
 
               <div class="mx-hub${twinAttached ? ' is-twin' : ''}${runState === 'running' ? ' is-pulse' : ''}">
-                <div class="mx-hub-ico">${iconSvg(twinAttached ? 'twin' : preset.center.ico)}</div>
+                <div class="mx-hub-ico${twinAttached ? ' is-cute' : ''}">${twinAttached ? CUTE_AGENT_AVATAR : iconSvg(preset.center.ico)}</div>
                 <div class="mx-hub-tag">${twinAttached ? 'Loka Twin' : esc(preset.center.role)}</div>
                 <b>${twinAttached ? 'My Behavioral Twin' : esc(preset.center.name)}</b>
                 <span>${twinAttached ? esc(twinTag()) : esc(preset.center.sub)}</span>
@@ -870,8 +885,10 @@ export const SANDBOX_CSS = `
   .mx-twin-drawer{width:100%; max-width:680px; margin-top:12px; padding:18px 20px; border-radius:22px; background:#fff; border:1px solid rgba(20,20,19,.09); box-shadow:0 16px 40px rgba(20,20,19,.07); text-align:left;}
   .mx-tc-head{display:flex; justify-content:space-between; align-items:flex-start; gap:12px;}
   .mx-tc-who{display:flex; align-items:center; gap:12px;}
-  .mx-tc-ava{width:42px; height:42px; border-radius:50%; background:linear-gradient(135deg,#141413 0%,#3a3835 60%,#d97757 100%); color:#fff; display:flex; align-items:center; justify-content:center; flex:none;}
-  .mx-tc-ava svg{width:20px; height:20px;}
+  .mx-tc-ava{width:46px; height:46px; border-radius:50%; overflow:hidden; border:1px solid rgba(20,20,19,.08); box-shadow:0 4px 12px rgba(217,119,87,.16); flex:none;}
+  .mx-tc-ava svg{width:100%; height:100%; display:block;}
+  .mx-hub-ico.is-cute{width:38px; height:38px; border-radius:50%; overflow:hidden; background:transparent !important;}
+  .mx-hub-ico.is-cute svg{width:100%; height:100%; display:block;}
   .mx-tc-name-row{display:flex; align-items:center; gap:8px; flex-wrap:wrap;}
   .mx-tc-name-row b{font-size:.94rem; font-weight:600; color:#141413;}
   .mx-tc-status{display:inline-flex; align-items:center; gap:5px; font-size:.68rem; font-weight:600; padding:3px 9px; border-radius:999px; background:#f3f2ee; color:#74726c;}
