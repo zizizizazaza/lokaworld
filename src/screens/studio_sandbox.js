@@ -66,6 +66,52 @@ const CUTE_AGENT_AVATAR = `<svg viewBox="0 0 64 64" fill="none" xmlns="http://ww
   <path d="M29.2 42.5C30.4 43.9 33.6 43.9 34.8 42.5" stroke="#141413" stroke-width="2" stroke-linecap="round"/>
 </svg>`;
 
+const DOODLE_SQUIGGLE = `<svg viewBox="0 0 184 22" fill="none" aria-hidden="true">
+  <path class="mx-draw-stroke" d="M6 12C38 5 64 15 90 9C114 4 134 15 156 8C168 4 175 10 179 7" stroke="#d97757" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <path class="mx-draw-stroke is-sec" d="M26 17C62 11 102 18 144 12" stroke="#d97757" stroke-opacity="0.72" stroke-width="1.9" stroke-linecap="round"/>
+</svg>`;
+
+const DOODLE_SPARKS = `<svg viewBox="0 0 34 34" fill="none" aria-hidden="true">
+  <path d="M8 14C9.5 10 11 7 13 4" stroke="#141413" stroke-width="2" stroke-linecap="round"/>
+  <path d="M14 19C19 14 24 10 29 7" stroke="#d97757" stroke-width="2.1" stroke-linecap="round"/>
+  <path d="M18 25C23 24 27 24 31 25" stroke="#141413" stroke-width="2" stroke-linecap="round"/>
+</svg>`;
+
+const DOODLE_LIFE_FIGURE = `<svg viewBox="0 0 86 78" fill="none" aria-hidden="true">
+  <path d="M40 25C40.5 19.5 48.5 19.5 49.5 25.5C50.2 31 41.8 32 40 25Z" stroke="#141413" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="43.8" cy="24.5" r="0.9" fill="#141413"/>
+  <circle cx="47.2" cy="24.8" r="0.9" fill="#141413"/>
+  <path d="M44.5 31C43.5 39 42.5 46 41.5 54" stroke="#141413" stroke-width="1.75" stroke-linecap="round"/>
+  <path d="M41.5 54C39.5 61 37.5 68 35.5 74.5C38.5 74.5 41.5 74.5 43.5 74.2" stroke="#141413" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M41.5 54C49.5 56 55.5 61 60.5 68C62.5 66.5 64 66.2 65.5 67" stroke="#141413" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M43 38C36 41 30 42 24 39" stroke="#141413" stroke-width="1.75" stroke-linecap="round"/>
+  <path d="M14 33L23 39L30 35L21 29Z" fill="#fff" stroke="#141413" stroke-width="1.6" stroke-linejoin="round"/>
+  <g class="mx-fig-wave">
+    <path d="M44 37C52.5 33 58.5 27.5 62.5 20.5" stroke="#141413" stroke-width="1.75" stroke-linecap="round"/>
+    <path d="M68 10V16M65 13H71M66 11L70 15" stroke="#d97757" stroke-width="1.8" stroke-linecap="round"/>
+  </g>
+</svg>`;
+
+const DOODLE_WORLD_FIGURE = `<svg viewBox="0 0 86 78" fill="none" aria-hidden="true">
+  <path d="M35 25C35.5 19.5 43.5 19.5 44.5 25.5C45.2 31 36.8 32 35 25Z" stroke="#141413" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="38.8" cy="24.5" r="0.9" fill="#141413"/>
+  <circle cx="42.2" cy="24.8" r="0.9" fill="#141413"/>
+  <path d="M39.5 31C39 39 38.5 46 38 54" stroke="#141413" stroke-width="1.75" stroke-linecap="round"/>
+  <path d="M38 54C35.5 61 33.5 68 32 74.5C34.5 74.5 36.8 74.5 38.5 74.2" stroke="#141413" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M38 54C42.5 61 45 68 47 74.5C49.5 74.5 51.5 74.2 53 73.8" stroke="#141413" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M39 39C33 41 29.5 45 33.5 49" stroke="#141413" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+  <g class="mx-fig-wave">
+    <path d="M39.5 38C45.5 36 50.5 33.5 55 30" stroke="#141413" stroke-width="1.75" stroke-linecap="round"/>
+    <path d="M51 30C54.5 28 57 26.5 59.5 25" stroke="#d97757" stroke-width="1.6" stroke-dasharray="2.5 3.5" stroke-linecap="round"/>
+    <path d="M60 22L77 16L67 29L65.5 24.5Z" fill="#fff" stroke="#141413" stroke-width="1.6" stroke-linejoin="round"/>
+  </g>
+</svg>`;
+
+const DOODLE_UNDERLINE = `<svg viewBox="0 0 180 12" fill="none" aria-hidden="true">
+  <path class="mx-ul-p1" d="M4 7C58 3 124 9 176 5" stroke="#141413" stroke-width="1.5" stroke-linecap="round"/>
+  <path class="mx-ul-p2" d="M34 10.2C82 8 128 11 154 9" stroke="#d97757" stroke-opacity="0.75" stroke-width="1.35" stroke-linecap="round"/>
+</svg>`;
+
 const SURPRISE_PROMPTS = [
   'If I take $12,000 from savings to launch a weekend coffee stand vs. keeping my $95,000 tech job, what happens over 18 months?',
   'Starting with $8,000 and 12 spare hours a week, compare launching a paid newsletter, startup consulting, or staying put over 12 months.',
@@ -522,7 +568,11 @@ export function mountSandboxHome({ homeEl, shellEl, esc, initialMode = 'personal
 
     homeEl.innerHTML = `
       <div class="mx-entry${animateEntry ? ' is-entering' : ''}">
-        <h1 class="mx-title">What if<span class="mx-dots" aria-hidden="true"><span class="mx-dot mx-d1">.</span><span class="mx-dot mx-d2">.</span><span class="mx-dot mx-d3">.</span></span><span class="mx-q">?</span></h1>
+        <div class="mx-hero-wrap">
+          <span class="mx-doodle-sparks" aria-hidden="true">${DOODLE_SPARKS}</span>
+          <h1 class="mx-title">What if<span class="mx-dots" aria-hidden="true"><span class="mx-dot mx-d1">.</span><span class="mx-dot mx-d2">.</span><span class="mx-dot mx-d3">.</span></span><span class="mx-q">?</span></h1>
+          <span class="mx-doodle-squiggle" aria-hidden="true">${DOODLE_SQUIGGLE}</span>
+        </div>
         <div class="mx-mode-pills lg-tabs ${targetSlideClass}" role="radiogroup" aria-label="Simulation mode">
           <span class="mx-mode-thumb" aria-hidden="true"></span>
           <button type="button" role="radio" class="mx-mode-pill${isPers ? ' is-on' : ''}" data-mode="personal" aria-checked="${isPers}">My Life</button>
@@ -530,6 +580,7 @@ export function mountSandboxHome({ homeEl, shellEl, esc, initialMode = 'personal
         </div>
 
         <div class="mx-composer">
+          <span class="mx-doodle-figure" aria-hidden="true">${isPers ? DOODLE_LIFE_FIGURE : DOODLE_WORLD_FIGURE}</span>
           <textarea id="mx-input" rows="2" placeholder="${placeholder}">${esc(currentPrompt)}</textarea>
           <div class="mx-comp-bar">
             <div class="mx-comp-left">
@@ -558,7 +609,10 @@ export function mountSandboxHome({ homeEl, shellEl, esc, initialMode = 'personal
               <span class="mx-card-title">${esc(p.title)}</span>
             </button>`).join('')}
         </div>
-        <button type="button" class="mx-replay" id="mx-replay">&#9654; Watch a live 100-agent replay</button>
+        <button type="button" class="mx-replay" id="mx-replay">
+          <span>&#9654; Watch a live 100-agent replay</span>
+          <span class="mx-doodle-ul" aria-hidden="true">${DOODLE_UNDERLINE}</span>
+        </button>
       </div>
       ${authModal}`;
 
@@ -606,6 +660,13 @@ export function mountSandboxHome({ homeEl, shellEl, esc, initialMode = 'personal
         diceEl.classList.remove('is-spin');
         void diceEl.offsetWidth;
         diceEl.classList.add('is-spin');
+      }
+      const figEl = homeEl.querySelector('.mx-doodle-figure');
+      if (figEl) {
+        figEl.classList.remove('is-cheer');
+        void figEl.offsetWidth;
+        figEl.classList.add('is-cheer');
+        setTimeout(() => figEl.classList.remove('is-cheer'), 540);
       }
       let nextIdx = Math.floor(Math.random() * SURPRISE_PROMPTS.length);
       if (SURPRISE_PROMPTS.length > 1 && nextIdx === lastSurpriseIdx) {
@@ -1392,15 +1453,16 @@ export const SANDBOX_CSS = `
     font-family:'Inter',system-ui,-apple-system,sans-serif !important;
   }
 
-  /* STEP 1: CRISP ENTRY MOTION */
-  .mx-entry{position:relative; z-index:1; max-width:760px; width:100%; margin:clamp(40px,10vh,108px) auto 0; display:flex; flex-direction:column; align-items:center; text-align:center;}
-  .mx-entry.is-entering .mx-title{animation:mx-rise .42s cubic-bezier(.16,1,.3,1) both;}
+  /* STEP 1: CRISP ENTRY MOTION & HAND-DRAWN DOODLES */
+  .mx-entry{position:relative; z-index:1; max-width:760px; width:100%; margin:clamp(28px,7.5vh,84px) auto 0; display:flex; flex-direction:column; align-items:center; text-align:center;}
+  .mx-entry.is-entering .mx-hero-wrap{animation:mx-rise .42s cubic-bezier(.16,1,.3,1) both;}
   .mx-entry.is-entering .mx-mode-pills{animation:mx-rise .42s cubic-bezier(.16,1,.3,1) .06s both;}
   .mx-entry.is-entering .mx-composer{animation:mx-rise .46s cubic-bezier(.16,1,.3,1) .11s both;}
   .mx-entry.is-entering .mx-card{animation:mx-rise .44s cubic-bezier(.16,1,.3,1) calc(.16s + var(--ci, 0) * .05s) both;}
   .mx-entry.is-entering .mx-replay{animation:mx-rise .42s cubic-bezier(.16,1,.3,1) .30s both;}
   @keyframes mx-rise{from{opacity:0; transform:translate3d(0,12px,0);} to{opacity:1; transform:translate3d(0,0,0);}}
 
+  .mx-hero-wrap{position:relative; display:inline-flex; flex-direction:column; align-items:center;}
   .mx-title{font-family:'Familjen Grotesk','Inter Tight',sans-serif; font-weight:700; font-size:clamp(3.6rem,6.6vw,5.2rem); line-height:1; letter-spacing:-.045em; color:#141413; margin:0; user-select:none;}
   .mx-dots{display:inline-flex; margin-left:1px; color:#d97757;}
   .mx-dot{display:inline-block; animation:mx-dot-pulse 3.2s ease-in-out infinite;}
@@ -1409,7 +1471,26 @@ export const SANDBOX_CSS = `
   .mx-d3{animation-delay:.36s;}
   @keyframes mx-dot-pulse{0%,60%,100%{opacity:1; transform:translateY(0);} 30%{opacity:.45; transform:translateY(-3px);}}
   .mx-q{display:inline-block; color:#d97757; transform:rotate(-3deg); margin-left:2px; transition:transform .26s cubic-bezier(.16,1,.3,1);}
-  .mx-title:hover .mx-q{transform:rotate(6deg) translateY(-3px);}
+  .mx-hero-wrap:hover .mx-q{transform:rotate(6deg) translateY(-3px);}
+
+  .mx-doodle-sparks{
+    position:absolute; top:-12px; right:-28px; width:28px; height:28px; pointer-events:none;
+    transform-origin:bottom left; transition:transform .26s cubic-bezier(.16,1,.3,1);
+  }
+  .mx-doodle-sparks svg{width:100%; height:100%; display:block;}
+  .mx-hero-wrap:hover .mx-doodle-sparks{transform:scale(1.12) rotate(8deg);}
+  .mx-entry.is-entering .mx-doodle-sparks{animation:mx-spark-pop .4s cubic-bezier(.16,1,.3,1) .2s both;}
+  @keyframes mx-spark-pop{from{opacity:0; transform:scale(.6) rotate(-12deg);} to{opacity:1; transform:scale(1) rotate(0);}}
+
+  .mx-doodle-squiggle{
+    width:154px; height:18px; margin-top:2px; transform:translateX(26px) rotate(-1.4deg);
+    pointer-events:none; display:block;
+  }
+  .mx-doodle-squiggle svg{width:100%; height:100%; display:block;}
+  .mx-draw-stroke{stroke-dasharray:240; stroke-dashoffset:0;}
+  .mx-entry.is-entering .mx-draw-stroke{animation:mx-draw .56s cubic-bezier(.16,1,.3,1) .14s both;}
+  .mx-entry.is-entering .mx-draw-stroke.is-sec{animation-delay:.26s;}
+  @keyframes mx-draw{from{stroke-dashoffset:240;} to{stroke-dashoffset:0;}}
 
   /* SOLID SLIDING MODE PILL SWITCH */
   .mx-mode-pills{
@@ -1427,13 +1508,29 @@ export const SANDBOX_CSS = `
   .mx-mode-pill:hover{color:#141413;}
   .mx-mode-pill.is-on{color:#141413; font-weight:600;}
 
-  /* SOLID COMPOSER */
+  /* SOLID COMPOSER + EDITORIAL LINE FIGURE */
   .mx-composer{
-    width:100%; max-width:680px; margin-top:18px; border-radius:20px; padding:18px 20px 14px;
+    position:relative;
+    width:100%; max-width:680px; margin-top:24px; border-radius:20px; padding:18px 20px 14px;
     background:#fff;
     border:1px solid rgba(20,20,19,.09);
     box-shadow:0 8px 30px rgba(20,20,19,.04);
     transition:border-color .18s, box-shadow .18s;
+  }
+  .mx-doodle-figure{
+    position:absolute; top:-54px; right:24px; width:64px; height:58px;
+    pointer-events:none; transform-origin:bottom center;
+    transition:transform .28s cubic-bezier(.16,1,.3,1);
+  }
+  .mx-doodle-figure svg{width:100%; height:100%; display:block;}
+  .mx-fig-wave{transform-box:fill-box; transform-origin:bottom left; transition:transform .28s cubic-bezier(.16,1,.3,1);}
+  .mx-composer:focus-within .mx-doodle-figure{transform:translateY(-2px) rotate(-3deg);}
+  .mx-composer:focus-within .mx-fig-wave{transform:rotate(7deg);}
+  .mx-doodle-figure.is-cheer{animation:mx-fig-cheer .52s cubic-bezier(.16,1,.3,1);}
+  @keyframes mx-fig-cheer{
+    0%{transform:translateY(0) rotate(0deg);}
+    38%{transform:translateY(-8px) rotate(4deg);}
+    100%{transform:translateY(0) rotate(0deg);}
   }
   .mx-composer:focus-within{
     border-color:rgba(20,20,19,.28);
@@ -1563,8 +1660,18 @@ export const SANDBOX_CSS = `
   .mx-card:hover .mx-card-go{opacity:1; transform:translate(0,0);}
   .mx-card-title{font-family:'Familjen Grotesk','Inter',sans-serif; font-size:1.02rem; font-weight:600; line-height:1.28; color:#141413; letter-spacing:-.015em;}
 
-  .mx-replay{margin-top:22px; border:0; background:transparent; color:#74726c; font:inherit; font-size:.8rem; font-weight:500; cursor:pointer; padding:6px 12px; border-radius:999px; transition:.16s;}
-  .mx-replay:hover{color:#141413; background:rgba(20,20,19,.05);}
+  .mx-replay{
+    position:relative; margin-top:20px; border:0; background:transparent; color:#74726c;
+    font:inherit; font-size:.8rem; font-weight:500; cursor:pointer;
+    padding:6px 12px 10px; border-radius:999px; transition:color .16s, background .16s;
+    display:inline-flex; flex-direction:column; align-items:center;
+  }
+  .mx-replay:hover{color:#141413; background:rgba(20,20,19,.04);}
+  .mx-doodle-ul{width:150px; height:10px; margin-top:1px; pointer-events:none; display:block;}
+  .mx-doodle-ul svg{width:100%; height:100%; display:block;}
+  .mx-ul-p1, .mx-ul-p2{stroke-dasharray:200; stroke-dashoffset:200; transition:stroke-dashoffset .34s cubic-bezier(.16,1,.3,1);}
+  .mx-ul-p2{transition-delay:.06s;}
+  .mx-replay:hover .mx-ul-p1, .mx-replay:hover .mx-ul-p2{stroke-dashoffset:0;}
 
   /* LOADING */
   .mx-loading{max-width:460px; margin:18vh auto 0; text-align:center; display:flex; flex-direction:column; align-items:center; gap:10px;}
@@ -1876,11 +1983,17 @@ export const SANDBOX_CSS = `
     .sb2-dock{flex-wrap:wrap; border-radius:20px; padding:10px 12px;}
     .mx-cards, .mx-tc-stats{grid-template-columns:1fr;}
   }
+  @media (max-width: 640px) {
+    .mx-doodle-figure{width:50px; height:45px; top:-42px; right:16px;}
+    .mx-doodle-sparks{width:22px; height:22px; right:-18px; top:-8px;}
+    .mx-doodle-squiggle{width:128px; transform:translateX(16px) rotate(-1.4deg);}
+  }
   @media (prefers-reduced-motion: reduce) {
     .st-home *, .st-home *::before, .st-home *::after {
       animation-duration:0.01ms !important;
       animation-iteration-count:1 !important;
       transition-duration:0.01ms !important;
     }
+    .mx-draw-stroke, .mx-ul-p1, .mx-ul-p2{stroke-dashoffset:0 !important;}
   }
 `;
