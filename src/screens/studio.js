@@ -8514,9 +8514,9 @@ function _injectStyles() {
   s.id = NS + '-style';
   s.textContent = PERSONAL_CSS + SANDBOX_CSS + `
   .flow-screen--studio{
-    --st-paper:#f7f7f5; --st-card:#ffffff; --st-nav:#f2f1ec; --st-ink:#141413; --st-mut:#74726c;
-    --st-line:rgba(20,20,19,.08); --st-line-soft:rgba(20,20,19,.05); --st-accent:#d97757; --st-accent-soft:#e89b7e;
-    --st-accent-bg:rgba(217,119,87,.11); --st-ok:#047857; --st-warn:#c2790b;
+    --st-paper:#f6f7f9; --st-card:#ffffff; --st-nav:#f1f3f7; --st-ink:#0f172a; --st-mut:#64748b;
+    --st-line:rgba(15,23,42,.08); --st-line-soft:rgba(15,23,42,.05); --st-accent:#2563eb; --st-accent-soft:#60a5fa;
+    --st-accent-bg:rgba(37,99,235,.09); --st-ok:#059669; --st-warn:#d97706;
     position:absolute; inset:0; background:var(--st-paper);
     font-family:'Inter Tight',Inter,system-ui,sans-serif; color:var(--st-ink);
     display:flex; flex-direction:column;
@@ -8562,35 +8562,35 @@ function _injectStyles() {
   .st-nav-logo{display:flex; align-items:center; gap:9px; background:none; border:0; cursor:pointer;
     font-family:'Familjen Grotesk','Inter Tight',Inter,system-ui,sans-serif;
     font-weight:700; font-size:1.08rem; letter-spacing:-.015em; color:var(--st-ink); padding:2px; min-width:0;}
-  .st-nav-mark{flex:none; width:24px; height:24px; border-radius:8px; background:#141413;}
+  .st-nav-mark{flex:none; width:24px; height:24px; border-radius:8px; background:#0f172a;}
   .st-nav-icon{flex:none; width:30px; height:30px; display:grid; place-items:center; border:0; border-radius:8px; background:none;
     color:var(--st-mut); cursor:pointer; transition:.12s;}
   .st-nav-icon svg{width:18px; height:18px;}
-  .st-nav-icon:hover{background:rgba(20,20,19,.06); color:var(--st-ink);}
+  .st-nav-icon:hover{background:rgba(15,23,42,.06); color:var(--st-ink);}
   .st-nav-new{display:flex; align-items:center; gap:9px; width:100%; padding:9px 11px;
-    border:1px solid rgba(20,20,19,.07); border-radius:10px;
-    background:rgba(255,255,255,.72); font:inherit; font-size:.82rem; font-weight:500; color:var(--st-ink); cursor:pointer;
+    border:1px solid rgba(15,23,42,.07); border-radius:10px;
+    background:rgba(255,255,255,.78); font:inherit; font-size:.82rem; font-weight:500; color:var(--st-ink); cursor:pointer;
     transition:background .14s, border-color .14s, box-shadow .14s; margin-bottom:6px;}
   .st-nav-new svg{flex:none; width:16px; height:16px; color:var(--st-mut); transition:transform .25s cubic-bezier(.34,1.56,.64,1), color .12s;}
-  .st-nav-new:hover{background:#fff; border-color:rgba(20,20,19,.16); box-shadow:0 2px 8px rgba(20,20,19,.04);}
+  .st-nav-new:hover{background:#fff; border-color:rgba(15,23,42,.16); box-shadow:0 2px 8px rgba(15,23,42,.04);}
   .st-nav-new:hover svg{color:var(--st-accent); transform:rotate(90deg);}
   .st-nav-new:active svg{transform:rotate(90deg) scale(.85);}
   .st-nav-scroll{flex:1; min-height:0; overflow-y:auto; overflow-x:hidden; display:flex; flex-direction:column; gap:2px; padding-top:6px;
     scrollbar-width:thin; scrollbar-color:transparent transparent;}
-  .st-nav-scroll:hover{scrollbar-color:rgba(20,20,19,.18) transparent;}
+  .st-nav-scroll:hover{scrollbar-color:rgba(15,23,42,.18) transparent;}
   /* Overlay-style: transparent track (no white gutter), and the thumb's border
      is transparent + clipped to the padding box so there's no white edge — it
      only appears while hovering the list. */
   .st-nav-scroll::-webkit-scrollbar{width:8px;}
   .st-nav-scroll::-webkit-scrollbar-track{background:transparent;}
   .st-nav-scroll::-webkit-scrollbar-thumb{background:transparent; border-radius:99px; border:2px solid transparent; background-clip:padding-box;}
-  .st-nav-scroll:hover::-webkit-scrollbar-thumb{background:rgba(20,20,19,.18); background-clip:padding-box;}
+  .st-nav-scroll:hover::-webkit-scrollbar-thumb{background:rgba(15,23,42,.18); background-clip:padding-box;}
   .st-nav-lbl{font-size:.62rem; font-weight:600; letter-spacing:.03em; color:var(--st-mut); padding:12px 10px 4px;}
   .st-nav-lbl:first-child{padding-top:2px;}
   .st-nav-item{position:relative; display:flex; align-items:center; width:100%; padding:8px 10px; border:0;
     border-radius:9px; background:none; cursor:pointer; font:inherit; transition:background .12s, box-shadow .12s;}
-  .st-nav-item:hover{background:rgba(20,20,19,.05);}
-  .st-nav-item.is-on{background:#fff; box-shadow:inset 0 0 0 1px rgba(20,20,19,.06), 0 1px 4px rgba(20,20,19,.05);}
+  .st-nav-item:hover{background:rgba(15,23,42,.05);}
+  .st-nav-item.is-on{background:#fff; box-shadow:inset 0 0 0 1px rgba(15,23,42,.07), 0 1px 4px rgba(15,23,42,.05);}
   .st-nav-item b{flex:1; min-width:0; font-size:.78rem; font-weight:500; color:var(--st-ink); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; text-align:left;}
   .st-nav-item.is-on b{color:var(--st-ink); font-weight:600;}
   .st-nav-live{flex:none; width:8px; height:8px; border-radius:50%; background:var(--st-ok);
@@ -8633,9 +8633,9 @@ function _injectStyles() {
   .st-nav-menu button.is-danger:hover{background:rgba(220,38,38,.08);}
   .st-nav-user{display:flex; align-items:center; gap:10px; width:100%; padding:9px 10px 8px; border:0; border-top:1px solid var(--st-line-soft); border-radius:10px;
     background:none; cursor:pointer; font:inherit; transition:.12s; margin-top:8px;}
-  .st-nav-user:hover{background:rgba(20,20,19,.05);}
+  .st-nav-user:hover{background:rgba(15,23,42,.05);}
   .st-nav-ava{flex:none; width:30px; height:30px; border-radius:50%; display:grid; place-items:center;
-    background:#141413; color:#f7f7f5; font-weight:700; font-size:.78rem;}
+    background:#0f172a; color:#f8fafc; font-weight:700; font-size:.78rem;}
   .st-nav-uinfo{flex:1; min-width:0; display:flex; flex-direction:column; text-align:left;}
   .st-nav-uinfo b{font-size:.82rem; font-weight:600; color:var(--st-ink);}
   .st-nav-uinfo span{font-size:.66rem; color:var(--st-mut);}
@@ -8646,7 +8646,7 @@ function _injectStyles() {
     place-items:center; border:1px solid transparent; border-radius:9px; background:transparent; color:var(--st-mut); cursor:pointer;
     transition:background .16s ease, color .16s ease, border-color .16s ease, box-shadow .16s ease, transform .12s ease;}
   .st-navexpand svg{width:18px; height:18px; transition:transform .18s ease;}
-  .st-navexpand:hover{background:#fff; color:var(--st-ink); border-color:var(--st-line); box-shadow:0 2px 8px rgba(20,20,19,.07);}
+  .st-navexpand:hover{background:#fff; color:var(--st-ink); border-color:var(--st-line); box-shadow:0 2px 8px rgba(15,23,42,.07);}
   .st-navexpand:hover svg{transform:translateX(1px);}
   .st-navexpand:active{transform:scale(.9);}
   .st-collapsed .st-navexpand{display:grid; animation:st-fade .2s ease;}
@@ -8865,7 +8865,7 @@ function _injectStyles() {
   .st-msg--sys .st-txt{background:var(--st-card); border:1px solid var(--st-line); color:var(--st-ink);
     border-radius:12px;}
   .st-msg--user{justify-content:flex-end;}
-  .st-msg--user .st-txt{background:var(--st-accent); color:#fff; border-radius:12px 12px 3px 12px; max-width:80%;}
+  .st-msg--user .st-txt{background:#e9eef8; color:var(--st-ink); border:1px solid rgba(37,99,235,.14); border-radius:14px 14px 4px 14px; max-width:80%;}
   .st-txt{font-size:.86rem; line-height:1.5; padding:.55rem .7rem;}
   .st-txt strong{font-weight:600;}
   /* Markdown-rendered model answers (askModel): tidy paragraph/list rhythm. */
@@ -9229,10 +9229,10 @@ function _injectStyles() {
   .st-msg--report{width:100%;}
   .st-msg--report .st-rcard{flex:1;}
   .st-rcard{display:flex; align-items:center; gap:.85rem; width:100%; text-align:left; border:0;
-    background:linear-gradient(135deg, #2547f4, #4f6bff); border-radius:15px; padding:.95rem 1.05rem; cursor:pointer;
-    transition:.15s; box-shadow:0 6px 20px rgba(37,71,244,.22);}
-  .st-rcard:hover{box-shadow:0 8px 26px rgba(37,71,244,.30); transform:translateY(-1px);}
-  .st-rcard.is-active{box-shadow:0 8px 26px rgba(37,71,244,.30);}
+    background:linear-gradient(135deg, #1d4ed8, #2563eb); border-radius:15px; padding:.95rem 1.05rem; cursor:pointer;
+    transition:.15s; box-shadow:0 6px 20px rgba(37,99,235,.20);}
+  .st-rcard:hover{box-shadow:0 8px 26px rgba(37,99,235,.28); transform:translateY(-1px);}
+  .st-rcard.is-active{box-shadow:0 8px 26px rgba(37,99,235,.28);}
   .st-rcard-ico{flex:none; width:42px; height:42px; border-radius:11px; background:rgba(255,255,255,.18); color:#fff;
     display:flex; align-items:center; justify-content:center; font-size:1.2rem;}
   .st-rcard-body{flex:1; min-width:0; display:flex; flex-direction:column; gap:.15rem;}
@@ -9378,7 +9378,7 @@ function _injectStyles() {
   /* Composer is hidden while a run streams — the conversation shows only the
      process, like Kimi; it returns when the report is ready. */
   #screen-studio.st-running .st-composer{display:none;}
-  .st-composer:focus-within{border-color:var(--st-accent-soft); box-shadow:0 6px 22px rgba(37,71,244,.12);}
+  .st-composer:focus-within{border-color:var(--st-accent-soft); box-shadow:0 6px 22px rgba(37,99,235,.12);}
   .st-composer textarea{flex:1; resize:none; border:0; background:transparent; min-height:26px;
     padding:.45rem 0; font:inherit; font-size:.92rem; line-height:1.45; color:var(--st-ink); outline:none;}
   .st-composer button{flex:none; width:38px; height:38px; border:0; border-radius:11px; background:var(--st-accent);
@@ -9387,8 +9387,8 @@ function _injectStyles() {
 
   /* Workbench: a floating card inset from the paper canvas (Kimi-style —
      the chat stays flat on the background, the workbench elevates). */
-  .st-work{margin:16px 16px 16px 0; background:#fbfaf7; border-radius:20px;
-    box-shadow:0 10px 34px rgba(16,17,22,.10), 0 2px 8px rgba(16,17,22,.05);
+  .st-work{margin:16px 16px 16px 0; background:#ffffff; border:1px solid var(--st-line); border-radius:20px;
+    box-shadow:0 8px 30px rgba(15,23,42,.06), 0 1px 3px rgba(15,23,42,.04);
     overflow-x:hidden; padding:.85rem 2rem 1.9rem; min-height:0; position:relative;
     display:flex; flex-direction:column;}
   /* Only the INNER padding goes, so the canvas can run edge to edge. The card
@@ -9428,15 +9428,15 @@ function _injectStyles() {
   /* One compact header row: tabs (left) + Task Progress (right) share it, with
      a full-width divider under the whole row. No separate title row. */
   .st-work-head{flex:none; display:flex; flex-direction:row; align-items:flex-end; justify-content:space-between;
-    gap:1rem; margin-bottom:1rem; border-bottom:1px solid var(--st-line); min-height:34px;}
+    gap:.65rem; margin-bottom:1rem; border-bottom:1px solid var(--st-line); min-height:34px;}
   .st-head-spacer{flex:1;}
 
   /* Workbench tabs — underline-style segmented control; the divider now lives
      on the header row, so the tab strip itself is border-free. */
-  .st-tabs{flex:1 1 auto; min-width:0; display:flex; gap:.18rem; overflow-x:auto; scrollbar-width:none;}
+  .st-tabs{flex:1 1 auto; min-width:0; display:flex; gap:.12rem; overflow-x:auto; scrollbar-width:none;}
   .st-tabs::-webkit-scrollbar{display:none;}
-  .st-tab{flex:none; white-space:nowrap; border:0; background:none; font:inherit; font-size:.82rem; color:var(--st-mut); cursor:pointer;
-    padding:.55rem .18rem; margin-right:.65rem; position:relative; transition:color .12s;}
+  .st-tab{flex:none; white-space:nowrap; border:0; background:none; font:inherit; font-size:.8rem; color:var(--st-mut); cursor:pointer;
+    padding:.55rem .12rem; margin-right:.52rem; position:relative; transition:color .12s;}
   .st-tab:last-child{margin-right:0;}
   .st-tab:hover{color:var(--st-ink);}
   .st-tab.is-on{color:var(--st-accent); font-weight:600;}
@@ -9659,16 +9659,19 @@ function _injectStyles() {
      top of the workbench during simulating/report (Kimi-style). */
   /* A lightweight status LINE under the title (Kimi-style) — a status dot +
      plain text, no border/box. Clickable to expand the stage list. */
-  .st-prog{position:relative; margin:0 0 .5rem; min-width:0; max-width:min(48%, 430px); align-self:center;}
-  .st-prog-sum{display:inline-flex; align-items:center; gap:.5rem; max-width:100%; background:none; border:0;
+  .st-prog{position:relative; flex:0 1 auto; margin:0 0 .5rem; min-width:0; max-width:min(36%, 230px); align-self:center;}
+  .st-prog-sum{display:inline-flex; align-items:center; gap:.45rem; max-width:100%; background:none; border:0;
     padding:.1rem 0; cursor:pointer; color:inherit; transition:.12s;}
   .st-prog-ico{flex:none; width:9px; height:9px; border-radius:50%; background:#22c55e;
     box-shadow:0 0 0 3px rgba(34,197,94,.16); animation:st-dotpulse 1.8s ease infinite;}
   .st-prog-ico i{display:none;}
   @keyframes st-dotpulse{0%,100%{box-shadow:0 0 0 3px rgba(34,197,94,.16);}50%{box-shadow:0 0 0 5px rgba(34,197,94,.08);}}
-  .st-prog-txt{min-width:0; display:flex; align-items:baseline; gap:.5rem; overflow:hidden;}
-  .st-prog-txt b{font-size:.82rem; font-weight:600; flex:none; color:var(--st-ink);}
-  .st-prog-txt span{font-size:.8rem; color:var(--st-mut); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
+  .st-prog-txt{min-width:0; display:flex; align-items:baseline; gap:.45rem; overflow:hidden;}
+  .st-prog-txt b{font-size:.78rem; font-weight:600; flex:none; color:var(--st-ink);}
+  .st-prog-txt span{font-size:.76rem; color:var(--st-mut); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
+  @media (max-width:1360px){
+    .st-prog-txt span{display:none;}
+  }
   .st-prog-sum:hover .st-prog-txt b{color:var(--st-accent);}
   /* Chevron hugs the text (small gap) and self-centers vertically. */
   .st-prog-chev{flex:none; align-self:center; margin-left:-.15rem; font-style:normal; color:var(--st-mut); font-size:.72rem; transition:transform .15s; opacity:.55;}
@@ -9969,18 +9972,18 @@ function _injectStyles() {
      modelled on Claude's Effort slider. Labels sit above the two ends. */
   .st-conf-ends{display:flex; justify-content:space-between; width:100%; max-width:230px; font-size:.7rem; color:var(--st-mut); margin-bottom:.25rem;}
   .st-conf-slider{position:relative; width:100%; max-width:230px; height:24px; display:flex; align-items:center;}
-  .st-conf-track{position:absolute; inset:0; border-radius:12px; background:#eae6dc; border:1px solid #d5d0c4; box-shadow:inset 0 1px 2px rgba(0,0,0,.06);}
-  .st-conf-fill{position:absolute; left:1px; top:1px; bottom:1px; width:0; border-radius:11px; background:#c6bfae; pointer-events:none; transition:width .12s cubic-bezier(.16,1,.3,1);}
+  .st-conf-track{position:absolute; inset:0; border-radius:12px; background:#e2e8f0; border:1px solid #cbd5e1; box-shadow:inset 0 1px 2px rgba(15,23,42,.06);}
+  .st-conf-fill{position:absolute; left:1px; top:1px; bottom:1px; width:0; border-radius:11px; background:#94a3b8; pointer-events:none; transition:width .12s cubic-bezier(.16,1,.3,1);}
   .st-conf-dots{position:absolute; left:0; right:0; display:flex; justify-content:space-between; padding:0 12px; pointer-events:none;}
-  .st-conf-dot{width:3px; height:3px; border-radius:50%; background:#8f8878;}
+  .st-conf-dot{width:3px; height:3px; border-radius:50%; background:#64748b;}
   .st-conf-range{position:relative; width:100%; height:24px; margin:0; background:transparent; -webkit-appearance:none; appearance:none; cursor:pointer;}
   .st-conf-range:focus{outline:none;}
   .st-conf-range::-webkit-slider-runnable-track{height:24px; background:transparent; border:0;}
   .st-conf-range::-webkit-slider-thumb{-webkit-appearance:none; width:24px; height:18px; margin-top:3px; border-radius:7px;
-    background:#fff; border:1px solid #cbc6b9; box-shadow:0 1px 3px rgba(0,0,0,.2); cursor:pointer;}
+    background:#fff; border:1px solid #cbd5e1; box-shadow:0 1px 3px rgba(15,23,42,.18); cursor:pointer;}
   .st-conf-range::-moz-range-track{height:24px; background:transparent; border:0;}
   .st-conf-range::-moz-range-thumb{width:24px; height:18px; border-radius:7px; background:#fff;
-    border:1px solid #cbc6b9; box-shadow:0 1px 3px rgba(0,0,0,.2); cursor:pointer;}
+    border:1px solid #cbd5e1; box-shadow:0 1px 3px rgba(15,23,42,.18); cursor:pointer;}
   .st-slider b{font-size:.82rem; width:56px; text-align:right; font-variant-numeric:tabular-nums;}
   .st-slider b.is-accent{color:var(--st-accent);}
 
@@ -10102,7 +10105,7 @@ function _injectStyles() {
        pill took ~half), so they couldn't scroll and the first tab hid under
        the floating ☰ button. Stacking gives the tab strip the full width. */
     .st-work-head{flex-direction:column; align-items:stretch; gap:.5rem;
-      position:sticky; top:0; z-index:12; background:#fbfaf7; margin-bottom:.7rem;
+      position:sticky; top:0; z-index:12; background:#ffffff; margin-bottom:.7rem;
       /* Clear the absolutely-positioned ☰ nav button (top/left:14px, 32px tall,
          so it spans y≈14–46px) so it never overlaps the header content. */
       padding-top:46px;}
