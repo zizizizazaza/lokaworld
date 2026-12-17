@@ -9670,6 +9670,7 @@ function _injectStyles() {
   .st-prog-txt b{font-size:.78rem; font-weight:600; flex:none; color:var(--st-ink);}
   .st-prog-txt span{font-size:.76rem; color:var(--st-mut); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
   @media (max-width:1360px){
+    .st-prog{flex:none; max-width:none;}
     .st-prog-txt span{display:none;}
   }
   .st-prog-sum:hover .st-prog-txt b{color:var(--st-accent);}
