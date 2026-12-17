@@ -1536,13 +1536,12 @@ export const SANDBOX_CSS = `
 
   .mx-hero-wrap{position:relative; display:inline-flex; flex-direction:column; align-items:center;}
   .mx-title{
-    font-family:'Fraunces','Source Serif 4',Georgia,serif;
-    font-variation-settings:'opsz' 144, 'SOFT' 100, 'WONK' 1;
-    font-weight:800; font-size:clamp(3.9rem,7vw,5.5rem);
-    line-height:1.02; letter-spacing:-.035em; color:#141d38;
+    font-family:'Familjen Grotesk','Inter Tight',sans-serif;
+    font-weight:700; font-size:clamp(3.6rem,6.6vw,5.2rem);
+    line-height:1; letter-spacing:-.045em; color:#141d38;
     margin:0; user-select:none;
   }
-  .mx-title *{font-family:inherit !important; font-variation-settings:inherit;}
+  .mx-title *{font-family:inherit !important;}
   .mx-what{color:#141d38;}
   .mx-if{
     font-style:italic; font-weight:700; color:#d97757;
