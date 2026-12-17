@@ -2287,7 +2287,7 @@ export function createStudio(onExit, onProfile) {
       esc: _esc,
       initialMode: state.simKind,
       onModeChange: (m) => setSimKind(m),
-      onWatchReplay: () => playDemo(HOME_DEMO),
+      onWatchReplay: () => { setSimKind('economic'); playDemo(HOME_DEMO); },
       onRunRealBackend: async (promptText, payload) => {
         if (!requireLogin()) return;
         if (!await requireInvite()) return;
