@@ -1542,6 +1542,7 @@ export const SANDBOX_CSS = `
     line-height:1.02; letter-spacing:-.035em; color:#141d38;
     margin:0; user-select:none;
   }
+  .mx-title *{font-family:inherit !important; font-variation-settings:inherit;}
   .mx-what{color:#141d38;}
   .mx-if{
     font-style:italic; font-weight:700; color:#d97757;
