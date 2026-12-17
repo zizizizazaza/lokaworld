@@ -365,12 +365,8 @@ export function mountSandboxHome({ homeEl, shellEl, esc, initialMode = 'personal
     return 'Offline preview · Ready to run';
   }
 
-  // Loka Twin state (Step 1 modal -> To C card -> synced into Personal workbench)
-  let twinAuthorized = false;
+  // Loka Twin preview modal state (Coming soon — real sync via chat.loka.global)
   let twinAuthModal = false;
-  let twinAuthorizing = false;
-  let twinAttached = false;
-  let twinDrawerOpen = false;
   let panelOpen = true;
   let advancedOpen = false;
   let addingGroup = false;
@@ -386,14 +382,6 @@ export function mountSandboxHome({ homeEl, shellEl, esc, initialMode = 'personal
       surpriseTimer = null;
     }
   }
-  let twinProfile = {
-    hasData: true,
-    name: 'Ellie’s Twin',
-    dataFit: 92,
-    similarity: 88,
-    entries: 1284,
-    strengths: ['Product Strategy', 'Solo Business', 'Career Moves', 'Negotiation'],
-  };
 
   let prevStep = null;
 
@@ -405,7 +393,7 @@ export function mountSandboxHome({ homeEl, shellEl, esc, initialMode = 'personal
     stopSurpriseTyping();
     currentPrompt = promptText.trim();
     if (!currentPrompt) return;
-    twinDrawerOpen = false;
+    twinAuthModal = false;
     panelOpen = true;
     advancedOpen = false;
     addingGroup = false;
@@ -474,115 +462,6 @@ export function mountSandboxHome({ homeEl, shellEl, esc, initialMode = 'personal
       ? 'If I start a one-person business with $5,000, what happens in 12 months?'
       : 'If every taxi in a major city turns into a robotaxi overnight, what happens in 12 months?';
 
-    const twinDrawer = (isPers && twinAuthorized && twinDrawerOpen) ? `
-      <div class="mx-twin-drawer">
-        <div class="mx-tc-head">
-          <div class="mx-tc-who">
-            <div class="mx-tc-ava">${CUTE_AGENT_AVATAR}</div>
-            <div>
-              <div class="mx-tc-name-row">
-                <b>${esc(twinProfile.name)}</b>
-                <span class="mx-tc-status${twinProfile.hasData ? ' is-ready' : ''}">
-                  <i></i>${twinProfile.hasData ? 'Data Ready' : 'No Data Yet'}
-                </span>
-              </div>
-              <span class="mx-tc-sub">${twinProfile.hasData ? 'Synced from chat.loka.global · Ready to step into your simulation' : 'Start a quick chat on chat.loka.global to train your Twin'}</span>
-            </div>
-          </div>
-          <button type="button" class="mx-td-x" id="mx-td-x" aria-label="Close">&times;</button>
-        </div>
-
-        <div class="mx-tc-stats">
-          <div class="mx-tc-stat">
-            <span class="mx-tc-lbl">Data Fit</span>
-            <b>${twinProfile.hasData ? `${twinProfile.dataFit}%` : '—'}</b>
-            <div class="mx-tc-bar"><i style="width:${twinProfile.hasData ? twinProfile.dataFit : 0}%"></i></div>
-          </div>
-          <div class="mx-tc-stat">
-            <span class="mx-tc-lbl">Similarity to You</span>
-            <b>${twinProfile.hasData ? `${twinProfile.similarity}%` : '—'}</b>
-            <div class="mx-tc-bar"><i style="width:${twinProfile.hasData ? twinProfile.similarity : 0}%"></i></div>
-          </div>
-          <div class="mx-tc-stat">
-            <span class="mx-tc-lbl">Data Entries</span>
-            <b>${twinProfile.hasData ? twinProfile.entries.toLocaleString() : '0'}</b>
-            <span class="mx-tc-note">memories &amp; choices</span>
-          </div>
-        </div>
-
-        <div class="mx-tc-skills">
-          <span class="mx-tc-lbl">Best At</span>
-          <div class="mx-tc-tags">
-            ${twinProfile.strengths.map((st) => `<span class="mx-tc-tag">${esc(st)}</span>`).join('')}
-          </div>
-        </div>
-
-        <div class="mx-tc-foot">
-          <div class="mx-tc-foot-l">
-            <a class="mx-tc-link" href="https://chat.loka.global/" target="_blank" rel="noopener">Manage on chat.loka.global &nearr;</a>
-            <button type="button" class="mx-tc-disc" id="mx-td-disc">Disconnect</button>
-          </div>
-          <button type="button" class="mx-tc-cta${twinAttached ? ' is-on' : ''}" id="mx-td-apply">
-            ${twinAttached ? '✓ Using My Twin' : 'Bring Twin into Sandbox'}
-          </button>
-        </div>
-      </div>` : '';
-
-    const authModal = twinAuthModal ? `
-      <div class="mx-modal-scrim" id="mx-auth-scrim">
-        <div class="mx-modal" role="dialog" aria-modal="true" aria-labelledby="mx-auth-title">
-          <div class="mx-imp-head">
-            <div>
-              <h3 id="mx-auth-title">Import your Twin</h3>
-              <p>Choose a platform to sync your behavioral profile</p>
-            </div>
-            <button type="button" class="mx-td-x" id="mx-auth-cancel" aria-label="Close">&times;</button>
-          </div>
-
-          <div class="mx-imp-list">
-            <div class="mx-imp-row is-primary">
-              <div class="mx-imp-l">
-                <span class="mx-imp-ico is-loka">${iconSvg('twin')}</span>
-                <div>
-                  <b>Loka Chat</b>
-                  <span>chat.loka.global</span>
-                </div>
-              </div>
-              <button type="button" class="mx-cta mx-imp-btn" id="mx-auth-confirm" ${twinAuthorizing ? 'disabled' : ''}>
-                ${twinAuthorizing ? 'Connecting...' : 'Connect'}
-              </button>
-            </div>
-
-            <div class="mx-imp-row is-soon">
-              <div class="mx-imp-l">
-                <span class="mx-imp-ico">${iconSvg('cpu')}</span>
-                <div>
-                  <b>ChatGPT Memory</b>
-                  <span>Import personal preferences</span>
-                </div>
-              </div>
-              <span class="mx-soon-tag">Soon</span>
-            </div>
-
-            <div class="mx-imp-row is-soon">
-              <div class="mx-imp-l">
-                <span class="mx-imp-ico">${iconSvg('globe')}</span>
-                <div>
-                  <b>X / Social Profile</b>
-                  <span>Public voice &amp; interests</span>
-                </div>
-              </div>
-              <span class="mx-soon-tag">Soon</span>
-            </div>
-          </div>
-
-          <div class="mx-imp-foot">
-            <span>Read-only &middot; Never posts on your behalf</span>
-            <a href="https://chat.loka.global/" target="_blank" rel="noopener">New to Loka Chat? &nearr;</a>
-          </div>
-        </div>
-      </div>` : '';
-
     const animateEntry = shouldAnimateEntry;
     shouldAnimateEntry = false;
     const prevWasWorld = prevModeForSlide === 'economic';
@@ -609,9 +488,9 @@ export function mountSandboxHome({ homeEl, shellEl, esc, initialMode = 'personal
           <div class="mx-comp-bar">
             <div class="mx-comp-left">
               ${isPers ? `
-                <button type="button" class="mx-twin-chip${twinAttached ? ' is-on' : ''}" id="mx-twin-open">
+                <button type="button" class="mx-twin-chip" id="mx-twin-open">
                   <span class="mx-chip-bot">${CUTE_AGENT_AVATAR}</span>
-                  <span>${twinAttached ? 'Loka Twin on' : 'Use Loka Twin'}</span>
+                  <span>Use Loka Twin</span>
                 </button>
                 <button type="button" class="mx-surprise-btn" id="mx-surprise" title="Pick a fun personal scenario">
                   <span class="mx-dice-ico">${iconSvg('dice')}</span>
@@ -621,7 +500,6 @@ export function mountSandboxHome({ homeEl, shellEl, esc, initialMode = 'personal
             <button type="button" class="mx-cta" id="mx-enter">Configure Sandbox <span class="mx-cta-arr">&rarr;</span></button>
           </div>
         </div>
-        ${twinDrawer}
 
         <div class="mx-cards">
           ${deck.map((p, idx) => `
@@ -638,7 +516,7 @@ export function mountSandboxHome({ homeEl, shellEl, esc, initialMode = 'personal
           <span class="mx-doodle-ul" aria-hidden="true">${DOODLE_UNDERLINE}</span>
         </button>
       </div>
-      ${authModal}`;
+      ${renderAuthModal()}`;
 
     const thumbEl = homeEl.querySelector('.mx-mode-thumb');
     if (thumbEl) {
@@ -672,7 +550,6 @@ export function mountSandboxHome({ homeEl, shellEl, esc, initialMode = 'personal
       const nextMode = b.dataset.mode;
       if (nextMode === mode) return;
       mode = nextMode;
-      twinDrawerOpen = false;
       shouldAnimateEntry = true;
       onModeChange && onModeChange(mode);
       renderEntry();
@@ -717,44 +594,10 @@ export function mountSandboxHome({ homeEl, shellEl, esc, initialMode = 'personal
     homeEl.querySelector('#mx-twin-open')?.addEventListener('click', () => {
       stopSurpriseTyping();
       currentPrompt = inp.value;
-      if (!twinAuthorized) {
-        twinAuthModal = true;
-        renderEntry();
-        return;
-      }
-      twinDrawerOpen = !twinDrawerOpen;
+      twinAuthModal = true;
       renderEntry();
     });
-    homeEl.querySelector('#mx-auth-cancel')?.addEventListener('click', () => {
-      twinAuthModal = false; twinAuthorizing = false; renderEntry();
-    });
-    homeEl.querySelector('#mx-auth-scrim')?.addEventListener('click', (e) => {
-      if (e.target.id === 'mx-auth-scrim') { twinAuthModal = false; twinAuthorizing = false; renderEntry(); }
-    });
-    homeEl.querySelector('#mx-auth-confirm')?.addEventListener('click', () => {
-      if (twinAuthorizing) return;
-      twinAuthorizing = true;
-      renderEntry();
-      setTimeout(() => {
-        twinAuthorizing = false;
-        twinAuthModal = false;
-        twinAuthorized = true;
-        twinDrawerOpen = true;
-        renderEntry();
-      }, 480);
-    });
-    homeEl.querySelector('#mx-td-x')?.addEventListener('click', () => {
-      currentPrompt = inp.value; twinDrawerOpen = false; renderEntry();
-    });
-    homeEl.querySelector('#mx-td-disc')?.addEventListener('click', () => {
-      twinAuthorized = false; twinAttached = false; twinDrawerOpen = false; renderEntry();
-    });
-    homeEl.querySelector('#mx-td-apply')?.addEventListener('click', () => {
-      currentPrompt = inp.value;
-      twinAttached = !twinAttached;
-      if (twinAttached) twinDrawerOpen = false;
-      renderEntry();
-    });
+    bindAuthModalEvents();
     homeEl.querySelectorAll('.mx-card').forEach((card) => {
       card.addEventListener('click', () => enterWorkbench(card.dataset.preset, card.dataset.pmode));
     });
@@ -777,9 +620,15 @@ export function mountSandboxHome({ homeEl, shellEl, esc, initialMode = 'personal
       <div class="mx-modal-scrim" id="mx-auth-scrim">
         <div class="mx-modal" role="dialog" aria-modal="true" aria-labelledby="mx-auth-title">
           <div class="mx-imp-head">
-            <div>
-              <h3 id="mx-auth-title">Import your Twin</h3>
-              <p>Choose a platform to sync your behavioral profile</p>
+            <div class="mx-soon-hero">
+              <div class="mx-tc-ava">${CUTE_AGENT_AVATAR}</div>
+              <div>
+                <div class="mx-soon-title-row">
+                  <h3 id="mx-auth-title">Loka Twin</h3>
+                  <span class="mx-soon-pill">Coming soon</span>
+                </div>
+                <p>Sync your behavioral twin from chat.loka.global directly into your simulations.</p>
+              </div>
             </div>
             <button type="button" class="mx-td-x" id="mx-auth-cancel" aria-label="Close">&times;</button>
           </div>
@@ -790,12 +639,10 @@ export function mountSandboxHome({ homeEl, shellEl, esc, initialMode = 'personal
                 <span class="mx-imp-ico is-loka">${iconSvg('twin')}</span>
                 <div>
                   <b>Loka Chat</b>
-                  <span>chat.loka.global</span>
+                  <span>chat.loka.global &middot; model-layer sync</span>
                 </div>
               </div>
-              <button type="button" class="mx-cta mx-imp-btn" id="mx-auth-confirm" ${twinAuthorizing ? 'disabled' : ''}>
-                ${twinAuthorizing ? 'Connecting...' : 'Connect'}
-              </button>
+              <span class="mx-soon-tag is-accent">Coming soon</span>
             </div>
 
             <div class="mx-imp-row is-soon">
@@ -806,7 +653,7 @@ export function mountSandboxHome({ homeEl, shellEl, esc, initialMode = 'personal
                   <span>Import personal preferences</span>
                 </div>
               </div>
-              <span class="mx-soon-tag">Soon</span>
+              <span class="mx-soon-tag">Planned</span>
             </div>
 
             <div class="mx-imp-row is-soon">
@@ -817,41 +664,27 @@ export function mountSandboxHome({ homeEl, shellEl, esc, initialMode = 'personal
                   <span>Public voice &amp; interests</span>
                 </div>
               </div>
-              <span class="mx-soon-tag">Soon</span>
+              <span class="mx-soon-tag">Planned</span>
             </div>
           </div>
 
           <div class="mx-imp-foot">
-            <span>Read-only &middot; Never posts on your behalf</span>
-            <a href="https://chat.loka.global/" target="_blank" rel="noopener">New to Loka Chat? &nearr;</a>
+            <a href="https://chat.loka.global/" target="_blank" rel="noopener">Explore chat.loka.global &nearr;</a>
+            <button type="button" class="mx-cta mx-imp-btn" id="mx-auth-ok">Got it</button>
           </div>
         </div>
       </div>`;
   }
 
-  function bindAuthModalEvents(onAfterConnect) {
-    homeEl.querySelector('#mx-auth-cancel')?.addEventListener('click', () => {
+  function bindAuthModalEvents() {
+    const close = () => {
       twinAuthModal = false;
-      twinAuthorizing = false;
       render();
-    });
+    };
+    homeEl.querySelector('#mx-auth-cancel')?.addEventListener('click', close);
+    homeEl.querySelector('#mx-auth-ok')?.addEventListener('click', close);
     homeEl.querySelector('#mx-auth-scrim')?.addEventListener('click', (e) => {
-      if (e.target.id === 'mx-auth-scrim') {
-        twinAuthModal = false;
-        twinAuthorizing = false;
-        render();
-      }
-    });
-    homeEl.querySelector('#mx-auth-confirm')?.addEventListener('click', () => {
-      if (twinAuthorizing) return;
-      twinAuthorizing = true;
-      render();
-      setTimeout(() => {
-        twinAuthorizing = false;
-        twinAuthModal = false;
-        twinAuthorized = true;
-        onAfterConnect();
-      }, 480);
+      if (e.target.id === 'mx-auth-scrim') close();
     });
   }
 
@@ -935,19 +768,18 @@ export function mountSandboxHome({ homeEl, shellEl, esc, initialMode = 'personal
               <section class="sb2-protag">
                 <div class="sb2-protag-head">
                   <div class="sb2-who">
-                    <div class="sb2-ava${twinAttached ? ' is-twin' : ''}">
-                      ${twinAttached ? CUTE_AGENT_AVATAR : iconSvg('user')}
+                    <div class="sb2-ava">
+                      ${iconSvg('user')}
                     </div>
                     <div class="sb2-who-txt">
                       <div class="sb2-who-row">
-                        <b>${twinAttached ? esc(twinProfile.name) : 'You'}</b>
-                        ${twinAttached ? `<span class="sb2-twin-badge">${twinProfile.similarity}% match &middot; ${twinProfile.entries.toLocaleString()} entries</span>` : ''}
+                        <b>You</b>
                       </div>
-                      <span>${twinAttached ? 'Synced behavioral profile active in this scenario' : 'Adjust starting numbers directly or attach your Twin'}</span>
+                      <span>Adjust starting numbers directly to test your own scenario</span>
                     </div>
                   </div>
-                  <button type="button" class="sb2-twin-btn${twinAttached ? ' is-on' : ''}" id="sb2-twin-switch">
-                    ${twinAttached ? 'Use baseline' : 'Switch to Twin'}
+                  <button type="button" class="sb2-twin-btn" id="sb2-twin-switch">
+                    Use Loka Twin
                   </button>
                 </div>
 
@@ -1113,18 +945,10 @@ export function mountSandboxHome({ homeEl, shellEl, esc, initialMode = 'personal
       render();
     });
     homeEl.querySelector('#sb2-twin-switch')?.addEventListener('click', () => {
-      if (!twinAttached && !twinAuthorized) {
-        twinAuthModal = true;
-        render();
-        return;
-      }
-      twinAttached = !twinAttached;
+      twinAuthModal = true;
       renderPersonalWorkbench();
     });
-    bindAuthModalEvents(() => {
-      twinAttached = true;
-      render();
-    });
+    bindAuthModalEvents();
 
     homeEl.querySelectorAll('[data-inidx]').forEach((el) => el.addEventListener('input', () => {
       const idx = Number(el.dataset.inidx);
@@ -1228,7 +1052,7 @@ export function mountSandboxHome({ homeEl, shellEl, esc, initialMode = 'personal
     }));
 
     homeEl.querySelector('#sb2-run').addEventListener('click', () => {
-      onRunRealBackend && onRunRealBackend(currentPrompt, { simKind: 'personal', personalCard: c, twinAttached, twinProfile });
+      onRunRealBackend && onRunRealBackend(currentPrompt, { simKind: 'personal', personalCard: c, twinAttached: false });
     });
   }
 
@@ -2086,7 +1910,11 @@ export const SANDBOX_CSS = `
   .mx-imp-l b{display:block; font-size:.84rem; font-weight:600; color:#0F172A;}
   .mx-imp-l > div > span{display:block; font-size:.72rem; color:#64748b; margin-top:1px;}
   .mx-imp-btn{padding:7px 14px !important; font-size:.76rem !important;}
+  .mx-soon-hero{display:flex; align-items:flex-start; gap:12px;}
+  .mx-soon-title-row{display:flex; align-items:center; gap:8px; flex-wrap:wrap;}
+  .mx-soon-pill{font-size:.66rem; font-weight:600; color:#1d4ed8; background:rgba(37,99,235,.09); border:1px solid rgba(37,99,235,.18); padding:2px 9px; border-radius:999px; white-space:nowrap;}
   .mx-soon-tag{font-size:.68rem; font-weight:600; color:#94a3b8; background:#e8edf5; padding:3px 9px; border-radius:999px;}
+  .mx-soon-tag.is-accent{color:#1d4ed8; background:rgba(37,99,235,.09);}
   .mx-imp-foot{display:flex; justify-content:space-between; align-items:center; gap:10px; margin-top:16px; padding-top:12px; border-top:1px solid rgba(15,23,42,.07); font-size:.71rem; color:#94a3b8;}
   .mx-imp-foot a{color:#475569; text-decoration:none; font-weight:500;}
   .mx-imp-foot a:hover{color:#0F172A; text-decoration:underline;}
