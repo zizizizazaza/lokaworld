@@ -371,7 +371,8 @@ export function mountSandboxHome({ homeEl, shellEl, esc, initialMode = 'personal
   let twinAuthorizing = false;
   let twinAttached = false;
   let twinDrawerOpen = false;
-  let drawerOpen = false;
+  let panelOpen = true;
+  let advancedOpen = false;
   let addingGroup = false;
   let shouldAnimateEntry = true;
   let shouldAnimateWb = false;
@@ -405,7 +406,8 @@ export function mountSandboxHome({ homeEl, shellEl, esc, initialMode = 'personal
     currentPrompt = promptText.trim();
     if (!currentPrompt) return;
     twinDrawerOpen = false;
-    drawerOpen = false;
+    panelOpen = true;
+    advancedOpen = false;
     addingGroup = false;
     shouldAnimateWb = true;
     step = 'analyzing';
@@ -898,193 +900,214 @@ export function mountSandboxHome({ homeEl, shellEl, esc, initialMode = 'personal
     const dockMeta = c.variants.length
       ? `${c.sim.agents} agents · ${c.sim.rounds} rounds · ${c.variants.length} what-if`
       : `${c.sim.agents} agents · ${c.sim.rounds} rounds`;
+    const renderSimSlider = (k) => {
+      const b = PERSONAL_SIM_BOUNDS[k];
+      const v = c.sim[k] ?? b.min;
+      const pct = Math.round(((v - b.min) / Math.max(1, b.max - b.min)) * 100);
+      return `
+        <div class="mx-slider-row">
+          <div class="mx-slider-meta"><span>${esc(b.label)}</span><b data-sval="${k}">${v}</b></div>
+          <div class="mx-pill-track">
+            <div class="mx-pill-fill" data-sfill="${k}" style="width:${pct}%"></div>
+            <input type="range" min="${b.min}" max="${b.max}" step="${b.step}" value="${v}" data-sim="${k}">
+          </div>
+        </div>`;
+    };
 
     homeEl.innerHTML = `
       <div class="sb2-shell">
         <header class="sb2-top">
           <button type="button" class="mx-back" id="sb2-back">&larr; What if...?</button>
           <div class="sb2-title" title="${esc(currentPrompt)}">${esc(currentPrompt)}</div>
-          <span class="sb2-scope">My Life &middot; ${esc(horizonText)}</span>
+          <div class="sb2-top-r">
+            <span class="sb2-scope" id="sb2-scope">My Life &middot; ${esc(horizonText)}</span>
+            <button type="button" class="sb2-panel-toggle${panelOpen ? ' is-on' : ''}" id="sb2-toggle-panel" aria-expanded="${panelOpen}">
+              ${iconSvg('sliders')}
+              <span>${panelOpen ? 'Hide controls' : 'Controls'}</span>
+            </button>
+          </div>
         </header>
 
-        <main class="sb2-stage">
-          <div class="sb2-canvas sb2-canvas-pers${animateWb ? ' is-entering' : ''}">
-            <!-- Protagonist + inline variables -->
-            <section class="sb2-protag">
-              <div class="sb2-protag-head">
-                <div class="sb2-who">
-                  <div class="sb2-ava${twinAttached ? ' is-twin' : ''}">
-                    ${twinAttached ? CUTE_AGENT_AVATAR : iconSvg('user')}
-                  </div>
-                  <div class="sb2-who-txt">
-                    <div class="sb2-who-row">
-                      <b>${twinAttached ? esc(twinProfile.name) : 'You'}</b>
-                      ${twinAttached ? `<span class="sb2-twin-badge">${twinProfile.similarity}% match &middot; ${twinProfile.entries.toLocaleString()} entries</span>` : ''}
+        <div class="sb2-workspace${panelOpen ? '' : ' is-solo'}">
+          <main class="sb2-stage">
+            <div class="sb2-canvas sb2-canvas-pers${animateWb ? ' is-entering' : ''}">
+              <!-- Protagonist + inline variables -->
+              <section class="sb2-protag">
+                <div class="sb2-protag-head">
+                  <div class="sb2-who">
+                    <div class="sb2-ava${twinAttached ? ' is-twin' : ''}">
+                      ${twinAttached ? CUTE_AGENT_AVATAR : iconSvg('user')}
                     </div>
-                    <span>${twinAttached ? 'Synced behavioral profile active in this scenario' : 'Adjust starting numbers directly or attach your Twin'}</span>
+                    <div class="sb2-who-txt">
+                      <div class="sb2-who-row">
+                        <b>${twinAttached ? esc(twinProfile.name) : 'You'}</b>
+                        ${twinAttached ? `<span class="sb2-twin-badge">${twinProfile.similarity}% match &middot; ${twinProfile.entries.toLocaleString()} entries</span>` : ''}
+                      </div>
+                      <span>${twinAttached ? 'Synced behavioral profile active in this scenario' : 'Adjust starting numbers directly or attach your Twin'}</span>
+                    </div>
                   </div>
+                  <button type="button" class="sb2-twin-btn${twinAttached ? ' is-on' : ''}" id="sb2-twin-switch">
+                    ${twinAttached ? 'Use baseline' : 'Switch to Twin'}
+                  </button>
                 </div>
-                <button type="button" class="sb2-twin-btn${twinAttached ? ' is-on' : ''}" id="sb2-twin-switch">
-                  ${twinAttached ? 'Use baseline' : 'Switch to Twin'}
-                </button>
+
+                ${c.inputs.length ? `
+                  <div class="sb2-pills">
+                    ${c.inputs.map((inp, idx) => {
+                      const unitTxt = fmtUnit(inp.unit, c.currency);
+                      return `
+                      <label class="sb2-num-pill">
+                        <span class="sb2-pill-lbl">${esc(inp.label)}</span>
+                        <span class="sb2-pill-val">
+                          <input type="number" step="any" data-inidx="${idx}" value="${inp.value == null ? '' : esc(String(inp.value))}" placeholder="auto" aria-label="${esc(inp.label)}">
+                          ${unitTxt ? `<i>${esc(unitTxt)}</i>` : ''}
+                        </span>
+                      </label>`;
+                    }).join('')}
+                  </div>` : ''}
+              </section>
+
+              <!-- Fork arcs -->
+              <div class="sb2-fork-wrap">
+                ${buildForkSvg(c.options.length, totalCols)}
               </div>
 
-              ${c.inputs.length ? `
-                <div class="sb2-pills">
-                  ${c.inputs.map((inp, idx) => {
-                    const unitTxt = fmtUnit(inp.unit, c.currency);
-                    return `
-                    <label class="sb2-num-pill">
-                      <span class="sb2-pill-lbl">${esc(inp.label)}</span>
-                      <span class="sb2-pill-val">
-                        <input type="number" step="any" data-inidx="${idx}" value="${inp.value == null ? '' : esc(String(inp.value))}" placeholder="auto" aria-label="${esc(inp.label)}">
-                        ${unitTxt ? `<i>${esc(unitTxt)}</i>` : ''}
-                      </span>
-                    </label>`;
-                  }).join('')}
-                </div>` : ''}
-            </section>
-
-            <!-- Fork arcs -->
-            <div class="sb2-fork-wrap">
-              ${buildForkSvg(c.options.length, totalCols)}
+              <!-- Branch cards -->
+              <section class="sb2-paths" style="--cols:${totalCols}">
+                ${c.options.map((o, i) => `
+                  <div class="sb2-path-card">
+                    <div class="sb2-path-top">
+                      <span class="sb2-path-tag">Path ${i + 1}</span>
+                      ${c.options.length > 2 ? `<button type="button" class="sb2-x" data-delopt="${i}" aria-label="Remove path">&times;</button>` : ''}
+                    </div>
+                    <textarea rows="2" class="sb2-path-edit" data-optidx="${i}" placeholder="Describe path ${i + 1}…">${esc(o.label)}</textarea>
+                  </div>`).join('')}
+                ${c.options.length < 4 ? `
+                  <button type="button" class="sb2-add-card" id="sb2-add-opt">
+                    <span>+ Add path</span>
+                    <em>Compare up to 4 outcomes</em>
+                  </button>` : ''}
+              </section>
             </div>
 
-            <!-- Branch cards -->
-            <section class="sb2-paths" style="--cols:${totalCols}">
-              ${c.options.map((o, i) => `
-                <div class="sb2-path-card">
-                  <div class="sb2-path-top">
-                    <span class="sb2-path-tag">Path ${i + 1}</span>
-                    ${c.options.length > 2 ? `<button type="button" class="sb2-x" data-delopt="${i}" aria-label="Remove path">&times;</button>` : ''}
-                  </div>
-                  <textarea rows="2" class="sb2-path-edit" data-optidx="${i}" placeholder="Describe path ${i + 1}…">${esc(o.label)}</textarea>
-                </div>`).join('')}
-              ${c.options.length < 4 ? `
-                <button type="button" class="sb2-add-card" id="sb2-add-opt">
-                  <span>+ Add path</span>
-                  <em>Compare up to 4 outcomes</em>
-                </button>` : ''}
-            </section>
-          </div>
-
-          <div class="sb2-dock-spacer"></div>
-          <div class="sb2-dock">
-            <span class="sb2-dock-meta" id="sb2-dock-meta">${esc(dockMeta)}</span>
-            <span class="sb2-dock-sep"></span>
-            <button type="button" class="sb2-dock-btn${drawerOpen ? ' is-on' : ''}" id="sb2-open-drawer">
-              ${iconSvg('sliders')}
-              <span>Customize</span>
-            </button>
-            <button type="button" class="mx-cta sb2-run" id="sb2-run">Run Simulation <span class="mx-cta-arr">&rarr;</span></button>
-          </div>
-        </main>
-      </div>
-
-      ${drawerOpen ? `
-        <div class="sb2-drawer-scrim" id="sb2-drawer-scrim">
-          <aside class="sb2-drawer" role="dialog" aria-modal="true" aria-label="Customize simulation">
-            <div class="sb2-dr-head">
-              <div>
-                <h3>Customize Simulation</h3>
-                <p>Fine-tune priorities, variants &amp; scale</p>
-              </div>
-              <button type="button" class="mx-td-x" id="sb2-drawer-close" aria-label="Close">&times;</button>
+            <div class="sb2-dock-spacer"></div>
+            <div class="sb2-dock">
+              <span class="sb2-dock-meta" id="sb2-dock-meta">${esc(dockMeta)}</span>
+              <span class="sb2-dock-sep"></span>
+              <button type="button" class="mx-cta sb2-run" id="sb2-run">Run Simulation <span class="mx-cta-arr">&rarr;</span></button>
             </div>
+          </main>
 
-            <div class="sb2-dr-body">
-              <div class="sb2-dr-sec">
-                <span class="sb2-dr-k">Simulation Engine</span>
-                <div class="sb2-epills">
-                  ${ENGINE_MODES.map((m) => `
-                    <button type="button" class="sb2-epill${m.id === activeEngine ? ' is-on' : ''}" data-eng="${m.id}" title="${esc(m.hint)}">${esc(m.label)}</button>`).join('')}
+          ${panelOpen ? `
+            <aside class="sb2-panel" aria-label="Simulation controls">
+              <div class="sb2-p-head">
+                <div>
+                  <h3>Controls</h3>
+                  <p>Adjust priorities &amp; scale</p>
                 </div>
-                ${c.router_meta?.reason ? `<p class="sb2-dr-note">${esc(c.router_meta.reason)}</p>` : ''}
+                <button type="button" class="mx-td-x" id="sb2-panel-close" aria-label="Collapse controls">&times;</button>
               </div>
 
-              <div class="sb2-dr-sec">
-                <span class="sb2-dr-k">Horizon &amp; Currency</span>
-                <div class="sb2-dr-split">
-                  <label class="sb2-dr-field">
-                    <span>Duration</span>
-                    <div class="sb2-dr-in">
-                      <input type="number" min="1" max="30" id="sb2-horizon" value="${c.horizon_years ?? ''}" placeholder="${c.comparison_months ? `${c.comparison_months}m` : 'auto'}">
-                      <i>${c.comparison_months && !c.horizon_years ? 'mo' : 'yrs'}</i>
-                    </div>
-                  </label>
-                  <label class="sb2-dr-field">
-                    <span>Currency</span>
-                    <div class="sb2-dr-in">
-                      <input type="text" maxlength="6" id="sb2-cur" value="${esc(c.currency || 'USD')}">
-                    </div>
-                  </label>
-                </div>
-              </div>
-
-              <div class="sb2-dr-sec">
-                <span class="sb2-dr-k">What Matters Most</span>
-                <div class="sb2-dims">
-                  ${c.dimensions.map((d, i) => `
-                    <div class="sb2-dim-row">
-                      <div>
-                        <b>${esc(d.label)}</b>
-                        <button type="button" class="sb2-dir" data-dimdir="${i}">${d.better === 'lower' ? '&darr; lower is better' : '&uarr; higher is better'}</button>
+              <div class="sb2-p-body">
+                <div class="sb2-dr-sec">
+                  <span class="sb2-dr-k">Horizon &amp; Currency</span>
+                  <div class="sb2-dr-split">
+                    <label class="sb2-dr-field">
+                      <span>Duration</span>
+                      <div class="sb2-dr-in">
+                        <input type="number" min="1" max="30" id="sb2-horizon" value="${c.horizon_years ?? ''}" placeholder="${c.comparison_months ? `${c.comparison_months}m` : 'auto'}">
+                        <i>${c.comparison_months && !c.horizon_years ? 'mo' : 'yrs'}</i>
                       </div>
-                      <div class="sb2-wbar" aria-label="Weight">
-                        ${[1, 2, 3, 4, 5].map((w) => `<button type="button" class="sb2-wdot${w <= (d.weight || 3) ? ' is-on' : ''}" data-dimw="${i}:${w}">${w}</button>`).join('')}
+                    </label>
+                    <label class="sb2-dr-field">
+                      <span>Currency</span>
+                      <div class="sb2-dr-in">
+                        <input type="text" maxlength="6" id="sb2-cur" value="${esc(c.currency || 'USD')}">
                       </div>
-                    </div>`).join('')}
+                    </label>
+                  </div>
                 </div>
-              </div>
 
-              <div class="sb2-dr-sec">
-                <span class="sb2-dr-k">What-If Sensitivity</span>
-                <div class="sb2-vars">
-                  ${c.variants.map((v, i) => {
-                    const desc = Object.entries(v.change || {}).map(([k, val]) => `${k} → ${val}`).join(', ');
-                    return `
-                    <div class="sb2-var-row">
-                      <div><b>${esc(v.label || v.key)}</b><span>${esc(desc)}</span></div>
-                      <button type="button" class="sb2-x" data-delvar="${i}" aria-label="Remove">&times;</button>
-                    </div>`;
-                  }).join('')}
-                  ${c.inputs.length ? `
-                    <div class="sb2-var-add">
-                      <select id="sb2-var-in">${c.inputs.map((inp) => `<option value="${esc(inp.id)}">${esc(inp.label)}</option>`).join('')}</select>
-                      <input type="number" step="any" id="sb2-var-val" placeholder="new value">
-                      <button type="button" id="sb2-var-btn">+ Add</button>
+                <div class="sb2-dr-sec">
+                  <span class="sb2-dr-k">What Matters Most</span>
+                  <div class="sb2-dims">
+                    ${c.dimensions.map((d, i) => `
+                      <div class="sb2-dim-row">
+                        <div>
+                          <b>${esc(d.label)}</b>
+                          <button type="button" class="sb2-dir" data-dimdir="${i}">${d.better === 'lower' ? '&darr; lower is better' : '&uarr; higher is better'}</button>
+                        </div>
+                        <div class="sb2-wbar" aria-label="Weight">
+                          ${[1, 2, 3, 4, 5].map((w) => `<button type="button" class="sb2-wdot${w <= (d.weight || 3) ? ' is-on' : ''}" data-dimw="${i}:${w}">${w}</button>`).join('')}
+                        </div>
+                      </div>`).join('')}
+                  </div>
+                </div>
+
+                <div class="sb2-dr-sec">
+                  <span class="sb2-dr-k">Simulation Scale</span>
+                  <div class="mx-sliders">
+                    ${['agents', 'rounds'].map(renderSimSlider).join('')}
+                  </div>
+                </div>
+
+                <div class="sb2-adv">
+                  <button type="button" class="sb2-adv-toggle${advancedOpen ? ' is-on' : ''}" id="sb2-adv-toggle" aria-expanded="${advancedOpen}">
+                    <span>Advanced</span>
+                    <span class="sb2-adv-meta">Engine &middot; What-If &middot; Depth</span>
+                    <i class="sb2-adv-caret" aria-hidden="true">&#9662;</i>
+                  </button>
+                  ${advancedOpen ? `
+                    <div class="sb2-adv-body">
+                      <div class="sb2-dr-sec">
+                        <span class="sb2-dr-k">Simulation Engine</span>
+                        <div class="sb2-epills">
+                          ${ENGINE_MODES.map((m) => `
+                            <button type="button" class="sb2-epill${m.id === activeEngine ? ' is-on' : ''}" data-eng="${m.id}" title="${esc(m.hint)}">${esc(m.label)}</button>`).join('')}
+                        </div>
+                        ${c.router_meta?.reason ? `<p class="sb2-dr-note">${esc(c.router_meta.reason)}</p>` : ''}
+                      </div>
+
+                      <div class="sb2-dr-sec">
+                        <span class="sb2-dr-k">What-If Sensitivity</span>
+                        <div class="sb2-vars">
+                          ${c.variants.map((v, i) => {
+                            const desc = Object.entries(v.change || {}).map(([k, val]) => `${k} → ${val}`).join(', ');
+                            return `
+                            <div class="sb2-var-row">
+                              <div><b>${esc(v.label || v.key)}</b><span>${esc(desc)}</span></div>
+                              <button type="button" class="sb2-x" data-delvar="${i}" aria-label="Remove">&times;</button>
+                            </div>`;
+                          }).join('')}
+                          ${c.inputs.length ? `
+                            <div class="sb2-var-add">
+                              <select id="sb2-var-in">${c.inputs.map((inp) => `<option value="${esc(inp.id)}">${esc(inp.label)}</option>`).join('')}</select>
+                              <input type="number" step="any" id="sb2-var-val" placeholder="new value">
+                              <button type="button" id="sb2-var-btn">+ Add</button>
+                            </div>` : ''}
+                        </div>
+                      </div>
+
+                      <div class="sb2-dr-sec">
+                        <span class="sb2-dr-k">Extra Scale</span>
+                        <div class="mx-sliders">
+                          ${['storylines', 'models'].map(renderSimSlider).join('')}
+                        </div>
+                      </div>
                     </div>` : ''}
                 </div>
               </div>
 
-              <div class="sb2-dr-sec">
-                <span class="sb2-dr-k">Simulation Scale</span>
-                <div class="mx-sliders">
-                  ${Object.entries(PERSONAL_SIM_BOUNDS).map(([k, b]) => {
-                    const v = c.sim[k] ?? b.min;
-                    const pct = Math.round(((v - b.min) / Math.max(1, b.max - b.min)) * 100);
-                    return `
-                    <div class="mx-slider-row">
-                      <div class="mx-slider-meta"><span>${esc(b.label)}</span><b data-sval="${k}">${v}</b></div>
-                      <div class="mx-pill-track">
-                        <div class="mx-pill-fill" data-sfill="${k}" style="width:${pct}%"></div>
-                        <input type="range" min="${b.min}" max="${b.max}" step="${b.step}" value="${v}" data-sim="${k}">
-                      </div>
-                    </div>`;
-                  }).join('')}
-                </div>
+              <div class="sb2-p-foot">
+                <span>${esc(sourceStatusText())}</span>
               </div>
-            </div>
-
-            <div class="sb2-dr-foot">
-              <span>${esc(sourceStatusText())}</span>
-            </div>
-          </aside>
-        </div>` : ''}
+            </aside>` : ''}
+        </div>
+      </div>
       ${renderAuthModal()}`;
 
     homeEl.querySelector('#sb2-back').addEventListener('click', () => {
-      drawerOpen = false;
+      advancedOpen = false;
       shouldAnimateEntry = true;
       step = 'entry';
       render();
@@ -1122,19 +1145,17 @@ export function mountSandboxHome({ homeEl, shellEl, esc, initialMode = 'personal
       edits[edits.length - 1]?.focus();
     });
 
-    homeEl.querySelector('#sb2-open-drawer').addEventListener('click', () => {
-      drawerOpen = !drawerOpen;
+    homeEl.querySelector('#sb2-toggle-panel').addEventListener('click', () => {
+      panelOpen = !panelOpen;
       renderPersonalWorkbench();
     });
-    homeEl.querySelector('#sb2-drawer-close')?.addEventListener('click', () => {
-      drawerOpen = false;
+    homeEl.querySelector('#sb2-panel-close')?.addEventListener('click', () => {
+      panelOpen = false;
       renderPersonalWorkbench();
     });
-    homeEl.querySelector('#sb2-drawer-scrim')?.addEventListener('click', (e) => {
-      if (e.target.id === 'sb2-drawer-scrim') {
-        drawerOpen = false;
-        renderPersonalWorkbench();
-      }
+    homeEl.querySelector('#sb2-adv-toggle')?.addEventListener('click', () => {
+      advancedOpen = !advancedOpen;
+      renderPersonalWorkbench();
     });
 
     homeEl.querySelectorAll('[data-eng]').forEach((b) => b.addEventListener('click', () => {
@@ -1160,6 +1181,11 @@ export function mountSandboxHome({ homeEl, shellEl, esc, initialMode = 'personal
     }));
     homeEl.querySelector('#sb2-horizon')?.addEventListener('input', (e) => {
       c.horizon_years = e.target.value === '' ? null : Number(e.target.value);
+      const nextHorizon = c.horizon_years
+        ? `${c.horizon_years} ${c.horizon_years === 1 ? 'year' : 'years'}`
+        : (c.comparison_months ? `${c.comparison_months} months` : 'Custom horizon');
+      const scopeEl = homeEl.querySelector('#sb2-scope');
+      if (scopeEl) scopeEl.textContent = `My Life · ${nextHorizon}`;
     });
     homeEl.querySelector('#sb2-cur')?.addEventListener('input', (e) => {
       c.currency = e.target.value.trim().toUpperCase() || 'USD';
@@ -1213,159 +1239,172 @@ export function mountSandboxHome({ homeEl, shellEl, esc, initialMode = 'personal
     shouldAnimateWb = false;
     const scopeParts = ['The World', ...(t.countries.length ? [t.countries.join(' · ')] : []), cfg.time_horizon];
     const bottomSlots = Math.min(4, Math.max(1, t.axes.length));
+    const modelsMeta = cfg.models.map((m) => m.toUpperCase()).join(' · ');
 
     homeEl.innerHTML = `
       <div class="sb2-shell">
         <header class="sb2-top">
           <button type="button" class="mx-back" id="sb2-back">&larr; What if...?</button>
           <div class="sb2-title" title="${esc(currentPrompt)}">${esc(currentPrompt)}</div>
-          <span class="sb2-scope">${esc(scopeParts.join(' · '))}</span>
+          <div class="sb2-top-r">
+            <span class="sb2-scope" id="sb2-scope">${esc(scopeParts.join(' · '))}</span>
+            <button type="button" class="sb2-panel-toggle${panelOpen ? ' is-on' : ''}" id="sb2-toggle-panel" aria-expanded="${panelOpen}">
+              ${iconSvg('sliders')}
+              <span>${panelOpen ? 'Hide controls' : 'Controls'}</span>
+            </button>
+          </div>
         </header>
 
-        <main class="sb2-stage">
-          <div class="sb2-canvas sb2-canvas-world${animateWb ? ' is-entering' : ''}">
-            <!-- Tier 1: Core Institutions -->
-            <div class="sb2-tier">
-              <div class="sb2-tier-head">
-                <span>Core Institutions</span>
-                <em>${t.structure.length}</em>
-              </div>
-              <div class="sb2-inst-grid">
-                ${t.structure.map((org, i) => `
-                  <div class="sb2-inst-card">
-                    <span class="sb2-node-ico">${iconSvg('building')}</span>
-                    <div class="sb2-node-body">
-                      <b>${esc(org.name)}</b>
-                      <span>${esc(org.role || org.mandate || '')}</span>
-                    </div>
-                    ${t.structure.length > 1 ? `<button type="button" class="sb2-x" data-delorg="${i}" aria-label="Remove institution">&times;</button>` : ''}
-                  </div>`).join('')}
-              </div>
-            </div>
-
-            <!-- Flow Arcs -->
-            <div class="sb2-flow-wrap">
-              ${buildWorldFlowSvg(t.structure.length, bottomSlots)}
-            </div>
-
-            <!-- Tier 2: Stakeholder Groups -->
-            <div class="sb2-tier">
-              <div class="sb2-tier-head">
-                <span>Stakeholder Groups</span>
-                <div class="sb2-tier-acts">
-                  ${addingGroup ? `
-                    <div class="sb2-add-inline-chip">
-                      <input type="text" id="sb2-new-ax" placeholder="Name a stakeholder group…">
-                      <button type="button" id="sb2-confirm-ax">Add</button>
-                    </div>` : `
-                    <button type="button" class="sb2-add-mini" id="sb2-start-ax">+ Add group</button>`}
-                  <em>${t.axes.length}</em>
+        <div class="sb2-workspace${panelOpen ? '' : ' is-solo'}">
+          <main class="sb2-stage">
+            <div class="sb2-canvas sb2-canvas-world${animateWb ? ' is-entering' : ''}">
+              <!-- Tier 1: Core Institutions -->
+              <div class="sb2-tier">
+                <div class="sb2-tier-head">
+                  <span>Core Institutions</span>
+                  <em>${t.structure.length}</em>
                 </div>
-              </div>
-              <div class="sb2-group-grid">
-                ${t.axes.map((ax, i) => {
-                  const owner = (t.axis_owners && t.axis_owners[i]) || '';
-                  return `
-                  <div class="sb2-group-card">
-                    <span class="sb2-node-ico is-soft">${iconSvg('users')}</span>
-                    <div class="sb2-node-body">
-                      <b>${esc(ax)}</b>
-                      <span>${owner ? `Influenced by ${esc(owner)}` : 'Independent market group'}</span>
-                    </div>
-                    ${t.axes.length > 1 ? `<button type="button" class="sb2-x" data-delax="${i}" aria-label="Remove group">&times;</button>` : ''}
-                  </div>`;
-                }).join('')}
-              </div>
-            </div>
-          </div>
-
-          <div class="sb2-dock-spacer"></div>
-          <div class="sb2-dock">
-            <span class="sb2-dock-meta" id="sb2-dock-meta">${cfg.agents} agents &middot; ${cfg.rounds} rounds &middot; ${esc(cfg.time_horizon)}</span>
-            <span class="sb2-dock-sep"></span>
-            <button type="button" class="sb2-dock-btn${drawerOpen ? ' is-on' : ''}" id="sb2-open-drawer">
-              ${iconSvg('sliders')}
-              <span>Customize</span>
-            </button>
-            <button type="button" class="mx-cta sb2-run" id="sb2-run">Run Simulation <span class="mx-cta-arr">&rarr;</span></button>
-          </div>
-        </main>
-      </div>
-
-      ${drawerOpen ? `
-        <div class="sb2-drawer-scrim" id="sb2-drawer-scrim">
-          <aside class="sb2-drawer" role="dialog" aria-modal="true" aria-label="Customize simulation">
-            <div class="sb2-dr-head">
-              <div>
-                <h3>Customize Simulation</h3>
-                <p>Institutions, horizon &amp; economic models</p>
-              </div>
-              <button type="button" class="mx-td-x" id="sb2-drawer-close" aria-label="Close">&times;</button>
-            </div>
-
-            <div class="sb2-dr-body">
-              <div class="sb2-dr-sec">
-                <span class="sb2-dr-k">Add Institution</span>
-                <div class="sb2-var-add">
-                  <input type="text" id="sb2-new-org" placeholder="e.g. City Transit Authority…" style="flex:1;width:auto;">
-                  <button type="button" id="sb2-add-org">+ Add</button>
+                <div class="sb2-inst-grid">
+                  ${t.structure.map((org, i) => `
+                    <div class="sb2-inst-card">
+                      <span class="sb2-node-ico">${iconSvg('building')}</span>
+                      <div class="sb2-node-body">
+                        <b>${esc(org.name)}</b>
+                        <span>${esc(org.role || org.mandate || '')}</span>
+                      </div>
+                      ${t.structure.length > 1 ? `<button type="button" class="sb2-x" data-delorg="${i}" aria-label="Remove institution">&times;</button>` : ''}
+                    </div>`).join('')}
                 </div>
               </div>
 
-              <div class="sb2-dr-sec">
-                <span class="sb2-dr-k">Time Horizon</span>
-                <div class="sb2-seg">
-                  ${['30d', '6m', '12m', '5y'].map((h) => `<button type="button" class="${cfg.time_horizon === h ? 'is-on' : ''}" data-ehor="${h}">${h}</button>`).join('')}
-                </div>
+              <!-- Flow Arcs -->
+              <div class="sb2-flow-wrap">
+                ${buildWorldFlowSvg(t.structure.length, bottomSlots)}
               </div>
 
-              <div class="sb2-dr-sec">
-                <span class="sb2-dr-k">Scenario Mode</span>
-                <div class="sb2-seg">
-                  <button type="button" class="${cfg.mode === 'dual' ? 'is-on' : ''}" data-emode="dual">Dual (2)</button>
-                  <button type="button" class="${cfg.mode === 'triple' ? 'is-on' : ''}" data-emode="triple">Triple (3)</button>
+              <!-- Tier 2: Stakeholder Groups -->
+              <div class="sb2-tier">
+                <div class="sb2-tier-head">
+                  <span>Stakeholder Groups</span>
+                  <div class="sb2-tier-acts">
+                    ${addingGroup ? `
+                      <div class="sb2-add-inline-chip">
+                        <input type="text" id="sb2-new-ax" placeholder="Name a stakeholder group…">
+                        <button type="button" id="sb2-confirm-ax">Add</button>
+                      </div>` : `
+                      <button type="button" class="sb2-add-mini" id="sb2-start-ax">+ Add group</button>`}
+                    <em>${t.axes.length}</em>
+                  </div>
                 </div>
-              </div>
-
-              <div class="sb2-dr-sec">
-                <span class="sb2-dr-k">Economic Models</span>
-                <div class="sb2-checks">
-                  ${ECON_MODELS.map((m) => {
-                    const on = cfg.models.includes(m.id);
-                    return `<button type="button" class="mx-path${on ? ' is-on' : ''}" data-emod="${m.id}"><span class="mx-check">${on ? '✓' : ''}</span><span>${esc(m.label)}</span></button>`;
+                <div class="sb2-group-grid">
+                  ${t.axes.map((ax, i) => {
+                    const owner = (t.axis_owners && t.axis_owners[i]) || '';
+                    return `
+                    <div class="sb2-group-card">
+                      <span class="sb2-node-ico is-soft">${iconSvg('users')}</span>
+                      <div class="sb2-node-body">
+                        <b>${esc(ax)}</b>
+                        <span>${owner ? `Influenced by ${esc(owner)}` : 'Independent market group'}</span>
+                      </div>
+                      ${t.axes.length > 1 ? `<button type="button" class="sb2-x" data-delax="${i}" aria-label="Remove group">&times;</button>` : ''}
+                    </div>`;
                   }).join('')}
                 </div>
               </div>
+            </div>
 
-              <div class="sb2-dr-sec">
-                <span class="sb2-dr-k">Simulation Scale</span>
-                <div class="mx-sliders">
-                  <div class="mx-slider-row">
-                    <div class="mx-slider-meta"><span>Agents</span><b data-eval="agents">${cfg.agents}</b></div>
-                    <div class="mx-pill-track">
-                      <div class="mx-pill-fill" data-efill="agents" style="width:${Math.round(((cfg.agents - 10) / 490) * 100)}%"></div>
-                      <input type="range" min="10" max="500" step="10" value="${cfg.agents}" data-esim="agents">
-                    </div>
+            <div class="sb2-dock-spacer"></div>
+            <div class="sb2-dock">
+              <span class="sb2-dock-meta" id="sb2-dock-meta">${cfg.agents} agents &middot; ${cfg.rounds} rounds &middot; ${esc(cfg.time_horizon)}</span>
+              <span class="sb2-dock-sep"></span>
+              <button type="button" class="mx-cta sb2-run" id="sb2-run">Run Simulation <span class="mx-cta-arr">&rarr;</span></button>
+            </div>
+          </main>
+
+          ${panelOpen ? `
+            <aside class="sb2-panel" aria-label="Simulation controls">
+              <div class="sb2-p-head">
+                <div>
+                  <h3>Controls</h3>
+                  <p>Institutions, horizon &amp; scale</p>
+                </div>
+                <button type="button" class="mx-td-x" id="sb2-panel-close" aria-label="Collapse controls">&times;</button>
+              </div>
+
+              <div class="sb2-p-body">
+                <div class="sb2-dr-sec">
+                  <span class="sb2-dr-k">Add Institution</span>
+                  <div class="sb2-var-add">
+                    <input type="text" id="sb2-new-org" placeholder="e.g. City Transit Authority…" style="flex:1;width:auto;">
+                    <button type="button" id="sb2-add-org">+ Add</button>
                   </div>
-                  <div class="mx-slider-row">
-                    <div class="mx-slider-meta"><span>Rounds</span><b data-eval="rounds">${cfg.rounds}</b></div>
-                    <div class="mx-pill-track">
-                      <div class="mx-pill-fill" data-efill="rounds" style="width:${Math.round(((cfg.rounds - 1) / 11) * 100)}%"></div>
-                      <input type="range" min="1" max="12" step="1" value="${cfg.rounds}" data-esim="rounds">
+                </div>
+
+                <div class="sb2-dr-sec">
+                  <span class="sb2-dr-k">Time Horizon</span>
+                  <div class="sb2-seg">
+                    ${['30d', '6m', '12m', '5y'].map((h) => `<button type="button" class="${cfg.time_horizon === h ? 'is-on' : ''}" data-ehor="${h}">${h}</button>`).join('')}
+                  </div>
+                </div>
+
+                <div class="sb2-dr-sec">
+                  <span class="sb2-dr-k">Scenario Mode</span>
+                  <div class="sb2-seg">
+                    <button type="button" class="${cfg.mode === 'dual' ? 'is-on' : ''}" data-emode="dual">Dual (2)</button>
+                    <button type="button" class="${cfg.mode === 'triple' ? 'is-on' : ''}" data-emode="triple">Triple (3)</button>
+                  </div>
+                </div>
+
+                <div class="sb2-dr-sec">
+                  <span class="sb2-dr-k">Simulation Scale</span>
+                  <div class="mx-sliders">
+                    <div class="mx-slider-row">
+                      <div class="mx-slider-meta"><span>Agents</span><b data-eval="agents">${cfg.agents}</b></div>
+                      <div class="mx-pill-track">
+                        <div class="mx-pill-fill" data-efill="agents" style="width:${Math.round(((cfg.agents - 10) / 490) * 100)}%"></div>
+                        <input type="range" min="10" max="500" step="10" value="${cfg.agents}" data-esim="agents">
+                      </div>
+                    </div>
+                    <div class="mx-slider-row">
+                      <div class="mx-slider-meta"><span>Rounds</span><b data-eval="rounds">${cfg.rounds}</b></div>
+                      <div class="mx-pill-track">
+                        <div class="mx-pill-fill" data-efill="rounds" style="width:${Math.round(((cfg.rounds - 1) / 11) * 100)}%"></div>
+                        <input type="range" min="1" max="12" step="1" value="${cfg.rounds}" data-esim="rounds">
+                      </div>
                     </div>
                   </div>
                 </div>
-              </div>
-            </div>
 
-            <div class="sb2-dr-foot">
-              <span>${esc(sourceStatusText())}</span>
-            </div>
-          </aside>
-        </div>` : ''}`;
+                <div class="sb2-adv">
+                  <button type="button" class="sb2-adv-toggle${advancedOpen ? ' is-on' : ''}" id="sb2-adv-toggle" aria-expanded="${advancedOpen}">
+                    <span>Advanced</span>
+                    <span class="sb2-adv-meta">${esc(modelsMeta)}</span>
+                    <i class="sb2-adv-caret" aria-hidden="true">&#9662;</i>
+                  </button>
+                  ${advancedOpen ? `
+                    <div class="sb2-adv-body">
+                      <div class="sb2-dr-sec">
+                        <span class="sb2-dr-k">Economic Models</span>
+                        <div class="sb2-checks">
+                          ${ECON_MODELS.map((m) => {
+                            const on = cfg.models.includes(m.id);
+                            return `<button type="button" class="mx-path${on ? ' is-on' : ''}" data-emod="${m.id}"><span class="mx-check">${on ? '✓' : ''}</span><span>${esc(m.label)}</span></button>`;
+                          }).join('')}
+                        </div>
+                      </div>
+                    </div>` : ''}
+                </div>
+              </div>
+
+              <div class="sb2-p-foot">
+                <span>${esc(sourceStatusText())}</span>
+              </div>
+            </aside>` : ''}
+        </div>
+      </div>`;
 
     homeEl.querySelector('#sb2-back').addEventListener('click', () => {
-      drawerOpen = false;
+      advancedOpen = false;
       addingGroup = false;
       shouldAnimateEntry = true;
       step = 'entry';
@@ -1402,26 +1441,29 @@ export function mountSandboxHome({ homeEl, shellEl, esc, initialMode = 'personal
       if (e.key === 'Escape') { addingGroup = false; renderEconomicWorkbench(); }
     });
 
-    homeEl.querySelector('#sb2-open-drawer').addEventListener('click', () => {
-      drawerOpen = !drawerOpen;
+    homeEl.querySelector('#sb2-toggle-panel').addEventListener('click', () => {
+      panelOpen = !panelOpen;
       renderEconomicWorkbench();
     });
-    homeEl.querySelector('#sb2-drawer-close')?.addEventListener('click', () => {
-      drawerOpen = false;
+    homeEl.querySelector('#sb2-panel-close')?.addEventListener('click', () => {
+      panelOpen = false;
       renderEconomicWorkbench();
     });
-    homeEl.querySelector('#sb2-drawer-scrim')?.addEventListener('click', (e) => {
-      if (e.target.id === 'sb2-drawer-scrim') {
-        drawerOpen = false;
-        renderEconomicWorkbench();
-      }
+    homeEl.querySelector('#sb2-adv-toggle')?.addEventListener('click', () => {
+      advancedOpen = !advancedOpen;
+      renderEconomicWorkbench();
     });
 
-    homeEl.querySelector('#sb2-add-org')?.addEventListener('click', () => {
-      const v = homeEl.querySelector('#sb2-new-org').value.trim();
+    const addOrg = () => {
+      const inp = homeEl.querySelector('#sb2-new-org');
+      const v = inp ? inp.value.trim() : '';
       if (!v) return;
       t.structure.push({ name: v, role: 'Added core institution', units: [] });
       renderEconomicWorkbench();
+    };
+    homeEl.querySelector('#sb2-add-org')?.addEventListener('click', addOrg);
+    homeEl.querySelector('#sb2-new-org')?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); addOrg(); }
     });
     homeEl.querySelectorAll('[data-ehor]').forEach((b) => b.addEventListener('click', () => {
       cfg.time_horizon = b.dataset.ehor;
@@ -1453,17 +1495,9 @@ export function mountSandboxHome({ homeEl, shellEl, esc, initialMode = 'personal
     });
   }
 
-  function handleEscKey(e) {
-    if (e.key === 'Escape' && step === 'workbench' && drawerOpen) {
-      drawerOpen = false;
-      render();
-    }
-  }
-  document.addEventListener('keydown', handleEscKey);
-
   function render() {
     if (shellEl && step !== prevStep) {
-      shellEl.classList.toggle('st-collapsed', step === 'entry');
+      shellEl.classList.toggle('st-collapsed', step === 'entry' || step === 'analyzing' || step === 'workbench');
       prevStep = step;
     }
     if (step === 'entry') renderEntry();
@@ -1476,7 +1510,6 @@ export function mountSandboxHome({ homeEl, shellEl, esc, initialMode = 'personal
   return {
     destroy: () => {
       stopSurpriseTyping();
-      document.removeEventListener('keydown', handleEscKey);
       if (shellEl) shellEl.classList.remove('st-collapsed');
     },
   };
@@ -1720,8 +1753,10 @@ export const SANDBOX_CSS = `
   .mx-loading span{font-family:'JetBrains Mono',monospace; font-size:.7rem; color:#8d8b84;}
 
   /* STEP 2: LIGHTWEIGHT SPATIAL SANDBOX */
-  .sb2-shell{width:100%; max-width:980px; margin:0 auto; min-height:calc(100vh - 54px); display:flex; flex-direction:column;}
-  .sb2-top{display:flex; align-items:center; justify-content:space-between; gap:12px; padding-bottom:14px;}
+  .sb2-shell{width:100%; max-width:1280px; margin:0 auto; min-height:calc(100vh - 54px); display:flex; flex-direction:column;}
+  .sb2-top{display:flex; align-items:center; justify-content:space-between; gap:12px; padding-bottom:14px; transition:padding-left .2s ease;}
+  .st-collapsed .sb2-top{padding-left:44px;}
+  .sb2-top-r{display:flex; align-items:center; gap:8px; flex:none;}
   .mx-back{
     border:1px solid rgba(20,20,19,.10); background:#fff; color:#141413;
     font:inherit; font-size:.77rem; font-weight:500; padding:6px 14px; border-radius:999px;
@@ -1729,15 +1764,31 @@ export const SANDBOX_CSS = `
   }
   .mx-back:hover{border-color:#141413; transform:translateY(-1px);}
   .mx-back:active{transform:scale(.97);}
-  .sb2-title{flex:1; min-width:160px; font-size:.84rem; font-weight:500; color:#2b2a27; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; text-align:center; padding:0 8px;}
+  .sb2-title{flex:1; min-width:140px; font-size:.84rem; font-weight:500; color:#2b2a27; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; text-align:center; padding:0 8px;}
   .sb2-scope{
     flex:none; font-size:.72rem; font-weight:600; color:#52514d; background:#fff;
     border:1px solid rgba(20,20,19,.08); padding:5px 12px; border-radius:999px; white-space:nowrap;
   }
+  .sb2-panel-toggle{
+    display:inline-flex; align-items:center; gap:6px;
+    border:1px solid rgba(20,20,19,.10); background:#fff; color:#141413;
+    font:inherit; font-size:.73rem; font-weight:500; padding:5px 12px; border-radius:999px;
+    cursor:pointer; white-space:nowrap; transition:border-color .15s, background .15s, transform .18s cubic-bezier(.16,1,.3,1);
+  }
+  .sb2-panel-toggle svg{width:13px; height:13px;}
+  .sb2-panel-toggle:hover{border-color:#141413; transform:translateY(-1px);}
+  .sb2-panel-toggle.is-on{background:#f3f2ee; border-color:rgba(20,20,19,.18);}
+
+  .sb2-workspace{
+    flex:1; min-height:0;
+    display:grid; grid-template-columns:minmax(0, 1fr) 316px;
+    gap:16px; align-items:stretch;
+  }
+  .sb2-workspace.is-solo{grid-template-columns:minmax(0, 1fr);}
 
   .sb2-stage{
-    flex:1; display:flex; flex-direction:column; align-items:center; justify-content:space-between;
-    position:relative; padding:26px 26px 20px; border-radius:26px;
+    flex:1; min-width:0; display:flex; flex-direction:column; align-items:center; justify-content:space-between;
+    position:relative; padding:22px 22px 18px; border-radius:24px;
     background-color:#f7f7f5;
     background-image:radial-gradient(rgba(20,20,19,.11) 1px, transparent 1px);
     background-size:22px 22px;
@@ -1846,7 +1897,7 @@ export const SANDBOX_CSS = `
   .sb2-add-inline-chip input{border:0; outline:none; font:inherit; font-size:.73rem; color:#141413; width:165px; background:transparent;}
   .sb2-add-inline-chip button{border:0; background:#141413; color:#fff; font:inherit; font-size:.69rem; font-weight:600; padding:3px 10px; border-radius:999px; cursor:pointer;}
 
-  .sb2-inst-grid{display:grid; grid-template-columns:repeat(auto-fit, minmax(210px, 1fr)); gap:10px;}
+  .sb2-inst-grid{display:grid; grid-template-columns:repeat(auto-fit, minmax(190px, 1fr)); gap:10px;}
   .sb2-inst-card{
     position:relative; background:#fff; border:1px solid rgba(20,20,19,.08); border-radius:16px;
     padding:13px 14px; display:flex; align-items:flex-start; gap:10px;
@@ -1869,7 +1920,7 @@ export const SANDBOX_CSS = `
   .sb2-flow-wrap{height:46px; width:100%; margin:4px 0 8px;}
   .sb2-flow-svg{width:100%; height:100%; display:block;}
 
-  .sb2-group-grid{display:grid; grid-template-columns:repeat(auto-fit, minmax(185px, 1fr)); gap:10px; align-items:stretch;}
+  .sb2-group-grid{display:grid; grid-template-columns:repeat(auto-fit, minmax(175px, 1fr)); gap:10px; align-items:stretch;}
   .sb2-group-card{
     background:#fff; border:1px solid rgba(20,20,19,.08); border-radius:15px;
     padding:12px 13px; display:flex; align-items:flex-start; gap:10px;
@@ -1916,34 +1967,45 @@ export const SANDBOX_CSS = `
   .sb2-dock-btn:active{transform:scale(.97);}
   .sb2-run{padding:8px 18px !important; font-size:.8rem !important; white-space:nowrap;}
 
-  /* RIGHT SLIDE-OUT CUSTOMIZE DRAWER */
-  .sb2-drawer-scrim{
-    position:fixed; inset:0; background:rgba(20,20,19,.24); backdrop-filter:blur(3px);
-    display:flex; justify-content:flex-end; z-index:960;
-    animation:sb2-fade .2s ease both;
-  }
-  .sb2-drawer{
-    width:min(368px, 92vw); height:100%; background:#fff;
-    border-left:1px solid rgba(20,20,19,.08);
-    box-shadow:-16px 0 44px rgba(20,20,19,.12);
-    display:flex; flex-direction:column;
-    animation:sb2-slide-in .26s cubic-bezier(.16,1,.3,1) both;
+  /* RIGHT DOCKED CONTROLS PANEL */
+  .sb2-panel{
+    background:#fff; border:1px solid rgba(20,20,19,.085); border-radius:22px;
+    box-shadow:0 4px 20px rgba(20,20,19,.035);
+    display:flex; flex-direction:column; min-height:0;
+    max-height:calc(100vh - 108px);
+    position:sticky; top:16px; overflow:hidden;
   }
   @keyframes sb2-fade{from{opacity:0;} to{opacity:1;}}
-  @keyframes sb2-slide-in{from{opacity:0; transform:translate3d(24px,0,0);} to{opacity:1; transform:translate3d(0,0,0);}}
-  .sb2-dr-head{
-    display:flex; justify-content:space-between; align-items:flex-start; gap:12px;
-    padding:20px 22px 16px; border-bottom:1px solid rgba(20,20,19,.07);
+  .sb2-p-head{
+    display:flex; justify-content:space-between; align-items:flex-start; gap:10px;
+    padding:15px 18px 13px; border-bottom:1px solid rgba(20,20,19,.07); flex:none;
   }
-  .sb2-dr-head h3{margin:0; font-family:'Familjen Grotesk','Inter',sans-serif; font-size:1.15rem; font-weight:700; color:#141413; letter-spacing:-.02em;}
-  .sb2-dr-head p{margin:3px 0 0; font-size:.75rem; color:#74726c;}
-  .sb2-dr-body{flex:1; overflow-y:auto; padding:18px 22px 24px; display:flex; flex-direction:column; gap:20px;}
-  .sb2-dr-sec{display:flex; flex-direction:column; gap:9px;}
-  .sb2-dr-k{font-size:.7rem; font-weight:700; letter-spacing:.06em; text-transform:uppercase; color:#74726c;}
-  .sb2-dr-note{margin:0; font-size:.73rem; color:#74726c; line-height:1.4;}
+  .sb2-p-head h3{margin:0; font-family:'Familjen Grotesk','Inter',sans-serif; font-size:1.02rem; font-weight:700; color:#141413; letter-spacing:-.015em;}
+  .sb2-p-head p{margin:2px 0 0; font-size:.72rem; color:#74726c;}
+  .sb2-p-body{
+    flex:1; min-height:0; overflow-y:auto;
+    padding:14px 18px 18px; display:flex; flex-direction:column; gap:16px;
+  }
+  .sb2-dr-sec{display:flex; flex-direction:column; gap:8px;}
+  .sb2-dr-k{font-size:.69rem; font-weight:700; letter-spacing:.06em; text-transform:uppercase; color:#74726c;}
+  .sb2-dr-note{margin:0; font-size:.72rem; color:#74726c; line-height:1.4;}
   .sb2-epills{display:flex; flex-wrap:wrap; gap:5px;}
-  .sb2-epill{border:1px solid rgba(20,20,19,.09); background:#f7f7f5; color:#52514d; font:inherit; font-size:.74rem; font-weight:500; padding:5px 11px; border-radius:999px; cursor:pointer;}
+  .sb2-epill{border:1px solid rgba(20,20,19,.09); background:#f7f7f5; color:#52514d; font:inherit; font-size:.72rem; font-weight:500; padding:5px 10px; border-radius:999px; cursor:pointer;}
   .sb2-epill.is-on{background:#141413; color:#fff; border-color:#141413;}
+
+  .sb2-adv{border-top:1px solid rgba(20,20,19,.07); padding-top:12px;}
+  .sb2-adv-toggle{
+    width:100%; display:flex; align-items:center; gap:8px;
+    border:1px solid rgba(20,20,19,.08); background:#f7f7f5; color:#2b2a27;
+    font:inherit; font-size:.74rem; font-weight:600; padding:8px 11px; border-radius:11px;
+    cursor:pointer; transition:border-color .15s, background .15s;
+  }
+  .sb2-adv-toggle:hover{border-color:rgba(20,20,19,.2); background:#fff;}
+  .sb2-adv-toggle.is-on{background:#fff; border-color:rgba(20,20,19,.18); color:#141413;}
+  .sb2-adv-meta{margin-left:auto; font-size:.66rem; font-weight:500; color:#8d8b84; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
+  .sb2-adv-caret{font-style:normal; font-size:.78rem; color:#74726c; transition:transform .18s ease; flex:none;}
+  .sb2-adv-toggle.is-on .sb2-adv-caret{transform:rotate(180deg); color:#141413;}
+  .sb2-adv-body{display:flex; flex-direction:column; gap:16px; padding-top:14px;}
 
   .sb2-dr-split{display:grid; grid-template-columns:1fr 1fr; gap:10px;}
   .sb2-dr-field{display:flex; flex-direction:column; gap:5px;}
@@ -1988,7 +2050,11 @@ export const SANDBOX_CSS = `
   .mx-check{width:17px; height:17px; border-radius:5px; display:flex; align-items:center; justify-content:center; font-size:.66rem; background:#dfddd7; color:#fff; flex:none;}
   .mx-path.is-on .mx-check{background:#141413;}
 
-  .sb2-dr-foot{padding:12px 22px; border-top:1px solid rgba(20,20,19,.07); font-size:.69rem; color:#9b9992; text-align:center;}
+  .sb2-p-foot{
+    padding:10px 16px; border-top:1px solid rgba(20,20,19,.07);
+    font-size:.67rem; color:#9b9992; text-align:center; line-height:1.35; flex:none;
+    background:#faf9f7;
+  }
 
   /* MODAL */
   .mx-modal-scrim{position:fixed; inset:0; background:rgba(20,20,19,.38); backdrop-filter:blur(6px); display:flex; align-items:center; justify-content:center; padding:20px; z-index:999; animation:sb2-fade .18s ease both;}
@@ -2012,6 +2078,10 @@ export const SANDBOX_CSS = `
   .mx-imp-foot a{color:#52514d; text-decoration:none; font-weight:500;}
   .mx-imp-foot a:hover{color:#141413; text-decoration:underline;}
 
+  @media (max-width: 1020px) {
+    .sb2-workspace{grid-template-columns:1fr;}
+    .sb2-panel{position:static; max-height:none;}
+  }
   @media (max-width: 960px) {
     .sb2-paths{grid-template-columns:repeat(2, minmax(0, 1fr));}
     .sb2-fork-wrap, .sb2-flow-wrap{display:none;}
