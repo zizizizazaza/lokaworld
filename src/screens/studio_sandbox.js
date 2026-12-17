@@ -48,32 +48,32 @@ const ICONS = {
 const iconSvg = (k) => ICONS[k] || ICONS.globe;
 
 const CUTE_AGENT_AVATAR = `<svg viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-  <rect width="64" height="64" rx="32" fill="#EFF4FF"/>
+  <rect width="64" height="64" rx="32" fill="#F4EFE6"/>
   <g class="mx-bot-ant">
     <line x1="32" y1="11" x2="32" y2="18" stroke="#0F172A" stroke-width="2.6" stroke-linecap="round"/>
-    <circle cx="32" cy="9.5" r="4" fill="#2563EB"/>
+    <circle cx="32" cy="9.5" r="4" fill="#D97757"/>
   </g>
-  <rect x="13" y="27" width="5" height="11" rx="2.5" fill="#2563EB"/>
-  <rect x="46" y="27" width="5" height="11" rx="2.5" fill="#2563EB"/>
+  <rect x="13" y="27" width="5" height="11" rx="2.5" fill="#D97757"/>
+  <rect x="46" y="27" width="5" height="11" rx="2.5" fill="#D97757"/>
   <rect x="16" y="18" width="32" height="30" rx="13" fill="#FFFFFF" stroke="#0F172A" stroke-width="2.4"/>
   <rect x="21" y="24" width="22" height="15" rx="7.5" fill="#0F172A"/>
   <g class="mx-bot-eyes">
     <path d="M25.5 31.5C26.3 29.8 28.2 29.8 29 31.5" stroke="#F8FAFC" stroke-width="2.2" stroke-linecap="round"/>
     <path d="M35 31.5C35.8 29.8 37.7 29.8 38.5 31.5" stroke="#F8FAFC" stroke-width="2.2" stroke-linecap="round"/>
   </g>
-  <circle cx="24" cy="39.5" r="2.2" fill="#93C5FD" opacity="0.85"/>
-  <circle cx="40" cy="39.5" r="2.2" fill="#93C5FD" opacity="0.85"/>
+  <circle cx="24" cy="39.5" r="2.2" fill="#F2A68D" opacity="0.85"/>
+  <circle cx="40" cy="39.5" r="2.2" fill="#F2A68D" opacity="0.85"/>
   <path d="M29.2 42.5C30.4 43.9 33.6 43.9 34.8 42.5" stroke="#0F172A" stroke-width="2" stroke-linecap="round"/>
 </svg>`;
 
 const DOODLE_SQUIGGLE = `<svg viewBox="0 0 184 22" fill="none" aria-hidden="true">
-  <path class="mx-draw-stroke" d="M6 12C38 5 64 15 90 9C114 4 134 15 156 8C168 4 175 10 179 7" stroke="#2563eb" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
-  <path class="mx-draw-stroke is-sec" d="M26 17C62 11 102 18 144 12" stroke="#2563eb" stroke-opacity="0.72" stroke-width="1.9" stroke-linecap="round"/>
+  <path class="mx-draw-stroke" d="M6 12C38 5 64 15 90 9C114 4 134 15 156 8C168 4 175 10 179 7" stroke="#d97757" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <path class="mx-draw-stroke is-sec" d="M26 17C62 11 102 18 144 12" stroke="#d97757" stroke-opacity="0.72" stroke-width="1.9" stroke-linecap="round"/>
 </svg>`;
 
 const DOODLE_SPARKS = `<svg viewBox="0 0 34 34" fill="none" aria-hidden="true">
   <path d="M8 14C9.5 10 11 7 13 4" stroke="#0F172A" stroke-width="2" stroke-linecap="round"/>
-  <path d="M14 19C19 14 24 10 29 7" stroke="#2563eb" stroke-width="2.1" stroke-linecap="round"/>
+  <path d="M14 19C19 14 24 10 29 7" stroke="#d97757" stroke-width="2.1" stroke-linecap="round"/>
   <path d="M18 25C23 24 27 24 31 25" stroke="#0F172A" stroke-width="2" stroke-linecap="round"/>
 </svg>`;
 
@@ -88,7 +88,7 @@ const DOODLE_LIFE_FIGURE = `<svg viewBox="0 0 86 78" fill="none" aria-hidden="tr
   <path d="M14 33L23 39L30 35L21 29Z" fill="#fff" stroke="#0F172A" stroke-width="1.6" stroke-linejoin="round"/>
   <g class="mx-fig-wave">
     <path d="M44 37C52.5 33 58.5 27.5 62.5 20.5" stroke="#0F172A" stroke-width="1.75" stroke-linecap="round"/>
-    <path d="M68 10V16M65 13H71M66 11L70 15" stroke="#2563eb" stroke-width="1.8" stroke-linecap="round"/>
+    <path d="M68 10V16M65 13H71M66 11L70 15" stroke="#d97757" stroke-width="1.8" stroke-linecap="round"/>
   </g>
 </svg>`;
 
@@ -102,14 +102,14 @@ const DOODLE_WORLD_FIGURE = `<svg viewBox="0 0 86 78" fill="none" aria-hidden="t
   <path d="M39 39C33 41 29.5 45 33.5 49" stroke="#0F172A" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
   <g class="mx-fig-wave">
     <path d="M39.5 38C45.5 36 50.5 33.5 55 30" stroke="#0F172A" stroke-width="1.75" stroke-linecap="round"/>
-    <path d="M51 30C54.5 28 57 26.5 59.5 25" stroke="#2563eb" stroke-width="1.6" stroke-dasharray="2.5 3.5" stroke-linecap="round"/>
+    <path d="M51 30C54.5 28 57 26.5 59.5 25" stroke="#d97757" stroke-width="1.6" stroke-dasharray="2.5 3.5" stroke-linecap="round"/>
     <path d="M60 22L77 16L67 29L65.5 24.5Z" fill="#fff" stroke="#0F172A" stroke-width="1.6" stroke-linejoin="round"/>
   </g>
 </svg>`;
 
 const DOODLE_UNDERLINE = `<svg viewBox="0 0 180 12" fill="none" aria-hidden="true">
   <path class="mx-ul-p1" d="M4 7C58 3 124 9 176 5" stroke="#0F172A" stroke-width="1.5" stroke-linecap="round"/>
-  <path class="mx-ul-p2" d="M34 10.2C82 8 128 11 154 9" stroke="#2563eb" stroke-opacity="0.75" stroke-width="1.35" stroke-linecap="round"/>
+  <path class="mx-ul-p2" d="M34 10.2C82 8 128 11 154 9" stroke="#d97757" stroke-opacity="0.75" stroke-width="1.35" stroke-linecap="round"/>
 </svg>`;
 
 const SURPRISE_PROMPTS = [
@@ -594,7 +594,7 @@ export function mountSandboxHome({ homeEl, shellEl, esc, initialMode = 'personal
       <div class="mx-entry${animateEntry ? ' is-entering' : ''}">
         <div class="mx-hero-wrap">
           <span class="mx-doodle-sparks" aria-hidden="true">${DOODLE_SPARKS}</span>
-          <h1 class="mx-title">What if<span class="mx-dots" aria-hidden="true"><span class="mx-dot mx-d1">.</span><span class="mx-dot mx-d2">.</span><span class="mx-dot mx-d3">.</span></span><span class="mx-q">?</span></h1>
+          <h1 class="mx-title"><span class="mx-what">What</span> <em class="mx-if">if</em><span class="mx-dots" aria-hidden="true"><span class="mx-dot mx-d1">.</span><span class="mx-dot mx-d2">.</span><span class="mx-dot mx-d3">.</span></span><span class="mx-q">?</span></h1>
           <span class="mx-doodle-squiggle" aria-hidden="true">${DOODLE_SQUIGGLE}</span>
         </div>
         <div class="mx-mode-pills lg-tabs ${targetSlideClass}" role="radiogroup" aria-label="Simulation mode">
@@ -1535,14 +1535,27 @@ export const SANDBOX_CSS = `
   @keyframes mx-rise{from{opacity:0; transform:translate3d(0,12px,0);} to{opacity:1; transform:translate3d(0,0,0);}}
 
   .mx-hero-wrap{position:relative; display:inline-flex; flex-direction:column; align-items:center;}
-  .mx-title{font-family:'Familjen Grotesk','Inter Tight',sans-serif; font-weight:700; font-size:clamp(3.6rem,6.6vw,5.2rem); line-height:1; letter-spacing:-.045em; color:#0F172A; margin:0; user-select:none;}
-  .mx-dots{display:inline-flex; margin-left:1px; color:#2563eb;}
+  .mx-title{
+    font-family:'Fraunces','Source Serif 4',Georgia,serif;
+    font-variation-settings:'opsz' 144, 'SOFT' 100, 'WONK' 1;
+    font-weight:800; font-size:clamp(3.9rem,7vw,5.5rem);
+    line-height:1.02; letter-spacing:-.035em; color:#141d38;
+    margin:0; user-select:none;
+  }
+  .mx-what{color:#141d38;}
+  .mx-if{
+    font-style:italic; font-weight:700; color:#d97757;
+    display:inline-block; padding-right:2px;
+    transition:transform .24s cubic-bezier(.16,1,.3,1);
+  }
+  .mx-hero-wrap:hover .mx-if{transform:translateY(-2px) rotate(-1.5deg);}
+  .mx-dots{display:inline-flex; margin-left:1px; color:#d97757; font-style:italic;}
   .mx-dot{display:inline-block; animation:mx-dot-pulse 3.2s ease-in-out infinite;}
   .mx-d1{animation-delay:0s;}
   .mx-d2{animation-delay:.18s;}
   .mx-d3{animation-delay:.36s;}
   @keyframes mx-dot-pulse{0%,60%,100%{opacity:1; transform:translateY(0);} 30%{opacity:.45; transform:translateY(-3px);}}
-  .mx-q{display:inline-block; color:#2563eb; transform:rotate(-3deg); margin-left:2px; transition:transform .26s cubic-bezier(.16,1,.3,1);}
+  .mx-q{display:inline-block; font-style:italic; color:#d97757; transform:rotate(-4deg); margin-left:2px; transition:transform .26s cubic-bezier(.16,1,.3,1);}
   .mx-hero-wrap:hover .mx-q{transform:rotate(6deg) translateY(-3px);}
 
   .mx-doodle-sparks{
@@ -1555,7 +1568,7 @@ export const SANDBOX_CSS = `
   @keyframes mx-spark-pop{from{opacity:0; transform:scale(.6) rotate(-12deg);} to{opacity:1; transform:scale(1) rotate(0);}}
 
   .mx-doodle-squiggle{
-    width:154px; height:18px; margin-top:2px; transform:translateX(26px) rotate(-1.4deg);
+    width:154px; height:18px; margin-top:2px; transform:translateX(36px) rotate(-1.5deg);
     pointer-events:none; display:block;
   }
   .mx-doodle-squiggle svg{width:100%; height:100%; display:block;}
@@ -2094,7 +2107,7 @@ export const SANDBOX_CSS = `
   @media (max-width: 640px) {
     .mx-doodle-figure{width:50px; height:45px; top:-42px; right:16px;}
     .mx-doodle-sparks{width:22px; height:22px; right:-18px; top:-8px;}
-    .mx-doodle-squiggle{width:128px; transform:translateX(16px) rotate(-1.4deg);}
+    .mx-doodle-squiggle{width:128px; transform:translateX(22px) rotate(-1.5deg);}
   }
   @media (prefers-reduced-motion: reduce) {
     .st-home *, .st-home *::before, .st-home *::after {
