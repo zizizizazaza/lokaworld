@@ -44,6 +44,7 @@ services:
     environment:
       FLASK_HOST: 0.0.0.0
       FLASK_PORT: "5001"
+      PYTHONDONTWRITEBYTECODE: "1"
       DATABASE_URL: postgresql+psycopg2://${POSTGRES_USER:-loka}:${POSTGRES_PASSWORD:-loka_dev_pw}@postgres:5432/${POSTGRES_DB:-loka}
       # Privy auth — fill these in .env after creating an app at dashboard.privy.io
       PRIVY_APP_ID: ${PRIVY_APP_ID:-}
@@ -62,23 +63,15 @@ services:
       # both use 5003.
       - "5003:5001"
     volumes:
-      # Persist project results across restarts
+      # Persist project results across restarts (only uploads is writable)
       - ./backend/uploads:/app/backend/uploads
-      # Mount source so edits hot-reload without a full image rebuild.
-      # Gunicorn doesn't auto-reload — see Dockerfile CMD; for dev you can
-      # override with `docker compose run backend python backend/run.py`
-      # which runs Flask's debug server with reload. For prod-like testing
-      # of edits, just `docker compose restart backend` is enough.
-      - ./backend/app:/app/backend/app
-      # The population pack (real microdata that anchors agents to real people).
-      # Mounted rather than relied on from the image: it is data, not code, so
-      # rebuilding a 4GB image to refresh it is wasteful — and an image built
-      # before the pack existed silently degrades every run to LLM-estimated
-      # demographics, which is hard to notice because the report still renders.
-      - ./backend/data:/app/backend/data
-      - ./backend/scripts:/app/backend/scripts
-      - ./backend/run.py:/app/backend/run.py
-      - ./locales:/app/locales
+      # Mount code & data read-only (:ro) so a compromised container process
+      # can never tamper with application source code or scripts on the host.
+      - ./backend/app:/app/backend/app:ro
+      - ./backend/data:/app/backend/data:ro
+      - ./backend/scripts:/app/backend/scripts:ro
+      - ./backend/run.py:/app/backend/run.py:ro
+      - ./locales:/app/locales:ro
     depends_on:
       postgres:
         condition: service_healthy

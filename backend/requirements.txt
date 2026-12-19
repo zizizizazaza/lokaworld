@@ -46,7 +46,9 @@ chardet>=5.0.0
 python-dotenv>=1.0.0
 
 # 数据验证
-pydantic>=2.0.0
+# Pin pydantic < 2.13: mcp<1.10.0 (required by camel-ai==0.2.78 / camel-oasis==0.2.5)
+# imports pydantic._internal._typing_extra.eval_type_backport, removed in 2.13+/2.14.
+pydantic>=2.0.0,<2.13.0
 
 # YAML（population/survey 子系统的 org 模板与人口库读写）
 pyyaml>=6.0

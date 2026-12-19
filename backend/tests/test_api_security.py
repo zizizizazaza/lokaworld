@@ -374,3 +374,55 @@ def test_chat_rate_limit_and_daily_quota(client, monkeypatch):
     assert r_quota.status_code == 429
     assert r_quota.get_json()["code"] == "daily_quota_exceeded"
 
+
+@pytest.mark.parametrize(
+    "bad_filename",
+    [
+        "../../../app/api/admin.py",
+        "/app/backend/app/api/admin.py",
+        "..\\..\\app\\api\\admin.py",
+        "payload.py",
+        "evil.sh",
+    ],
+)
+def test_project_run_blocks_upload_path_traversal_and_code_files(client, monkeypatch, bad_filename):
+    import io
+    import app.utils.auth as auth_mod
+
+    monkeypatch.setenv("INVITE_CODES", "LOKA-OK-1234")
+    monkeypatch.setattr(
+        auth_mod,
+        "verify_privy_token",
+        lambda _tok: {"sub": "did:privy:user_b", "linked_accounts": []},
+    )
+    headers = {"Authorization": "Bearer fake-valid-jwt-for-user-b"}
+    assert client.post("/api/auth/check-invite", json={"code": "LOKA-OK-1234"}, headers=headers).status_code == 200
+
+    resp = client.post(
+        "/api/project/run",
+        data={
+            "requirement": "test",
+            "files": (io.BytesIO(b"print('pwned')"), bad_filename),
+        },
+        content_type="multipart/form-data",
+        headers=headers,
+    )
+    assert resp.status_code == 400, f"expected 400 for {bad_filename!r}, got {resp.status_code}: {resp.get_data(as_text=True)}"
+
+
+def test_storage_dir_helpers_reject_path_traversal():
+    from app.api.workflow import _load_dag
+    from app.models.project import ProjectManager
+    from app.services.report_agent import ReportManager
+    from app.services.simulation_manager import SimulationManager
+
+    for bad_id in ("../admin", "../../etc/passwd", "/etc/passwd", "a/b", "a\\b", "..", ""):
+        assert _load_dag(bad_id) is None
+        with pytest.raises(ValueError):
+            ProjectManager._get_project_dir(bad_id)
+        with pytest.raises(ValueError):
+            SimulationManager()._get_simulation_dir(bad_id)
+        with pytest.raises(ValueError):
+            ReportManager._get_report_folder(bad_id)
+
+

@@ -181,7 +181,13 @@ class SimulationManager:
     
     def _get_simulation_dir(self, simulation_id: str) -> str:
         """获取模拟数据目录"""
-        sim_dir = os.path.join(self.SIMULATION_DATA_DIR, simulation_id)
+        sid = (simulation_id or "").strip()
+        if not sid or "/" in sid or "\\" in sid or ".." in sid or sid in (".", ".."):
+            raise ValueError(f"invalid simulation_id: {simulation_id!r}")
+        base = os.path.abspath(self.SIMULATION_DATA_DIR)
+        sim_dir = os.path.abspath(os.path.join(base, sid))
+        if os.path.dirname(sim_dir) != base:
+            raise ValueError(f"invalid simulation_id: {simulation_id!r}")
         os.makedirs(sim_dir, exist_ok=True)
         return sim_dir
 
