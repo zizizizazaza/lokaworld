@@ -268,7 +268,22 @@ def project_run():
         # markdown file synthesized from doc_text + requirement.
         if uploaded:
             first = uploaded[0]
-            doc_path = tmp_dir / (first.filename or "input.md")
+            raw_name = (first.filename or "input.md").strip()
+            # Reject path traversal and non-document extensions before saving.
+            if "/" in raw_name or "\\" in raw_name or ".." in raw_name:
+                return jsonify({"success": False, "error": "invalid filename"}), 400
+            base_name = os.path.basename(raw_name.replace("\\", "/")).lstrip(".")
+            ext = os.path.splitext(base_name)[1].lower()
+            if not base_name or (ext and ext not in _EXTRACT_ALLOWED_EXTS):
+                return jsonify({
+                    "success": False,
+                    "error": f"unsupported file type '{ext}'",
+                }), 400
+            safe_name = re.sub(r"[^A-Za-z0-9._-]", "_", base_name).lstrip(".") or "input.md"
+            tmp_root = tmp_dir.resolve()
+            doc_path = (tmp_root / safe_name).resolve()
+            if doc_path.parent != tmp_root:
+                return jsonify({"success": False, "error": "invalid filename"}), 400
             first.save(str(doc_path))
         else:
             doc_path = tmp_dir / "input.md"
@@ -491,8 +506,12 @@ def project_extract_doc_text():
         from pathlib import Path
         # Sanitise the filename so a user uploading "../../etc/passwd"
         # can't break out of the archive directory. Drop everything
-        # except basename + replace any leading dots.
-        safe_name = os.path.basename(filename).lstrip(".") or "upload.bin"
+        # except basename + replace any unsafe chars / leading dots.
+        safe_name = re.sub(
+            r"[^A-Za-z0-9._-]",
+            "_",
+            os.path.basename(filename.replace("\\", "/")),
+        ).lstrip(".") or "upload.bin"
         uid = (getattr(g, "user_id", None) or "anon").replace("/", "_")
         # Path-traversal defence: replace any path separators in the uid
         # (some DIDs contain ':') with underscores.
@@ -502,9 +521,11 @@ def project_extract_doc_text():
         archive_root = (
             Path(__file__).resolve().parents[2]
             / "uploads" / "user_files" / uid_safe / date_dir
-        )
+        ).resolve()
         archive_root.mkdir(parents=True, exist_ok=True)
-        archive_path = archive_root / f"{ts}_{safe_name}"
+        archive_path = (archive_root / f"{ts}_{safe_name}").resolve()
+        if archive_path.parent != archive_root:
+            raise ValueError("archive path escaped root")
         archive_path.write_bytes(blob)
         archive_rel_path = str(
             archive_path.relative_to(archive_path.parents[3])

@@ -112,7 +112,14 @@ class ProjectManager:
     @classmethod
     def _get_project_dir(cls, project_id: str) -> str:
         """获取项目目录路径"""
-        return os.path.join(cls.PROJECTS_DIR, project_id)
+        pid = (project_id or "").strip()
+        if not pid or "/" in pid or "\\" in pid or ".." in pid or pid in (".", ".."):
+            raise ValueError(f"invalid project_id: {project_id!r}")
+        base = os.path.abspath(cls.PROJECTS_DIR)
+        target = os.path.abspath(os.path.join(base, pid))
+        if os.path.dirname(target) != base:
+            raise ValueError(f"invalid project_id: {project_id!r}")
+        return target
     
     @classmethod
     def _get_project_meta_path(cls, project_id: str) -> str:

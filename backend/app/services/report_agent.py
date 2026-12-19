@@ -7242,7 +7242,14 @@ class ReportManager:
     @classmethod
     def _get_report_folder(cls, report_id: str) -> str:
         """获取报告文件夹路径"""
-        return os.path.join(cls.REPORTS_DIR, report_id)
+        rid = (report_id or "").strip()
+        if not rid or "/" in rid or "\\" in rid or ".." in rid or rid in (".", ".."):
+            raise ValueError(f"invalid report_id: {report_id!r}")
+        base = os.path.abspath(cls.REPORTS_DIR)
+        target = os.path.abspath(os.path.join(base, rid))
+        if os.path.dirname(target) != base:
+            raise ValueError(f"invalid report_id: {report_id!r}")
+        return target
     
     @classmethod
     def _ensure_report_folder(cls, report_id: str) -> str:

@@ -22,9 +22,9 @@ else:
 class Config:
     """Flask配置类"""
     
-    # Flask配置
+    # Flask配置 — default False (fail-safe in production; set FLASK_DEBUG=True for local dev)
     SECRET_KEY = os.environ.get('SECRET_KEY', 'mirofish-secret-key')
-    DEBUG = os.environ.get('FLASK_DEBUG', 'True').lower() == 'true'
+    DEBUG = os.environ.get('FLASK_DEBUG', 'False').lower() == 'true'
     
     # JSON配置 - 禁用ASCII转义，让中文直接显示（而不是 \uXXXX 格式）
     JSON_AS_ASCII = False

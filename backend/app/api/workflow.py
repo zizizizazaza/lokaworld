@@ -76,15 +76,25 @@ def _dag_store_dir():
 
 def _persist_dag(dag: WorkflowDAG) -> None:
     try:
-        (_dag_store_dir() / f"{dag.workflow_id}.json").write_text(
-            dag.model_dump_json(), encoding="utf-8")
+        if not _is_safe_id(str(dag.workflow_id or "")):
+            logger.warning(f"refused to persist dag with unsafe id: {dag.workflow_id!r}")
+            return
+        root = _dag_store_dir().resolve()
+        target = (root / f"{dag.workflow_id}.json").resolve()
+        if target.parent != root:
+            logger.warning(f"refused to persist dag outside store: {dag.workflow_id!r}")
+            return
+        target.write_text(dag.model_dump_json(), encoding="utf-8")
     except Exception as e:  # noqa: BLE001 — persistence is best-effort
         logger.warning(f"could not persist dag {dag.workflow_id}: {e}")
 
 
 def _load_dag(workflow_id: str):
-    path = _dag_store_dir() / f"{workflow_id}.json"
-    if not path.is_file():
+    if not _is_safe_id(str(workflow_id or "")):
+        return None
+    root = _dag_store_dir().resolve()
+    path = (root / f"{workflow_id}.json").resolve()
+    if path.parent != root or not path.is_file():
         return None
     try:
         return WorkflowDAG.model_validate_json(path.read_text(encoding="utf-8"))
@@ -631,6 +641,8 @@ def workflow_analyze_topic():
 @login_required
 def workflow_get(workflow_id: str):
     """Retrieve a cached DAG by id. Mostly a debugging helper for M1."""
+    if not _is_safe_id(workflow_id):
+        return jsonify({"success": False, "error": "invalid workflow_id"}), 400
     dag = _cache_get_dag(workflow_id)
     if dag is None:
         return jsonify({"success": False, "error": "not found"}), 404

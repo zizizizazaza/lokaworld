@@ -27,7 +27,9 @@ import requests
 logger = logging.getLogger(__name__)
 
 _BGM_BASE_URL = "https://github.com/alchaincyf/huashu-motion/releases/download/music-v1"
-_BGM_CACHE_DIR = Path(__file__).resolve().parent / "_video_bgm_cache"
+# Store runtime BGM cache under backend/uploads/ (writable) rather than
+# backend/app/services/ so production code directories can stay mounted read-only (:ro).
+_BGM_CACHE_DIR = Path(__file__).resolve().parents[2] / "uploads" / "_video_bgm_cache"
 
 THEME_BGM_MAP: Dict[str, str] = {
     "editorial_paper": "gentle-story.mp3",
