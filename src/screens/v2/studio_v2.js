@@ -2443,9 +2443,9 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     const sec2Lead = ensureSentenceEnd(r6?.sec3_causal?.lead || rep[2]?.b || '', isEn);
     const rawSteps = Array.isArray(r6?.sec3_causal?.steps) && r6.sec3_causal.steps.length
       ? r6.sec3_causal.steps.map(st => ({
-          k: st.k || st.stage || '',
-          t: st.t || st.title || '',
-          d: ensureSentenceEnd(st.d || st.detail || '', isEn),
+          k: st.k || st.stage || st.step || '',
+          t: st.t || st.title || st.metric || '',
+          d: ensureSentenceEnd(st.d || st.desc || st.detail || '', isEn),
         }))
       : replayList.slice(0, 4).map(rp => ({
           k: rp.r || '',
@@ -2454,7 +2454,11 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
         }));
     const causalBullets = rawSteps
       .filter(st => st.t || st.d)
-      .map(st => `${st.k ? `[${st.k}] ` : ''}${st.t ? `${st.t}: ` : ''}${st.d}`.trim());
+      .map(st => {
+        const prefix = st.k ? `[${st.k}] ` : '';
+        if (st.t && st.d) return `${prefix}${st.t}${isEn ? ': ' : '：'}${st.d}`;
+        return `${prefix}${st.t || st.d}`.trim();
+      });
 
     const sec3Base = ensureSentenceEnd(r6?.sec5_sensitivity?.lead || rep[3]?.b || '', isEn);
     const debVoice = (c.debates && c.debates[2]) || (c.debates && c.debates[0]) || null;
