@@ -28,6 +28,7 @@ import {
   normalizeCard, inputParsed, simEstimate, fmtPct, fmtMoney, fmtParam,
   personalRunPresentation, personalDecisionFromResult,
 } from './studio_personal.js';
+import { mountSandboxHome, SANDBOX_CSS } from './studio_sandbox.js';
 import { renderInlineChart, CHART_TITLES, hasChartData, renderExhibit } from '../components/inline-charts.js';
 import { buildReportChatPayload, streamReportChat } from '../lib/report_chat.js';
 import { IS_LOCAL_DEV } from '../lib/invite.js';
@@ -467,7 +468,7 @@ export function createStudio(onExit, onProfile) {
     phase: 'scenario',            // scenario | simulating | report
     // 经济模拟 / 个人决策 — chosen with the toggle above the composer, never
     // inferred. Survives start() so a new session keeps the user's last pick.
-    simKind: 'economic',
+    simKind: 'personal',
     personal: null,               // personal mode: the profile card's data (analyze-personal → user edits)
     activeSession: null,          // nav rail — which Recents item is loaded (null = current/new)
     role: null,                   // individual | organization
@@ -2276,114 +2277,109 @@ export function createStudio(onExit, onProfile) {
       </div>
       <div class="${NS}-rep-para"><i></i><i class="${NS}-sh"></i></div>
     </div>`;
-  let homePill = null;
-  // Watches the composer's WIDTH. Rewrapping is the one thing that changes the
-  // required height without an input event — narrow the window and the text
-  // reflows onto more lines while the inline height stays where it was. Held
-  // here and disconnected before each re-observe, because renderHome() runs
-  // again on every pill toggle and a listener per render would pile up.
-  let homeGrowRO = null;
-  function renderHome(keepText) {
-    const personal = isPersonal();
-    const modes = `<div class="${NS}-modes ${NS}-home-modes" role="radiogroup" aria-label="Simulation type">
-          <div class="${NS}-review-seg">
-            <button type="button" role="radio" data-kind="economic" class="${!personal ? 'is-on' : ''}" aria-checked="${!personal}">Economic / social scenario</button>
-            <button type="button" role="radio" data-kind="personal" class="${personal ? 'is-on' : ''}" aria-checked="${personal}">Personal decision</button>
-          </div>
-        </div>`;
-    const pills = personal ? '' : HOME_PILLS.map((p) => `
-      <button type="button" class="${NS}-pill${homePill === p.id ? ' is-on' : ''}" data-pill="${p.id}">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${p.icon}</svg>
-        <span>${_esc(p.label)}</span>
-      </button>`).join('');
-    const active = personal ? null : HOME_PILLS.find((p) => p.id === homePill);
-    const egList = personal ? [] : (active ? active.egs : []);
-    const egs = personal
-      ? `<div class="${NS}-peg-grid">${PERSONAL_EXAMPLE_CARDS.map((c) => `
-          <button type="button" class="${NS}-peg" data-eg="${_esc(c.prompt)}">
-            <div class="${NS}-peg-top">
-              <span class="${NS}-peg-tag">${_esc(c.tag)}</span>
-              <span class="${NS}-peg-arrow">↗</span>
-            </div>
-            <div class="${NS}-peg-title">${_esc(c.title)}</div>
-            <div class="${NS}-peg-sum">${_esc(c.summary)}</div>
-          </button>`).join('')}</div>`
-      : (egList.length ? `<div class="${NS}-egs">${egList.map((e) => `<button type="button" class="${NS}-eg" data-eg="${_esc(e)}"><span>${_esc(e)}</span><i>→</i></button>`).join('')}</div>` : '');
-    const placeholder = personal
-      ? 'Describe the person, their numbers, and the choice they face…'
-      : 'Describe a scenario, policy, or event…';
-    homeEl.innerHTML = `
-      <div class="${NS}-home-in">
-        <h1 class="${NS}-home-title">Test any decision before you make it.</h1>
-        ${modes}
-        <div class="${NS}-home-box">
-          <textarea id="${NS}-home-input" rows="1" placeholder="${placeholder}"></textarea>
-          <div class="${NS}-home-bar">
-            <button type="button" class="${NS}-home-send" id="${NS}-home-send" aria-label="Run"><i>↑</i></button>
-          </div>
-        </div>
-        <div class="${NS}-home-pills">${pills}</div>
-        ${egs}
-        <div class="${NS}-home-demo" id="${NS}-home-demo">
-          <div class="${NS}-demo-fig">${DEMO_CHART}</div>
-          <div class="${NS}-demo-body">
-            <h3>${_esc(HOME_DEMO.title)}</h3>
-            <p>${HOME_DEMO.blurb}</p>
-            <button type="button" class="${NS}-demo-play" id="${NS}-demo-play"><span class="${NS}-demo-ptri">▶</span> Live demo</button>
-          </div>
-        </div>
-      </div>`;
-    // wire home input
-    const hi = homeEl.querySelector(`#${NS}-home-input`);
-    const sendBtn = homeEl.querySelector(`#${NS}-home-send`);
-    // Send button stays gray until there's something to send, then goes accent.
-    const syncSend = () => sendBtn.classList.toggle('is-ready', !!hi.value.trim());
-    // Proactive invite gate before the run pipeline (same as submitInput) —
-    // Cancel here does nothing instead of launching a run that later 403s.
-    // Then the concurrency gate: one run per account, so a user who already
-    // has one in flight is stopped here (stop-or-wait modal) rather than
-    // walking the whole intake only to bounce off the backend's 429 at launch.
-    const submit = async () => {
-      const t = hi.value.trim();
-      if (!t) return;
-      if (!requireLogin()) return;
-      if (!await requireInvite()) return;
-      if (!await requireNoActiveRun()) return;
-      beginFromScenario(t);
-    };
-    // Measure only. The ceiling is max-height in CSS, so there is no second
-    // number here to drift out of step with the line box.
-    const grow = () => { hi.style.height = 'auto'; hi.style.height = hi.scrollHeight + 'px'; };
-    hi.addEventListener('input', () => { grow(); syncSend(); });
-    if (homeGrowRO) homeGrowRO.disconnect();
-    // Width only. The box's HEIGHT changes as a result of grow(), so reacting
-    // to every resize would feed back into itself; the wrap can only change
-    // when the box gets wider or narrower.
-    let lastW = 0;
-    homeGrowRO = new ResizeObserver(([entry]) => {
-      const w = Math.round(entry.contentRect.width);
-      if (w === lastW) return;
-      lastW = w;
-      grow();
+  let sandboxHandle = null;
+  function renderHome() {
+    if (sandboxHandle) { sandboxHandle.destroy(); sandboxHandle = null; }
+    sandboxHandle = mountSandboxHome({
+      homeEl,
+      shellEl: el.querySelector(`.${NS}-shell`),
+      onExitHome: () => onExit && onExit(),
+      esc: _esc,
+      initialMode: state.simKind,
+      onModeChange: (m) => setSimKind(m),
+      onWatchReplay: () => { setSimKind('economic'); playDemo(HOME_DEMO); },
+      onRunRealBackend: async (promptText, payload) => {
+        if (!requireLogin()) return;
+        if (!await requireInvite()) return;
+        if (!await requireNoActiveRun()) return;
+        if (!payload) {
+          beginFromScenario(promptText);
+          return;
+        }
+        goWork();
+        start();
+        askSlot.innerHTML = '';
+        thread.innerHTML = '';
+        input.value = '';
+        input.style.height = 'auto';
+        state.scenario = promptText;
+        bubble('user', _esc(promptText));
+
+        if (payload.simKind === 'personal' && payload.personalCard) {
+          setSimKind('personal');
+          const card = normalizeCard(payload.personalCard);
+          card.weights_confirmed = true;
+          if (payload.twinAttached && payload.twinProfile) {
+            const tp = payload.twinProfile;
+            card.summary = `${card.summary || promptText}\n[Loka Twin: ${tp.name} · fit ${tp.dataFit}% · similarity ${tp.similarity}% · ${tp.entries} entries]`;
+          }
+          state.personal = card;
+          if (!card.options || card.options.filter((o) => (o.label || '').trim()).length < 2) {
+            beginFromScenario(promptText);
+            return;
+          }
+          bubble('sys', '✓ Configuration confirmed in sandbox — starting your multi-agent simulation.');
+          runSimulation();
+          return;
+        }
+
+        if (payload.simKind === 'economic' && payload.topicData) {
+          setSimKind('economic');
+          const td = payload.topicData;
+          const cfg = td.config || {};
+          state._analysis = {
+            angle: td.angle || 'market',
+            summary: td.summary || promptText,
+            marginals: td.marginals || {},
+            countries: Array.isArray(td.countries) ? td.countries : [],
+            time_horizon: cfg.time_horizon || td.time_horizon || state.config.horizon,
+          };
+          state.decisionCore = (td.structure || []).map((org, i) => ({
+            id: `o${i + 1}`,
+            name: org.name || '',
+            role: org.role || org.mandate || '',
+            units: Array.isArray(org.units) ? org.units.slice() : (Array.isArray(org.children) ? org.children.slice() : []),
+          }));
+          state._orgSeq = state.decisionCore.length;
+          const owners = Array.isArray(td.axis_owners) ? td.axis_owners : [];
+          const findOrgId = (ownerName) => {
+            const t = String(ownerName || '').trim().toLowerCase();
+            if (!t) return null;
+            const hit = state.decisionCore.find((c) => (c.name || '').trim().toLowerCase() === t);
+            return hit ? hit.id : null;
+          };
+          state.axes = (td.axes || [])
+            .map((ax, i) => ({ x: String(ax || '').trim(), owner: owners[i] }))
+            .filter((p) => p.x)
+            .map(({ x, owner }) => {
+              const m = x.match(/^([^:：]{1,40})[:：]\s*(.*)$/);
+              const desc = m ? m[2] : '';
+              const eg = (desc.match(/[（(]([^（）()]+)[）)]\s*$/) || [])[1] || '';
+              return {
+                short: (m ? m[1] : x).trim(),
+                desc: desc.replace(/[（(][^（）()]+[）)]\s*$/, '').trim(),
+                eg,
+                by: findOrgId(owner),
+              };
+            });
+          state._structEdited = true;
+          state.config = {
+            ...state.config,
+            horizon: cfg.time_horizon || state.config.horizon,
+            mode: cfg.mode || state.config.mode,
+            models: Array.isArray(cfg.models) && cfg.models.length ? cfg.models.slice() : state.config.models,
+            agents: cfg.agents || state.config.agents,
+            rounds: cfg.rounds || state.config.rounds,
+          };
+          state.ready = true;
+          bubble('sys', '✓ Core institutions, stakeholder groups & engine config confirmed — starting simulation.');
+          runSimulation();
+          return;
+        }
+
+        beginFromScenario(promptText);
+      },
     });
-    homeGrowRO.observe(homeEl.querySelector(`.${NS}-home-box`));
-    hi.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit(); } });
-    sendBtn.addEventListener('click', submit);
-    homeEl.querySelectorAll(`.${NS}-pill`).forEach((b) => b.addEventListener('click', () => { homePill = homePill === b.dataset.pill ? null : b.dataset.pill; renderHome(); }));
-    homeEl.querySelectorAll(`.${NS}-home-modes [data-kind]`).forEach((b) => b.addEventListener('click', () => {
-      if (b.dataset.kind === state.simKind) return;
-      setSimKind(b.dataset.kind);
-      homePill = null;
-      renderHome(hi.value);   // keep whatever the user already typed
-    }));
-    if (keepText) { hi.value = keepText; grow(); }
-    homeEl.querySelectorAll(`.${NS}-eg`).forEach((b) => b.addEventListener('click', () => {
-      hi.value = b.dataset.eg;
-      grow();
-      hi.focus(); syncSend();
-    }));
-    syncSend();
-    homeEl.querySelector(`#${NS}-demo-play`).addEventListener('click', () => playDemo(HOME_DEMO));
   }
   function goHome() {
     newSession();        // invalidate any in-flight async from the session we're leaving
@@ -2416,7 +2412,6 @@ export function createStudio(onExit, onProfile) {
     if (typeof window.matchMedia === 'function' && window.matchMedia('(max-width:768px)').matches) {
       _sh.classList.add(`${NS}-collapsed`);
     }
-    homePill = null;
     // Drop ?project=<id> so a refresh / boot path can't re-open the old
     // session on top of this fresh home (New simulation must be clean).
     try { history.replaceState(history.state, '', '#studio'); } catch (_) { /* iframe */ }
@@ -2426,7 +2421,7 @@ export function createStudio(onExit, onProfile) {
   function goWork() {
     state.view = 'work';
     el.querySelector(`.${NS}-body`).classList.remove(`${NS}-body--home`);
-    el.querySelector(`.${NS}-shell`).classList.remove(`${NS}-athome`);
+    el.querySelector(`.${NS}-shell`).classList.remove(`${NS}-athome`, `${NS}-collapsed`);
   }
   // Submit from the landing → open the workspace and triage (chat vs scenario).
   function beginFromScenario(text) {
@@ -8523,11 +8518,11 @@ function _injectStyles() {
   if (document.getElementById(NS + '-style')) return;
   const s = document.createElement('style');
   s.id = NS + '-style';
-  s.textContent = PERSONAL_CSS + `
+  s.textContent = PERSONAL_CSS + SANDBOX_CSS + `
   .flow-screen--studio{
-    --st-paper:#eeeeef; --st-card:#ffffff; --st-nav:#f4f4f6; --st-ink:#16171d; --st-mut:#6a6f7c;
-    --st-line:#e4e5e9; --st-line-soft:#ededf0; --st-accent:#2547f4; --st-accent-soft:#8497ff;
-    --st-accent-bg:#eef1fb; --st-ok:#16a34a; --st-warn:#c2790b;
+    --st-paper:#f6f7f9; --st-card:#ffffff; --st-nav:#f1f3f7; --st-ink:#0f172a; --st-mut:#64748b;
+    --st-line:rgba(15,23,42,.08); --st-line-soft:rgba(15,23,42,.05); --st-accent:#2563eb; --st-accent-soft:#60a5fa;
+    --st-accent-bg:rgba(37,99,235,.09); --st-ok:#059669; --st-warn:#d97706;
     position:absolute; inset:0; background:var(--st-paper);
     font-family:'Inter Tight',Inter,system-ui,sans-serif; color:var(--st-ink);
     display:flex; flex-direction:column;
@@ -8570,38 +8565,40 @@ function _injectStyles() {
   .st-nav{flex:0 0 256px; max-width:256px; min-width:0; background:var(--st-nav); border-right:1px solid var(--st-line);
     display:flex; flex-direction:column; padding:14px 12px 12px; min-height:0; transition:flex-basis .18s ease;}
   .st-nav-head{display:flex; align-items:center; justify-content:space-between; gap:6px; padding:2px 4px 0; margin-bottom:16px;}
-  .st-nav-logo{display:flex; align-items:center; gap:9px; background:none; border:0; cursor:pointer; font:inherit;
-    font-weight:700; font-size:1.08rem; letter-spacing:-.01em; color:var(--st-ink); padding:2px; min-width:0;}
-  .st-nav-mark{flex:none; width:24px; height:24px; border-radius:8px; background:linear-gradient(135deg,var(--st-accent),var(--st-accent-soft));
-    box-shadow:0 2px 8px rgba(37,71,244,.28);}
+  .st-nav-logo{display:flex; align-items:center; gap:9px; background:none; border:0; cursor:pointer;
+    font-family:'Familjen Grotesk','Inter Tight',Inter,system-ui,sans-serif;
+    font-weight:700; font-size:1.08rem; letter-spacing:-.015em; color:var(--st-ink); padding:2px; min-width:0;}
+  .st-nav-mark{flex:none; width:24px; height:24px; border-radius:8px; background:#0f172a;}
   .st-nav-icon{flex:none; width:30px; height:30px; display:grid; place-items:center; border:0; border-radius:8px; background:none;
     color:var(--st-mut); cursor:pointer; transition:.12s;}
   .st-nav-icon svg{width:18px; height:18px;}
-  .st-nav-icon:hover{background:rgba(20,22,32,.06); color:var(--st-ink);}
-  .st-nav-new{display:flex; align-items:center; gap:9px; width:100%; padding:9px 10px; border:0; border-radius:9px;
-    background:none; font:inherit; font-size:.82rem; font-weight:500; color:var(--st-ink); cursor:pointer; transition:background .12s; margin-bottom:6px;}
+  .st-nav-icon:hover{background:rgba(15,23,42,.06); color:var(--st-ink);}
+  .st-nav-new{display:flex; align-items:center; gap:9px; width:100%; padding:9px 11px;
+    border:1px solid rgba(15,23,42,.07); border-radius:10px;
+    background:rgba(255,255,255,.78); font:inherit; font-size:.82rem; font-weight:500; color:var(--st-ink); cursor:pointer;
+    transition:background .14s, border-color .14s, box-shadow .14s; margin-bottom:6px;}
   .st-nav-new svg{flex:none; width:16px; height:16px; color:var(--st-mut); transition:transform .25s cubic-bezier(.34,1.56,.64,1), color .12s;}
-  .st-nav-new:hover{background:rgba(20,22,32,.05);}
+  .st-nav-new:hover{background:#fff; border-color:rgba(15,23,42,.16); box-shadow:0 2px 8px rgba(15,23,42,.04);}
   .st-nav-new:hover svg{color:var(--st-accent); transform:rotate(90deg);}
   .st-nav-new:active svg{transform:rotate(90deg) scale(.85);}
-  .st-nav-scroll{flex:1; min-height:0; overflow-y:auto; overflow-x:hidden; display:flex; flex-direction:column; gap:1px; padding-top:6px;
+  .st-nav-scroll{flex:1; min-height:0; overflow-y:auto; overflow-x:hidden; display:flex; flex-direction:column; gap:2px; padding-top:6px;
     scrollbar-width:thin; scrollbar-color:transparent transparent;}
-  .st-nav-scroll:hover{scrollbar-color:rgba(20,22,32,.18) transparent;}
+  .st-nav-scroll:hover{scrollbar-color:rgba(15,23,42,.18) transparent;}
   /* Overlay-style: transparent track (no white gutter), and the thumb's border
      is transparent + clipped to the padding box so there's no white edge — it
      only appears while hovering the list. */
   .st-nav-scroll::-webkit-scrollbar{width:8px;}
   .st-nav-scroll::-webkit-scrollbar-track{background:transparent;}
   .st-nav-scroll::-webkit-scrollbar-thumb{background:transparent; border-radius:99px; border:2px solid transparent; background-clip:padding-box;}
-  .st-nav-scroll:hover::-webkit-scrollbar-thumb{background:rgba(20,22,32,.2); background-clip:padding-box;}
+  .st-nav-scroll:hover::-webkit-scrollbar-thumb{background:rgba(15,23,42,.18); background-clip:padding-box;}
   .st-nav-lbl{font-size:.62rem; font-weight:600; letter-spacing:.03em; color:var(--st-mut); padding:12px 10px 4px;}
   .st-nav-lbl:first-child{padding-top:2px;}
   .st-nav-item{position:relative; display:flex; align-items:center; width:100%; padding:8px 10px; border:0;
-    border-radius:8px; background:none; cursor:pointer; font:inherit; transition:background .1s;}
-  .st-nav-item:hover{background:rgba(20,22,32,.05);}
-  .st-nav-item.is-on{background:var(--st-accent-bg);}
+    border-radius:9px; background:none; cursor:pointer; font:inherit; transition:background .12s, box-shadow .12s;}
+  .st-nav-item:hover{background:rgba(15,23,42,.05);}
+  .st-nav-item.is-on{background:#fff; box-shadow:inset 0 0 0 1px rgba(15,23,42,.07), 0 1px 4px rgba(15,23,42,.05);}
   .st-nav-item b{flex:1; min-width:0; font-size:.78rem; font-weight:500; color:var(--st-ink); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; text-align:left;}
-  .st-nav-item.is-on b{color:var(--st-accent); font-weight:600;}
+  .st-nav-item.is-on b{color:var(--st-ink); font-weight:600;}
   .st-nav-live{flex:none; width:8px; height:8px; border-radius:50%; background:var(--st-ok);
     margin-left:6px; animation:st-blink 1.4s ease infinite;}
   /* In-app confirm dialog (replaces window.confirm). */
@@ -8621,7 +8618,7 @@ function _injectStyles() {
   .st-cfm-btn--danger{background:#dc2626; border-color:#dc2626; color:#fff;}
   .st-cfm-btn--danger:hover{background:#dc2626; filter:brightness(1.08);}
   .st-nav-skel{height:14px; margin:7px 10px; border-radius:6px;
-    background:linear-gradient(90deg, rgba(20,22,32,.06) 25%, rgba(20,22,32,.11) 50%, rgba(20,22,32,.06) 75%);
+    background:linear-gradient(90deg, rgba(20,20,19,.05) 25%, rgba(20,20,19,.10) 50%, rgba(20,20,19,.05) 75%);
     background-size:200% 100%; animation:st-skel 1.2s linear infinite;}
   @keyframes st-skel{from{background-position:200% 0;}to{background-position:-200% 0;}}
   .st-nav-more{flex:none; width:24px; height:24px; margin-right:-4px; display:grid; place-items:center; border:0; border-radius:6px;
@@ -8640,11 +8637,11 @@ function _injectStyles() {
   .st-nav-menu button:hover{background:var(--st-paper);}
   .st-nav-menu button.is-danger{color:#dc2626;}
   .st-nav-menu button.is-danger:hover{background:rgba(220,38,38,.08);}
-  .st-nav-user{display:flex; align-items:center; gap:10px; width:100%; padding:8px 10px; border:0; border-radius:10px;
+  .st-nav-user{display:flex; align-items:center; gap:10px; width:100%; padding:9px 10px 8px; border:0; border-top:1px solid var(--st-line-soft); border-radius:10px;
     background:none; cursor:pointer; font:inherit; transition:.12s; margin-top:8px;}
-  .st-nav-user:hover{background:rgba(20,22,32,.05);}
+  .st-nav-user:hover{background:rgba(15,23,42,.05);}
   .st-nav-ava{flex:none; width:30px; height:30px; border-radius:50%; display:grid; place-items:center;
-    background:linear-gradient(135deg,var(--st-accent),var(--st-accent-soft)); color:#fff; font-weight:700; font-size:.78rem;}
+    background:#0f172a; color:#f8fafc; font-weight:700; font-size:.78rem;}
   .st-nav-uinfo{flex:1; min-width:0; display:flex; flex-direction:column; text-align:left;}
   .st-nav-uinfo b{font-size:.82rem; font-weight:600; color:var(--st-ink);}
   .st-nav-uinfo span{font-size:.66rem; color:var(--st-mut);}
@@ -8652,10 +8649,10 @@ function _injectStyles() {
   /* collapsed: hide the whole rail; only a floating expand button remains */
   .st-collapsed .st-nav{display:none;}
   .st-navexpand{position:absolute; top:14px; left:14px; z-index:30; width:32px; height:32px; display:none;
-    place-items:center; border:0; border-radius:9px; background:transparent; color:var(--st-mut); cursor:pointer;
-    transition:background .16s ease, color .16s ease, transform .12s ease;}
+    place-items:center; border:1px solid transparent; border-radius:9px; background:transparent; color:var(--st-mut); cursor:pointer;
+    transition:background .16s ease, color .16s ease, border-color .16s ease, box-shadow .16s ease, transform .12s ease;}
   .st-navexpand svg{width:18px; height:18px; transition:transform .18s ease;}
-  .st-navexpand:hover{background:rgba(20,22,32,.07); color:var(--st-ink);}
+  .st-navexpand:hover{background:#fff; color:var(--st-ink); border-color:var(--st-line); box-shadow:0 2px 8px rgba(15,23,42,.07);}
   .st-navexpand:hover svg{transform:translateX(1px);}
   .st-navexpand:active{transform:scale(.9);}
   .st-collapsed .st-navexpand{display:grid; animation:st-fade .2s ease;}
@@ -8684,7 +8681,118 @@ function _injectStyles() {
   #screen-studio.st-share .st-work{margin:16px;}
   body.st-studio-active .loka-share-banner{display:none;}   /* rail brand covers it — no double top bar */
   .st-home{padding:clamp(44px,12vh,124px) 5vw 6vh; flex-direction:column; justify-content:flex-start; align-items:center; min-height:100%; box-sizing:border-box;}
-  .st-home-in{width:100%; max-width:720px; margin:0 auto; display:flex; flex-direction:column; align-items:center; text-align:center;}
+  .st-home{
+    background:
+      radial-gradient(620px 360px at 22% 14%, rgba(99,102,241,.11), transparent 65%),
+      radial-gradient(540px 340px at 80% 18%, rgba(251,191,36,.12), transparent 65%),
+      radial-gradient(520px 360px at 55% 88%, rgba(16,185,129,.08), transparent 65%),
+      #fafbff;
+    padding:clamp(54px,10vh,112px) 4vw 6vh;
+  }
+  .st-home-in{width:100%; max-width:860px; margin:0 auto; display:flex; flex-direction:column; align-items:center; text-align:center;}
+  .st-play-title{
+    font-family:'Familjen Grotesk','Inter Tight','Inter',system-ui,sans-serif !important;
+    font-weight:700 !important;
+    font-size:clamp(3.6rem,6.8vw,5.4rem) !important;
+    line-height:1 !important;
+    letter-spacing:-0.045em !important;
+    color:#111322 !important;
+    margin:0 !important;
+  }
+  .st-play-q{
+    display:inline-block;
+    background:linear-gradient(125deg,#4f46e5 0%,#ec4899 58%,#f59e0b 100%);
+    -webkit-background-clip:text;
+    background-clip:text;
+    color:transparent;
+    transform:rotate(-3deg);
+    margin-left:2px;
+  }
+  .st-pg-tabs{display:inline-flex; gap:4px; padding:4px; border-radius:999px; background:rgba(17,19,34,.055); margin:24px 0 0;}
+  .st-pg-tab{border:0; background:transparent; padding:8px 18px; border-radius:999px; font-family:'Inter',system-ui,sans-serif; font-size:.84rem; font-weight:600; color:#64748b; cursor:pointer; transition:.18s ease;}
+  .st-pg-tab:hover{color:#111322;}
+  .st-pg-tab.is-on{background:#fff; color:#111322; box-shadow:0 4px 12px rgba(17,19,34,.08);}
+
+  .st-pg-box{
+    width:100%; max-width:720px; margin:20px 0 0 !important;
+    padding:18px 20px 14px !important; border-radius:24px !important;
+    background:rgba(255,255,255,.94) !important;
+    border:1.5px solid rgba(99,102,241,.18) !important;
+    box-shadow:0 20px 50px rgba(79,70,229,.08), 0 2px 6px rgba(17,19,34,.03) !important;
+    transition:border-color .18s ease, box-shadow .18s ease !important;
+  }
+  .st-pg-box:focus-within{
+    border-color:rgba(79,70,229,.45) !important;
+    box-shadow:0 22px 54px rgba(79,70,229,.14), 0 0 0 4px rgba(99,102,241,.09) !important;
+  }
+  .st-pg-box.is-flash{animation:st-pg-pulse .42s ease;}
+  @keyframes st-pg-pulse{0%{transform:scale(1.012); box-shadow:0 0 0 6px rgba(99,102,241,.22);}100%{transform:scale(1);}}
+  .st-pg-bar{justify-content:space-between !important; gap:10px; margin-top:12px !important;}
+  .st-pg-tools{display:flex; align-items:center; gap:8px; flex-wrap:wrap;}
+  .st-pg-tool{border:1px solid rgba(17,19,34,.1); background:#f8fafc; color:#475569; font-family:'Inter',system-ui,sans-serif; font-size:.78rem; font-weight:600; padding:7px 13px; border-radius:999px; cursor:pointer; transition:.16s ease;}
+  .st-pg-tool:hover{color:#111322; border-color:#4f46e5; background:#fff; transform:translateY(-1px);}
+  .st-pg-tool.is-twin-on{background:rgba(79,70,229,.1); border-color:#4f46e5; color:#4f46e5;}
+  .st-pg-send{
+    width:auto !important; height:38px !important; padding:0 18px !important; gap:6px;
+    display:inline-flex !important; align-items:center;
+    font-family:'Inter',system-ui,sans-serif !important; font-size:.82rem !important; font-weight:600;
+    border-radius:999px !important; background:#cbd5e1 !important; color:#fff !important;
+  }
+  .st-pg-send.is-ready{
+    background:linear-gradient(125deg,#4f46e5 0%,#7c3aed 100%) !important;
+    box-shadow:0 8px 20px rgba(79,70,229,.28);
+  }
+  .st-pg-send.is-ready:hover{transform:translateY(-1px); filter:brightness(1.05);}
+
+  .st-twin-drawer{width:100%; max-width:720px; margin-top:10px; padding:16px 18px; border-radius:20px; background:#fff; border:1px solid rgba(79,70,229,.22); box-shadow:0 14px 32px rgba(79,70,229,.08); text-align:left;}
+  .st-twin-dhead{display:flex; justify-content:space-between; align-items:flex-start; gap:12px; flex-wrap:wrap; padding-bottom:12px; border-bottom:1px solid rgba(17,19,34,.07);}
+  .st-twin-dhead b{display:block; font-size:.88rem; color:#111322;}
+  .st-twin-dhead span{display:block; font-size:.76rem; color:#64748b; margin-top:2px;}
+  .st-twin-dacts{display:flex; align-items:center; gap:8px;}
+  .st-twin-sync{font-size:.74rem; font-weight:600; color:#4f46e5; text-decoration:none; padding:5px 11px; border-radius:999px; background:rgba(79,70,229,.09);}
+  .st-twin-sync:hover{background:rgba(79,70,229,.16);}
+  .st-twin-close{border:0; background:transparent; color:#64748b; cursor:pointer; font-size:.9rem; padding:4px 6px;}
+  .st-twin-sliders{display:grid; grid-template-columns:repeat(4,1fr); gap:12px; margin-top:12px;}
+  .st-twin-sliders label{display:flex; flex-direction:column; gap:6px; font-size:.74rem; color:#64748b;}
+  .st-twin-sliders label span{display:flex; justify-content:space-between;}
+  .st-twin-sliders label b{color:#111322; font-size:.72rem;}
+  .st-twin-sliders input[type="range"]{width:100%; accent-color:#4f46e5; cursor:pointer; margin:0;}
+  .st-runway-pills{display:flex; gap:4px;}
+  .st-rpill{flex:1; padding:4px 0; border-radius:8px; border:1px solid rgba(17,19,34,.1); background:#f8fafc; font-size:.68rem; font-weight:600; color:#334155; cursor:pointer;}
+  .st-rpill.is-on{background:#4f46e5; color:#fff; border-color:#4f46e5;}
+  .st-twin-dfoot{display:flex; justify-content:space-between; align-items:center; gap:12px; margin-top:14px; padding-top:10px; border-top:1px solid rgba(17,19,34,.07); font-size:.76rem; color:#4f46e5; font-weight:500;}
+  .st-twin-apply{border:0; background:#111322; color:#fff; padding:6px 14px; border-radius:999px; font:inherit; font-size:.75rem; font-weight:600; cursor:pointer;}
+
+  .st-pg-deck{width:100%; max-width:780px; display:grid; grid-template-columns:repeat(3,1fr); gap:14px; margin:26px 0 0;}
+  .st-pg-card{
+    display:flex; flex-direction:column; align-items:flex-start; justify-content:space-between; gap:14px;
+    min-height:132px; padding:18px 18px 20px; border-radius:20px;
+    background:#fff; border:1.5px solid rgba(17,19,34,.07); text-align:left;
+    cursor:pointer; box-shadow:0 8px 24px rgba(17,19,34,.04);
+    transition:transform .22s cubic-bezier(.16,1,.3,1), box-shadow .22s ease, border-color .22s ease;
+  }
+  .st-pg-card:hover{transform:translateY(-4px) rotate(-0.6deg); box-shadow:0 18px 36px rgba(79,70,229,.12); border-color:rgba(79,70,229,.35);}
+  .st-pg-card.is-blue{background:linear-gradient(155deg,#ffffff 45%,#eef2ff 100%);}
+  .st-pg-card.is-amber{background:linear-gradient(155deg,#ffffff 45%,#fffbeb 100%);}
+  .st-pg-card.is-mint{background:linear-gradient(155deg,#ffffff 45%,#ecfdf5 100%);}
+  .st-pg-card.is-rose{background:linear-gradient(155deg,#ffffff 45%,#fff1f2 100%);}
+  .st-pg-ico{
+    width:36px; height:36px; border-radius:12px; display:grid; place-items:center;
+    font-size:1.15rem; background:#fff; box-shadow:0 4px 10px rgba(17,19,34,.06);
+  }
+  .st-pg-ctitle{
+    font-family:'Familjen Grotesk','Inter',system-ui,sans-serif;
+    font-size:1.05rem; font-weight:600; line-height:1.28; letter-spacing:-0.015em; color:#111322;
+  }
+
+  .st-pg-footlink{margin:26px 0 0;}
+  .st-pg-replay-btn{border:0; background:transparent; padding:6px 12px; border-radius:999px; font-family:'Inter',system-ui,sans-serif; font-size:.82rem; font-weight:500; color:#64748b; cursor:pointer; transition:.15s;}
+  .st-pg-replay-btn:hover{color:#4f46e5; background:rgba(79,70,229,.07);}
+  @media (max-width:860px){
+    .st-twin-sliders{grid-template-columns:1fr 1fr;}
+    .st-pg-deck{grid-template-columns:1fr;}
+    .st-pg-card{min-height:0;}
+  }
   .st-home-title{font-family:'Cormorant Garamond','Source Serif 4',Georgia,serif; font-weight:400; font-size:clamp(2rem,3.2vw,2.9rem); line-height:1.08; letter-spacing:-.02em; color:var(--st-ink); margin:0;}
   .st-home-modes{justify-content:center; margin:24px 0 0; padding:0;}
   .st-home-modes + .st-home-box{margin-top:14px;}
@@ -8763,7 +8871,7 @@ function _injectStyles() {
   .st-msg--sys .st-txt{background:var(--st-card); border:1px solid var(--st-line); color:var(--st-ink);
     border-radius:12px;}
   .st-msg--user{justify-content:flex-end;}
-  .st-msg--user .st-txt{background:var(--st-accent); color:#fff; border-radius:12px 12px 3px 12px; max-width:80%;}
+  .st-msg--user .st-txt{background:#e9eef8; color:var(--st-ink); border:1px solid rgba(37,99,235,.14); border-radius:14px 14px 4px 14px; max-width:80%;}
   .st-txt{font-size:.86rem; line-height:1.5; padding:.55rem .7rem;}
   .st-txt strong{font-weight:600;}
   /* Markdown-rendered model answers (askModel): tidy paragraph/list rhythm. */
@@ -9127,10 +9235,10 @@ function _injectStyles() {
   .st-msg--report{width:100%;}
   .st-msg--report .st-rcard{flex:1;}
   .st-rcard{display:flex; align-items:center; gap:.85rem; width:100%; text-align:left; border:0;
-    background:linear-gradient(135deg, #2547f4, #4f6bff); border-radius:15px; padding:.95rem 1.05rem; cursor:pointer;
-    transition:.15s; box-shadow:0 6px 20px rgba(37,71,244,.22);}
-  .st-rcard:hover{box-shadow:0 8px 26px rgba(37,71,244,.30); transform:translateY(-1px);}
-  .st-rcard.is-active{box-shadow:0 8px 26px rgba(37,71,244,.30);}
+    background:linear-gradient(135deg, #1d4ed8, #2563eb); border-radius:15px; padding:.95rem 1.05rem; cursor:pointer;
+    transition:.15s; box-shadow:0 6px 20px rgba(37,99,235,.20);}
+  .st-rcard:hover{box-shadow:0 8px 26px rgba(37,99,235,.28); transform:translateY(-1px);}
+  .st-rcard.is-active{box-shadow:0 8px 26px rgba(37,99,235,.28);}
   .st-rcard-ico{flex:none; width:42px; height:42px; border-radius:11px; background:rgba(255,255,255,.18); color:#fff;
     display:flex; align-items:center; justify-content:center; font-size:1.2rem;}
   .st-rcard-body{flex:1; min-width:0; display:flex; flex-direction:column; gap:.15rem;}
@@ -9276,7 +9384,7 @@ function _injectStyles() {
   /* Composer is hidden while a run streams — the conversation shows only the
      process, like Kimi; it returns when the report is ready. */
   #screen-studio.st-running .st-composer{display:none;}
-  .st-composer:focus-within{border-color:var(--st-accent-soft); box-shadow:0 6px 22px rgba(37,71,244,.12);}
+  .st-composer:focus-within{border-color:var(--st-accent-soft); box-shadow:0 6px 22px rgba(37,99,235,.12);}
   .st-composer textarea{flex:1; resize:none; border:0; background:transparent; min-height:26px;
     padding:.45rem 0; font:inherit; font-size:.92rem; line-height:1.45; color:var(--st-ink); outline:none;}
   .st-composer button{flex:none; width:38px; height:38px; border:0; border-radius:11px; background:var(--st-accent);
@@ -9285,8 +9393,8 @@ function _injectStyles() {
 
   /* Workbench: a floating card inset from the paper canvas (Kimi-style —
      the chat stays flat on the background, the workbench elevates). */
-  .st-work{margin:16px 16px 16px 0; background:#fbfaf7; border-radius:20px;
-    box-shadow:0 10px 34px rgba(16,17,22,.10), 0 2px 8px rgba(16,17,22,.05);
+  .st-work{margin:16px 16px 16px 0; background:#ffffff; border:1px solid var(--st-line); border-radius:20px;
+    box-shadow:0 8px 30px rgba(15,23,42,.06), 0 1px 3px rgba(15,23,42,.04);
     overflow-x:hidden; padding:.85rem 2rem 1.9rem; min-height:0; position:relative;
     display:flex; flex-direction:column;}
   /* Only the INNER padding goes, so the canvas can run edge to edge. The card
@@ -9326,15 +9434,15 @@ function _injectStyles() {
   /* One compact header row: tabs (left) + Task Progress (right) share it, with
      a full-width divider under the whole row. No separate title row. */
   .st-work-head{flex:none; display:flex; flex-direction:row; align-items:flex-end; justify-content:space-between;
-    gap:1rem; margin-bottom:1rem; border-bottom:1px solid var(--st-line); min-height:34px;}
+    gap:.65rem; margin-bottom:1rem; border-bottom:1px solid var(--st-line); min-height:34px;}
   .st-head-spacer{flex:1;}
 
   /* Workbench tabs — underline-style segmented control; the divider now lives
      on the header row, so the tab strip itself is border-free. */
-  .st-tabs{flex:1 1 auto; min-width:0; display:flex; gap:.18rem; overflow-x:auto; scrollbar-width:none;}
+  .st-tabs{flex:1 1 auto; min-width:0; display:flex; gap:.12rem; overflow-x:auto; scrollbar-width:none;}
   .st-tabs::-webkit-scrollbar{display:none;}
-  .st-tab{flex:none; white-space:nowrap; border:0; background:none; font:inherit; font-size:.82rem; color:var(--st-mut); cursor:pointer;
-    padding:.55rem .18rem; margin-right:.65rem; position:relative; transition:color .12s;}
+  .st-tab{flex:none; white-space:nowrap; border:0; background:none; font:inherit; font-size:.8rem; color:var(--st-mut); cursor:pointer;
+    padding:.55rem .12rem; margin-right:.52rem; position:relative; transition:color .12s;}
   .st-tab:last-child{margin-right:0;}
   .st-tab:hover{color:var(--st-ink);}
   .st-tab.is-on{color:var(--st-accent); font-weight:600;}
@@ -9557,16 +9665,20 @@ function _injectStyles() {
      top of the workbench during simulating/report (Kimi-style). */
   /* A lightweight status LINE under the title (Kimi-style) — a status dot +
      plain text, no border/box. Clickable to expand the stage list. */
-  .st-prog{position:relative; margin:0 0 .5rem; min-width:0; max-width:min(48%, 430px); align-self:center;}
-  .st-prog-sum{display:inline-flex; align-items:center; gap:.5rem; max-width:100%; background:none; border:0;
+  .st-prog{position:relative; flex:0 1 auto; margin:0 0 .5rem; min-width:0; max-width:min(36%, 230px); align-self:center;}
+  .st-prog-sum{display:inline-flex; align-items:center; gap:.45rem; max-width:100%; background:none; border:0;
     padding:.1rem 0; cursor:pointer; color:inherit; transition:.12s;}
   .st-prog-ico{flex:none; width:9px; height:9px; border-radius:50%; background:#22c55e;
     box-shadow:0 0 0 3px rgba(34,197,94,.16); animation:st-dotpulse 1.8s ease infinite;}
   .st-prog-ico i{display:none;}
   @keyframes st-dotpulse{0%,100%{box-shadow:0 0 0 3px rgba(34,197,94,.16);}50%{box-shadow:0 0 0 5px rgba(34,197,94,.08);}}
-  .st-prog-txt{min-width:0; display:flex; align-items:baseline; gap:.5rem; overflow:hidden;}
-  .st-prog-txt b{font-size:.82rem; font-weight:600; flex:none; color:var(--st-ink);}
-  .st-prog-txt span{font-size:.8rem; color:var(--st-mut); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
+  .st-prog-txt{min-width:0; display:flex; align-items:baseline; gap:.45rem; overflow:hidden;}
+  .st-prog-txt b{font-size:.78rem; font-weight:600; flex:none; color:var(--st-ink);}
+  .st-prog-txt span{font-size:.76rem; color:var(--st-mut); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
+  @media (max-width:1360px){
+    .st-prog{flex:none; max-width:none;}
+    .st-prog-txt span{display:none;}
+  }
   .st-prog-sum:hover .st-prog-txt b{color:var(--st-accent);}
   /* Chevron hugs the text (small gap) and self-centers vertically. */
   .st-prog-chev{flex:none; align-self:center; margin-left:-.15rem; font-style:normal; color:var(--st-mut); font-size:.72rem; transition:transform .15s; opacity:.55;}
@@ -9867,18 +9979,18 @@ function _injectStyles() {
      modelled on Claude's Effort slider. Labels sit above the two ends. */
   .st-conf-ends{display:flex; justify-content:space-between; width:100%; max-width:230px; font-size:.7rem; color:var(--st-mut); margin-bottom:.25rem;}
   .st-conf-slider{position:relative; width:100%; max-width:230px; height:24px; display:flex; align-items:center;}
-  .st-conf-track{position:absolute; inset:0; border-radius:12px; background:#eae6dc; border:1px solid #d5d0c4; box-shadow:inset 0 1px 2px rgba(0,0,0,.06);}
-  .st-conf-fill{position:absolute; left:1px; top:1px; bottom:1px; width:0; border-radius:11px; background:#c6bfae; pointer-events:none; transition:width .12s cubic-bezier(.16,1,.3,1);}
+  .st-conf-track{position:absolute; inset:0; border-radius:12px; background:#e2e8f0; border:1px solid #cbd5e1; box-shadow:inset 0 1px 2px rgba(15,23,42,.06);}
+  .st-conf-fill{position:absolute; left:1px; top:1px; bottom:1px; width:0; border-radius:11px; background:#94a3b8; pointer-events:none; transition:width .12s cubic-bezier(.16,1,.3,1);}
   .st-conf-dots{position:absolute; left:0; right:0; display:flex; justify-content:space-between; padding:0 12px; pointer-events:none;}
-  .st-conf-dot{width:3px; height:3px; border-radius:50%; background:#8f8878;}
+  .st-conf-dot{width:3px; height:3px; border-radius:50%; background:#64748b;}
   .st-conf-range{position:relative; width:100%; height:24px; margin:0; background:transparent; -webkit-appearance:none; appearance:none; cursor:pointer;}
   .st-conf-range:focus{outline:none;}
   .st-conf-range::-webkit-slider-runnable-track{height:24px; background:transparent; border:0;}
   .st-conf-range::-webkit-slider-thumb{-webkit-appearance:none; width:24px; height:18px; margin-top:3px; border-radius:7px;
-    background:#fff; border:1px solid #cbc6b9; box-shadow:0 1px 3px rgba(0,0,0,.2); cursor:pointer;}
+    background:#fff; border:1px solid #cbd5e1; box-shadow:0 1px 3px rgba(15,23,42,.18); cursor:pointer;}
   .st-conf-range::-moz-range-track{height:24px; background:transparent; border:0;}
   .st-conf-range::-moz-range-thumb{width:24px; height:18px; border-radius:7px; background:#fff;
-    border:1px solid #cbc6b9; box-shadow:0 1px 3px rgba(0,0,0,.2); cursor:pointer;}
+    border:1px solid #cbd5e1; box-shadow:0 1px 3px rgba(15,23,42,.18); cursor:pointer;}
   .st-slider b{font-size:.82rem; width:56px; text-align:right; font-variant-numeric:tabular-nums;}
   .st-slider b.is-accent{color:var(--st-accent);}
 
@@ -10000,7 +10112,7 @@ function _injectStyles() {
        pill took ~half), so they couldn't scroll and the first tab hid under
        the floating ☰ button. Stacking gives the tab strip the full width. */
     .st-work-head{flex-direction:column; align-items:stretch; gap:.5rem;
-      position:sticky; top:0; z-index:12; background:#fbfaf7; margin-bottom:.7rem;
+      position:sticky; top:0; z-index:12; background:#ffffff; margin-bottom:.7rem;
       /* Clear the absolutely-positioned ☰ nav button (top/left:14px, 32px tall,
          so it spans y≈14–46px) so it never overlaps the header content. */
       padding-top:46px;}
