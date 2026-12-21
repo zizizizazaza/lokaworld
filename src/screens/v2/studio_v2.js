@@ -750,6 +750,8 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     realVideoUrl: null,
     realVideoBlobUrl: null,
     realVideoStatus: null,
+    realVideoLoading: false,
+    loadingProjectId: null,
     videoPollTimer: null,
     bonusPicked: {},
     bonusCustomQuotes: [],
@@ -1532,6 +1534,8 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
 
   async function openRealProject(projectId, shareToken = null) {
     if (!projectId) return;
+    if (state.loadingProjectId === projectId) return;
+    state.loadingProjectId = projectId;
     state.rTab = 'verdict';
     state.pubType = 'posts';
     state.vScene = 0;
@@ -1545,6 +1549,7 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     state.sensValue = 0;
     state.realVideoUrl = null;
     state.realVideoStatus = null;
+    state.realVideoLoading = false;
     revokeVideoBlob();
 
     state.screen = 3;
@@ -1557,6 +1562,7 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
 
     try {
       const caseObj = await loadProjectAsV2Case(projectId, shareToken);
+      if (state.loadingProjectId !== projectId) return;
       state.active = caseObj;
       state.slots = { ...caseObj.slots };
       state.seed = caseObj.seed;
@@ -1567,6 +1573,7 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
       if (!chatMsgs.length) {
         chatMsgs = await fetchProjectChat(projectId, caseObj.shareToken || shareToken);
       }
+      if (state.loadingProjectId !== projectId) return;
       hydratePersistedChatMessages(chatMsgs, caseObj);
 
       q('s3Loading')?.classList.add('hidden');
@@ -1579,6 +1586,10 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
       q('resultWrap')?.classList.remove('hidden');
       toast(err.message || 'Failed to load simulation');
       goScreen(1);
+    } finally {
+      if (state.loadingProjectId === projectId) {
+        state.loadingProjectId = null;
+      }
     }
   }
 
@@ -2357,7 +2368,12 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
       q(`pub-${k}`)?.classList.toggle('hidden', k !== next);
     });
     if (next === 'article') renderPubArticle();
-    if (next === 'video') renderVideoTab();
+    if (next === 'video') {
+      renderVideoTab();
+      if (state.active && state.active._isReal && state.active.projectId && !state.realVideoUrl && !state.realVideoLoading && !state.videoPollTimer) {
+        checkRealVideoStatus(state.active);
+      }
+    }
   }
 
   function switchRTab(t) {
@@ -2757,7 +2773,14 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
 
     pill?.classList.add('hidden');
     let ctaHtml = '';
-    if (c._isReal && c.projectId && !getShareToken()) {
+    if (c._isReal && c.projectId && state.realVideoLoading) {
+      ctaHtml = `
+        <div class="vc42-render-badge">
+          <span class="vc42-pulse"></span>
+          <span>${esc(isEn ? 'Loading rendered 4.2 MP4…' : '正在加载已生成的 4.2 视频 MP4…')}</span>
+        </div>
+      `;
+    } else if (c._isReal && c.projectId && !getShareToken()) {
       const btnLabel = isError
         ? (isEn ? 'Retry 4.2 Editorial Video MP4' : '重新生成 4.2 解说视频 MP4')
         : (isEn ? 'Render 4.2 Editorial Video MP4' : '生成 4.2 解说视频 MP4');
@@ -2765,8 +2788,8 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
         ? `<p class="vc42-err">${esc(st.error || (isEn ? 'Last render failed, please retry.' : '上次渲染中断，点击重试'))}</p>`
         : '';
       const subNote = isEn
-        ? 'AI voiceover · Documentary piano BGM · ~40–90s (runs in background)'
-        : 'AI 旁白配音 · 纪录片钢琴 BGM · 约 40–90 秒（支持后台渲染）';
+        ? 'AI voiceover · Documentary piano BGM · ~2–4 min (runs in background)'
+        : 'AI 旁白配音 · 纪录片钢琴 BGM · 约 2–4 分钟（支持后台渲染）';
       ctaHtml = `
         ${errNote}
         <button type="button" class="vc42-cta" data-action="generate-video">
@@ -2811,21 +2834,28 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     stopVideoPoll();
     try {
       const st = await getVideoStatus(caseObj.projectId, caseObj.shareToken || null);
-      if (state.active !== caseObj || state.screen !== 3) return;
+      if (!state.active || state.active.projectId !== caseObj.projectId || state.screen !== 3) return;
       state.realVideoStatus = st;
       if (st && (st.status === 'done' || st.status === 'ready' || st.status === 'completed' || st.has_video)) {
-        try {
-          const url = await fetchAuthorizedVideoBlobUrl(caseObj.projectId, caseObj.shareToken || null);
-          if (state.active !== caseObj) {
-            if (url.startsWith('blob:')) URL.revokeObjectURL(url);
-            return;
+        if (!state.realVideoUrl && !state.realVideoLoading) {
+          state.realVideoLoading = true;
+          renderVideoArea();
+          try {
+            const url = await fetchAuthorizedVideoBlobUrl(caseObj.projectId, caseObj.shareToken || null);
+            if (!state.active || state.active.projectId !== caseObj.projectId) {
+              if (url.startsWith('blob:')) URL.revokeObjectURL(url);
+              state.realVideoLoading = false;
+              return;
+            }
+            revokeVideoBlob();
+            if (url.startsWith('blob:')) state.realVideoBlobUrl = url;
+            state.realVideoUrl = url;
+            state.active.videoReady = true;
+          } catch (e) {
+            console.warn('[v2] video blob fetch failed:', e);
+          } finally {
+            state.realVideoLoading = false;
           }
-          revokeVideoBlob();
-          if (url.startsWith('blob:')) state.realVideoBlobUrl = url;
-          state.realVideoUrl = url;
-          caseObj.videoReady = true;
-        } catch (e) {
-          console.warn('[v2] video blob fetch failed:', e);
         }
         renderVideoArea();
         return;
@@ -2835,6 +2865,7 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
         state.videoPollTimer = setTimeout(() => checkRealVideoStatus(caseObj), 3000);
       }
     } catch {
+      state.realVideoLoading = false;
       renderVideoArea();
     }
   }
