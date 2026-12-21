@@ -395,6 +395,20 @@ def _deterministic_world_fallback(
     }
 
 
+def _smart_clip(text: Any, max_len: int) -> str:
+    """Trim text cleanly without cutting an ASCII word in half."""
+    s = re.sub(r"\s+", " ", str(text or "")).strip()
+    if max_len <= 0 or len(s) <= max_len:
+        return s
+    cut = s[:max_len]
+    # If cutting inside an ASCII word, backtrack to last whitespace/punctuation boundary
+    if len(s) > max_len and s[max_len - 1].isascii() and s[max_len - 1].isalnum() and s[max_len].isascii() and s[max_len].isalnum():
+        sp = cut.rfind(" ")
+        if sp >= int(max_len * 0.55):
+            cut = cut[:sp]
+    return cut.rstrip(" ,;:-/")
+
+
 def _normalize_world_spec(
     raw: Dict[str, Any],
     fallback: Dict[str, Any],
@@ -443,8 +457,8 @@ def _normalize_world_spec(
         cleaned: List[List[str]] = []
         for item in pairs[:3]:
             if isinstance(item, (list, tuple)) and len(item) >= 2:
-                k = str(item[0] or "").strip()[:16]
-                v = str(item[1] or "").strip()[:24]
+                k = _smart_clip(item[0], 36)
+                v = _smart_clip(item[1], 48)
                 if k and v:
                     cleaned.append([k, v])
         return cleaned if len(cleaned) >= 2 else default_pairs
@@ -455,14 +469,14 @@ def _normalize_world_spec(
         for idx, ins in enumerate(raw_insts[:4]):
             if not isinstance(ins, dict):
                 continue
-            name = str(ins.get("name") or "").strip()[:40]
+            name = _smart_clip(ins.get("name"), 56)
             if not name:
                 continue
-            name_en = str(ins.get("name_en") or name).strip()[:48]
-            w_zh = str(ins.get("w") or f"{35 - idx * 6}% 权重").strip()[:20]
-            w_en = str(ins.get("w_en") or w_zh).strip()[:24]
-            d_zh = str(ins.get("d") or "").strip()[:100]
-            d_en = str(ins.get("d_en") or d_zh).strip()[:120]
+            name_en = _smart_clip(ins.get("name_en") or name, 64)
+            w_zh = _smart_clip(ins.get("w") or f"{35 - idx * 6}% 权重", 28)
+            w_en = _smart_clip(ins.get("w_en") or w_zh, 32)
+            d_zh = _smart_clip(ins.get("d"), 180)
+            d_en = _smart_clip(ins.get("d_en") or d_zh, 220)
             p_zh = _clean_pairs(ins.get("p"), [["杠杆", "定价/政策"], ["立场", "主动应对"]])
             p_en = _clean_pairs(ins.get("p_en"), p_zh)
             try:
@@ -492,18 +506,18 @@ def _normalize_world_spec(
         for idx, c in enumerate(raw_cohorts[:4]):
             if not isinstance(c, dict):
                 continue
-            name = str(c.get("name") or "").strip()[:40]
+            name = _smart_clip(c.get("name"), 56)
             if not name:
                 continue
-            name_en = str(c.get("name_en") or name).strip()[:48]
+            name_en = _smart_clip(c.get("name_en") or name, 64)
             try:
                 wt = max(0.10, min(0.65, float(c.get("weight", 0.33))))
             except (TypeError, ValueError):
                 wt = 0.33
-            w_zh = str(c.get("w") or f"{int(round(wt * 100))}%").strip()[:20]
-            w_en = str(c.get("w_en") or w_zh).strip()[:24]
-            d_zh = str(c.get("d") or "").strip()[:100]
-            d_en = str(c.get("d_en") or d_zh).strip()[:120]
+            w_zh = _smart_clip(c.get("w") or f"{int(round(wt * 100))}%", 24)
+            w_en = _smart_clip(c.get("w_en") or w_zh, 28)
+            d_zh = _smart_clip(c.get("d"), 180)
+            d_en = _smart_clip(c.get("d_en") or d_zh, 220)
             p_zh = _clean_pairs(c.get("p"), [["缓冲垫", "2–3 月"], ["敏感度", "高"]])
             p_en = _clean_pairs(c.get("p_en"), p_zh)
             try:
@@ -774,9 +788,21 @@ _CN_SURNAMES = [
     "陈", "林", "周", "张", "王", "李", "赵", "黄", "吴", "徐",
     "孙", "胡", "朱", "高", "何", "郭", "马", "罗", "梁", "宋",
 ]
+_CN_SURNAMES_EN = [
+    "Chen", "Lin", "Zhou", "Zhang", "Wang", "Li", "Zhao", "Huang", "Wu", "Xu",
+    "Sun", "Hu", "Zhu", "Gao", "He", "Guo", "Ma", "Luo", "Liang", "Song",
+]
 _CN_GIVEN = [
     "阿杰", "明轩", "思雨", "伟强", "嘉禾", "宇航", "晓东", "静怡",
     "浩然", "子墨", "志远", "欣妍", "俊杰", "文博", "建国", "晓敏",
+]
+_CN_GIVEN_EN = [
+    "Ajie", "Mingxuan", "Siyu", "Weiqiang", "Jiahe", "Yuhang", "Xiaodong", "Jingyi",
+    "Haoran", "Zimo", "Zhiyuan", "Xinyan", "Junjie", "Wenbo", "Jianguo", "Xiaomin",
+]
+_CN_GIVEN_FIRST_EN = [
+    "Ajie", "Ming", "Si", "Wei", "Jia", "Yu", "Xiao", "Jing",
+    "Hao", "Zi", "Zhi", "Xin", "Jun", "Wen", "Jian", "Xiao",
 ]
 _EN_FIRST = [
     "Alex", "Maya", "Devon", "Elena", "Marcus", "Priya", "Liam", "Nora",
@@ -864,13 +890,21 @@ def _generate_agent_profiles(
     aid = 0
     for g_idx, (grp, cnt) in enumerate(zip(groups, counts)):
         for local_i in range(cnt):
-            # Generate natural-sounding persona name
+            # Generate natural-sounding bilingual persona names
             if local_i % 3 == 0:
                 short_name = f"{_EN_FIRST[(aid + g_idx) % len(_EN_FIRST)]} {_EN_LAST[(aid * 3 + g_idx) % len(_EN_LAST)]}"
+                short_name_en = short_name
             else:
-                sn = _CN_SURNAMES[(aid * 5 + g_idx) % len(_CN_SURNAMES)]
-                gn = _CN_GIVEN[(aid * 3 + g_idx * 2) % len(_CN_GIVEN)]
-                short_name = gn if (local_i == 0 and g_idx % 2 == 1) else f"{sn}{gn[0]}"
+                s_idx = (aid * 5 + g_idx) % len(_CN_SURNAMES)
+                g_idx_n = (aid * 3 + g_idx * 2) % len(_CN_GIVEN)
+                sn = _CN_SURNAMES[s_idx]
+                gn = _CN_GIVEN[g_idx_n]
+                if local_i == 0 and g_idx % 2 == 1:
+                    short_name = gn
+                    short_name_en = _CN_GIVEN_EN[g_idx_n]
+                else:
+                    short_name = f"{sn}{gn[0]}"
+                    short_name_en = f"{_CN_SURNAMES_EN[s_idx]} {_CN_GIVEN_FIRST_EN[g_idx_n]}"
 
             # Diversify initial stance slightly around group tendency
             r_val = rng.random()
@@ -887,8 +921,15 @@ def _generate_agent_profiles(
                 if grp["entity_type"] == "institution"
                 else ["资深从业者", "一线老兵", "新晋参与者", "独立观察员"]
             )
+            role_titles_en = (
+                ["Director", "Strategy Lead", "Risk Analyst", "Compliance Advisor"]
+                if grp["entity_type"] == "institution"
+                else ["Veteran Operator", "Frontline Veteran", "New Entrant", "Independent Observer"]
+            )
             prof_title = role_titles[local_i % len(role_titles)]
+            prof_title_en = role_titles_en[local_i % len(role_titles_en)]
             full_name = f"{grp['name']}·{short_name}"
+            role_en = f"{grp['name_en']} · {prof_title_en}" if grp.get("name_en") else prof_title_en
             username = f"agent_{aid}_{grp['entity_type'][:4]}"
             bio = f"{grp['name']}{prof_title}：{grp['desc']}" if grp["desc"] else f"{grp['name']} · {prof_title}"
 
@@ -898,7 +939,10 @@ def _generate_agent_profiles(
                 "username": username,
                 "name": full_name,
                 "short_name": short_name,
+                "name_en": short_name_en,
                 "profession": prof_title,
+                "profession_en": prof_title_en,
+                "role_en": role_en,
                 "department": grp["name"],
                 "cohort": grp["name"],
                 "cohort_en": grp["name_en"],
@@ -920,13 +964,13 @@ def _generate_agent_profiles(
 _BATCH_SYS = (
     "You are simulating a panel of distinct real-world stakeholders in Loka World 2.0.\n"
     "For each agent in the batch, write ONE sharp, grounded, first-person reaction to the "
-    "current round's quantitative state and peers' previous statements.\n"
+    "CURRENT round's quantitative state and peers' previous statements.\n"
     "Rules:\n"
-    "- Quote concrete numbers from the current round's KPI when relevant.\n"
-    "- Agents should disagree realistically, reply to specific earlier peers when appropriate, "
-    "and reflect their real incentives, cashflow runway, or mandate.\n"
-    "- Provide BOTH natural Chinese (`content_zh`, 25-65 Chinese chars) and natural English "
-    "(`content_en`, 15-38 words).\n"
+    "- Quote concrete numbers from the CURRENT round's KPI (never echo an outdated earlier round's KPI).\n"
+    "- NEVER repeat an agent's own phrasing from an earlier round — advance the argument as pressure evolves.\n"
+    "- When replying to a peer, set `reply_to` to their exact human name (NEVER a numeric ID like '1' or '3').\n"
+    "- Provide BOTH natural Simplified Chinese (`content_zh`, 25-65 Chinese chars) and 100% PURE English "
+    "(`content_en`, 15-38 words — ZERO Chinese characters inside `content_en`).\n"
     "- `stance` MUST be one of: \"bull\", \"neutral\", \"bear\".\n"
     "- Output STRICT JSON: {\"actions\": [{agent_id, name, role, stance, reply_to, action_type, content_zh, content_en}]}."
 )
@@ -956,8 +1000,11 @@ def _fallback_batch_actions(
             stance = "bear" if str(kpi_val).startswith("-") else "bull"
 
         short_name = ag.get("short_name") or ag.get("name")
+        short_name_en = ag.get("name_en") or short_name
         role_zh = f"{ag.get('cohort')}·{ag.get('profession')}"
+        role_en = ag.get("role_en") or f"{ag.get('cohort_en') or ag.get('cohort')} · {ag.get('profession_en') or 'Participant'}"
         reply_to = peer["name"] if (peer and round_num > 1 and idx % 2 == 1) else ""
+        reply_to_en = (peer.get("name_en") or peer["name"]) if (peer and round_num > 1 and idx % 2 == 1) else ""
         atype = "CREATE_COMMENT" if reply_to else "CREATE_POST"
 
         if stance == "bear":
@@ -967,7 +1014,7 @@ def _fallback_batch_actions(
             )
             en = (
                 f"By Round {round_num}, {metric_en} hit {kpi_val} and our buffer is thinning fast. "
-                + (f"Replying to {reply_to}: headline efficiency hides severe second-order compression." if reply_to else "Without transition guardrails, exits will accelerate.")
+                + (f"Replying to {reply_to_en}: headline efficiency hides severe second-order compression." if reply_to_en else "Without transition guardrails, exits will accelerate.")
             )
         elif stance == "bull":
             zh = (
@@ -976,7 +1023,7 @@ def _fallback_batch_actions(
             )
             en = (
                 f"Round {round_num} puts {metric_en} at {kpi_val}, proving the unit-economics upside. "
-                + (f"To {reply_to}: short-term friction is real, yet the new equilibrium is far more productive." if reply_to else "We are keeping our expansion cadence on track.")
+                + (f"To {reply_to_en}: short-term friction is real, yet the new equilibrium is far more productive." if reply_to_en else "We are keeping our expansion cadence on track.")
             )
         else:
             zh = (
@@ -991,10 +1038,13 @@ def _fallback_batch_actions(
         out.append({
             "agent_id": ag["agent_id"],
             "name": short_name,
+            "name_en": short_name_en,
             "full_name": ag["name"],
             "role": role_zh,
+            "role_en": role_en,
             "stance": stance,
             "reply_to": reply_to,
+            "reply_to_en": reply_to_en,
             "action_type": atype,
             "content_zh": zh,
             "content_en": en,
@@ -1051,6 +1101,22 @@ def _run_agent_batch_llm(
 
         by_id = {a["agent_id"]: a for a in batch}
         by_fallback = {f["agent_id"]: f for f in fallback}
+        peer_name_to_en: Dict[str, str] = {}
+        peer_id_to_names: Dict[str, Tuple[str, str]] = {}
+        for p in prev_statements:
+            pn = str(p.get("name") or "").strip()
+            pne = str(p.get("name_en") or pn).strip()
+            if pn:
+                peer_name_to_en[pn.lower()] = pne
+            if p.get("agent_id") is not None:
+                peer_id_to_names[str(p.get("agent_id"))] = (pn, pne)
+        for a in batch:
+            an = str(a.get("short_name") or "").strip()
+            ane = str(a.get("name_en") or an).strip()
+            if an:
+                peer_name_to_en[an.lower()] = ane
+            peer_id_to_names[str(a["agent_id"])] = (an, ane)
+
         cleaned: List[Dict[str, Any]] = []
         seen_ids: set[int] = set()
 
@@ -1071,24 +1137,41 @@ def _run_agent_batch_llm(
                 stance = "bear" if stance in ("oppose", "negative") else ("bull" if stance in ("support", "positive") else "neutral")
             czh = str(item.get("content_zh") or "").strip()
             cen = str(item.get("content_en") or "").strip()
+            # Reject mixed CJK leaks inside English dialogue
+            if len(cen) < 12 or re.search(r"[\u4e00-\u9fff]", cen):
+                cen = fb["content_en"]
             if len(czh) < 12:
                 czh = fb["content_zh"]
-            if len(cen) < 12:
-                cen = fb["content_en"]
-            reply_to = str(item.get("reply_to") or "").strip()[:40]
+            raw_reply = str(item.get("reply_to") or "").strip().lstrip("@")
+            reply_to = ""
+            reply_to_en = ""
+            if raw_reply:
+                m_num = re.match(r"^(?:agent[_\s-]?)?(\d+)$", raw_reply, re.I)
+                if m_num:
+                    resolved = peer_id_to_names.get(m_num.group(1))
+                    if resolved:
+                        reply_to, reply_to_en = resolved
+                else:
+                    reply_to = _smart_clip(raw_reply, 40)
+                    reply_to_en = peer_name_to_en.get(reply_to.lower(), "")
+                    if not reply_to_en:
+                        reply_to_en = "" if re.search(r"[\u4e00-\u9fff]", reply_to) else reply_to
             atype = str(item.get("action_type") or ("CREATE_COMMENT" if reply_to else "CREATE_POST")).upper()
             if atype not in ("CREATE_POST", "CREATE_COMMENT"):
                 atype = "CREATE_COMMENT" if reply_to else "CREATE_POST"
             cleaned.append({
                 "agent_id": aid,
-                "name": str(item.get("name") or ag["short_name"]).strip()[:36],
+                "name": ag["short_name"],
+                "name_en": ag.get("name_en") or ag["short_name"],
                 "full_name": ag["name"],
-                "role": str(item.get("role") or f"{ag['cohort']}·{ag['profession']}").strip()[:56],
+                "role": f"{ag['cohort']}·{ag['profession']}",
+                "role_en": ag.get("role_en") or f"{ag.get('cohort_en') or ag['cohort']} · {ag.get('profession_en') or 'Participant'}",
                 "stance": stance,
                 "reply_to": reply_to,
+                "reply_to_en": reply_to_en,
                 "action_type": atype,
-                "content_zh": czh[:240],
-                "content_en": cen[:280],
+                "content_zh": _smart_clip(czh, 240),
+                "content_en": _smart_clip(cen, 280),
             })
 
         # Fill any missing agents from batch with deterministic fallback
@@ -1239,10 +1322,13 @@ def run_v2_agent_simulation(
                 "action_type": act["action_type"],
                 "agent_id": act["agent_id"],
                 "agent_name": act.get("full_name") or act["name"],
+                "agent_name_en": act.get("name_en") or act["name"],
                 "round_num": r,
                 "role": act["role"],
+                "role_en": act.get("role_en") or act["role"],
                 "stance": stance,
                 "reply_to": act.get("reply_to") or "",
+                "reply_to_en": act.get("reply_to_en") or "",
                 "content_zh": act["content_zh"],
                 "content_en": act["content_en"],
                 "likes": max(1, (len(round_outputs) - (act["agent_id"] % 5)) + (3 if round_kpi.get("turning_point") else 0)),

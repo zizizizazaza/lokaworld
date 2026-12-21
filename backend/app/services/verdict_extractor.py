@@ -179,8 +179,65 @@ def _clean_text(text: str, max_len: int = 0) -> str:
     s = re.sub(r"[`*_~]+", "", s)
     s = re.sub(r"\s+", " ", s).strip()
     if max_len > 0 and len(s) > max_len:
-        s = s[: max_len - 1].rstrip(" ,;:-") + "…"
+        cut = s[: max_len - 1]
+        if cut and cut[-1].isascii() and cut[-1].isalnum() and s[max_len - 1].isascii() and s[max_len - 1].isalnum():
+            sp = cut.rfind(" ")
+            if sp >= int(max_len * 0.55):
+                cut = cut[:sp]
+        s = cut.rstrip(" ,;:-") + "…"
     return s
+
+
+_CN_SURNAME_MAP_EN = {
+    "陈": "Chen", "林": "Lin", "周": "Zhou", "张": "Zhang", "王": "Wang",
+    "李": "Li", "赵": "Zhao", "黄": "Huang", "吴": "Wu", "徐": "Xu",
+    "孙": "Sun", "胡": "Hu", "朱": "Zhu", "高": "Gao", "何": "He",
+    "郭": "Guo", "马": "Ma", "罗": "Luo", "梁": "Liang", "宋": "Song",
+}
+_CN_GIVEN_MAP_EN = {
+    "阿杰": "Ajie", "明轩": "Mingxuan", "思雨": "Siyu", "伟强": "Weiqiang",
+    "嘉禾": "Jiahe", "宇航": "Yuhang", "晓东": "Xiaodong", "静怡": "Jingyi",
+    "浩然": "Haoran", "子墨": "Zimo", "志远": "Zhiyuan", "欣妍": "Xinyan",
+    "俊杰": "Junjie", "文博": "Wenbo", "建国": "Jianguo", "晓敏": "Xiaomin",
+    "明": "Ming", "思": "Si", "伟": "Wei", "嘉": "Jia", "宇": "Yu",
+    "晓": "Xiao", "静": "Jing", "浩": "Hao", "子": "Zi", "志": "Zhi",
+    "欣": "Xin", "俊": "Jun", "文": "Wen", "建": "Jian",
+}
+_CN_ROLE_MAP_EN = {
+    "负责人": "Director",
+    "策略总监": "Strategy Lead",
+    "风控分析师": "Risk Analyst",
+    "合规顾问": "Compliance Advisor",
+    "资深从业者": "Veteran Operator",
+    "一线老兵": "Frontline Veteran",
+    "新晋参与者": "New Entrant",
+    "独立观察员": "Independent Observer",
+}
+
+
+def _to_en_agent_name(raw_name: str) -> str:
+    s = str(raw_name or "").strip()
+    if not s or not re.search(r"[\u4e00-\u9fff]", s):
+        return s or "Panelist"
+    if s in _CN_GIVEN_MAP_EN:
+        return _CN_GIVEN_MAP_EN[s]
+    if len(s) >= 2 and s[0] in _CN_SURNAME_MAP_EN:
+        sn = _CN_SURNAME_MAP_EN[s[0]]
+        rest = _CN_GIVEN_MAP_EN.get(s[1:], "")
+        return f"{sn} {rest}".strip() if rest else sn
+    return "Panelist"
+
+
+def _to_en_agent_role(raw_role: str) -> str:
+    s = str(raw_role or "").strip()
+    if not s:
+        return "Stakeholder"
+    if not re.search(r"[\u4e00-\u9fff]", s):
+        return _clean_text(s, 56)
+    for zh_k, en_v in _CN_ROLE_MAP_EN.items():
+        if zh_k in s:
+            return en_v
+    return "Stakeholder"
 
 
 def _normalize_sign(s: str) -> str:
@@ -1779,16 +1836,31 @@ def _build_deterministic_v2_lang_pack(
             continue
         raw_name = str(a.get("agent_name") or f"Agent {a.get('agent_id', 0)}")
         short_n, fallback_role = _split_agent_name_role(raw_name, str(a.get("role") or ""))
+        if is_zh:
+            disp_name = short_n
+            disp_role = _clean_text(str(a.get("role") or fallback_role), 56)
+            raw_rep = str(a.get("reply_to") or "").strip().lstrip("@")
+            disp_reply = "" if re.match(r"^(?:agent[_\s-]?)?\d+$", raw_rep, re.I) else _clean_text(raw_rep, 36)
+        else:
+            en_name_raw = str(a.get("agent_name_en") or "").strip()
+            disp_name = _to_en_agent_name(en_name_raw or short_n)
+            en_role_raw = str(a.get("role_en") or "").strip()
+            disp_role = _to_en_agent_role(en_role_raw or str(a.get("role") or fallback_role))
+            raw_rep = str(a.get("reply_to_en") or a.get("reply_to") or "").strip().lstrip("@")
+            if not raw_rep or re.match(r"^(?:agent[_\s-]?)?\d+$", raw_rep, re.I):
+                disp_reply = ""
+            else:
+                disp_reply = _to_en_agent_name(raw_rep) if re.search(r"[\u4e00-\u9fff]", raw_rep) else _clean_text(raw_rep, 36)
         stance = str(a.get("stance") or "neutral").lower()
         if stance not in ("bull", "neutral", "bear"):
             stance = "bear" if stance == "oppose" else ("bull" if stance == "support" else "neutral")
         debates_out.append({
-            "n": short_n,
-            "role": str(a.get("role") or fallback_role)[:48],
+            "n": disp_name,
+            "role": disp_role,
             "r": f"R{int(a.get('round_num') or a.get('round') or 1)}",
             "stance": stance,
-            "text": _clean_text(txt, 240),
-            "reply_to": str(a.get("reply_to") or "")[:36],
+            "text": _clean_text(txt, 260),
+            "reply_to": disp_reply,
         })
     # Pick 6-12 spread evenly across rounds
     if len(debates_out) > 12:
@@ -2068,13 +2140,14 @@ def _merge_llm_lang_pack(raw_pack: Any, fallback: Dict[str, Any], quant_result: 
     for k in ("title", "insight", "seed"):
         v = str(raw_pack.get(k) or "").strip()
         if len(v) >= 6:
-            out[k] = v[:220]
+            cap = 320 if k == "insight" else 220
+            out[k] = _clean_text(v, cap)
 
     raw_cmp = raw_pack.get("compare")
     if isinstance(raw_cmp, dict) and raw_cmp.get("left") and raw_cmp.get("right"):
         out["compare"] = {
-            "left": str(raw_cmp["left"])[:48],
-            "right": str(raw_cmp["right"])[:48],
+            "left": _clean_text(str(raw_cmp["left"]), 56),
+            "right": _clean_text(str(raw_cmp["right"]), 56),
             "pct": int(max(15, min(90, int(raw_cmp.get("pct") or out["compare"]["pct"])))),
         }
 
@@ -2131,18 +2204,18 @@ def _merge_llm_lang_pack(raw_pack: Any, fallback: Dict[str, Any], quant_result: 
         if isinstance(raw_r6.get("sec1_summary"), dict):
             s1 = dict(r6["sec1_summary"])
             if raw_r6["sec1_summary"].get("lead"):
-                s1["lead"] = str(raw_r6["sec1_summary"]["lead"])[:360]
+                s1["lead"] = _clean_text(str(raw_r6["sec1_summary"]["lead"]), 560)
             if isinstance(raw_r6["sec1_summary"].get("assumptions"), dict):
                 a_merged = dict(s1["assumptions"])
                 for ak in ("event", "target", "metric", "horizon"):
                     av = str(raw_r6["sec1_summary"]["assumptions"].get(ak) or "").strip()
                     if av:
-                        a_merged[ak] = av[:100]
+                        a_merged[ak] = _clean_text(av, 160)
                 s1["assumptions"] = a_merged
             r6["sec1_summary"] = s1
 
         if isinstance(raw_r6.get("sec2_metrics"), dict) and raw_r6["sec2_metrics"].get("lead"):
-            r6["sec2_metrics"] = {"lead": str(raw_r6["sec2_metrics"]["lead"])[:360]}
+            r6["sec2_metrics"] = {"lead": _clean_text(str(raw_r6["sec2_metrics"]["lead"]), 560)}
 
         if isinstance(raw_r6.get("sec3_causal"), dict):
             s3 = dict(r6["sec3_causal"])

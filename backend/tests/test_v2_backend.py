@@ -1010,3 +1010,33 @@ def test_v2_world_preserves_custom_cohorts_and_sums_100():
     assert "自由职业设计师" in [c["name"] for c in world2["cohorts"]]
     assert sum(int(str(c["w"]).rstrip("%")) for c in world2["cohorts"]) == 100
 
+
+def test_en_agent_localization_and_word_boundary_clip():
+    import re
+    from app.services.v2_engine import _generate_agent_profiles, _smart_clip
+    from app.services.verdict_extractor import _clean_text, _to_en_agent_name, _to_en_agent_role
+
+    assert _to_en_agent_name("林建") == "Lin Jian"
+    assert _to_en_agent_name("梁静") == "Liang Jing"
+    assert _to_en_agent_name("周嘉") == "Zhou Jia"
+    assert _to_en_agent_role("一线城市交通局负责人") == "Director"
+    assert _to_en_agent_role("Robotaxi运营平台策略总监") == "Strategy Lead"
+
+    # Never chop an English word mid-word ("platforms g" / "compressio")
+    clipped = _clean_text("while Robotaxi operators and platforms gain strongly from fleet scale", 41)
+    assert not clipped.endswith("g…")
+    assert clipped.endswith("platforms…")
+    clipped2 = _smart_clip("Generic template stores face 62% price compression quickly", 46)
+    assert not clipped2.endswith("compressio")
+
+    # Generated agents must carry clean ASCII name_en and role_en
+    world = {
+        "insts": [{"name": "交通局", "name_en": "Transit Bureau", "d": "监管", "d_en": "Regulator", "weight": 0.5, "exposure": 0.2}],
+        "cohorts": [{"name": "外卖骑手", "name_en": "Delivery Riders", "d": "一线", "d_en": "Frontline", "weight": 0.5, "exposure": -0.6}],
+    }
+    profiles, _ = _generate_agent_profiles(world, 20, seed=42)
+    for p in profiles:
+        assert not re.search(r"[\u4e00-\u9fff]", p["name_en"]), p["name_en"]
+        assert not re.search(r"[\u4e00-\u9fff]", p["role_en"]), p["role_en"]
+
+

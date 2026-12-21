@@ -407,10 +407,84 @@ export async function extractUrlContent(url) {
   };
 }
 
+function smartClip(str, maxLen) {
+  const s = String(str || '').replace(/\s+/g, ' ').trim();
+  if (!maxLen || s.length <= maxLen) return s;
+  let cut = s.slice(0, maxLen);
+  if (/[A-Za-z0-9]/.test(cut[cut.length - 1] || '') && /[A-Za-z0-9]/.test(s[maxLen] || '')) {
+    const sp = cut.lastIndexOf(' ');
+    if (sp >= Math.floor(maxLen * 0.55)) cut = cut.slice(0, sp);
+  }
+  return cut.replace(/[ ,;:\-/]+$/, '');
+}
+
+const CN_SURNAME_EN = {
+  '陈': 'Chen', '林': 'Lin', '周': 'Zhou', '张': 'Zhang', '王': 'Wang',
+  '李': 'Li', '赵': 'Zhao', '黄': 'Huang', '吴': 'Wu', '徐': 'Xu',
+  '孙': 'Sun', '胡': 'Hu', '朱': 'Zhu', '高': 'Gao', '何': 'He',
+  '郭': 'Guo', '马': 'Ma', '罗': 'Luo', '梁': 'Liang', '宋': 'Song',
+};
+const CN_GIVEN_EN = {
+  '阿杰': 'Ajie', '明轩': 'Mingxuan', '思雨': 'Siyu', '伟强': 'Weiqiang',
+  '嘉禾': 'Jiahe', '宇航': 'Yuhang', '晓东': 'Xiaodong', '静怡': 'Jingyi',
+  '浩然': 'Haoran', '子墨': 'Zimo', '志远': 'Zhiyuan', '欣妍': 'Xinyan',
+  '俊杰': 'Junjie', '文博': 'Wenbo', '建国': 'Jianguo', '晓敏': 'Xiaomin',
+  '明': 'Ming', '思': 'Si', '伟': 'Wei', '嘉': 'Jia', '宇': 'Yu',
+  '晓': 'Xiao', '静': 'Jing', '浩': 'Hao', '子': 'Zi', '志': 'Zhi',
+  '欣': 'Xin', '俊': 'Jun', '文': 'Wen', '建': 'Jian',
+};
+const CN_ROLE_EN = [
+  ['负责人', 'Director'],
+  ['策略总监', 'Strategy Lead'],
+  ['风控分析师', 'Risk Analyst'],
+  ['合规顾问', 'Compliance Advisor'],
+  ['资深从业者', 'Veteran Operator'],
+  ['一线老兵', 'Frontline Veteran'],
+  ['新晋参与者', 'New Entrant'],
+  ['独立观察员', 'Independent Observer'],
+  ['交通局', 'Transit Regulator'],
+  ['监管', 'Regulator'],
+  ['协会', 'Industry Association'],
+  ['出租车司机', 'Taxi Driver'],
+  ['外卖骑手', 'Delivery Rider'],
+  ['平台', 'Platform Operator'],
+  ['观察员', 'Observer'],
+];
+
+export function localizeAgentName(rawName, isEn) {
+  const s = String(rawName || '').trim();
+  if (!isEn || !s || !/[\u4e00-\u9fff]/.test(s)) return s || (isEn ? 'Panelist' : '参与方');
+  if (CN_GIVEN_EN[s]) return CN_GIVEN_EN[s];
+  if (s.length >= 2 && CN_SURNAME_EN[s[0]]) {
+    const rest = CN_GIVEN_EN[s.slice(1)] || '';
+    return rest ? `${CN_SURNAME_EN[s[0]]} ${rest}` : CN_SURNAME_EN[s[0]];
+  }
+  return 'Panelist';
+}
+
+export function localizeAgentRole(rawRole, isEn) {
+  const s = String(rawRole || '').trim();
+  if (!s) return isEn ? 'Stakeholder' : '参与角色';
+  if (!isEn || !/[\u4e00-\u9fff]/.test(s)) return s;
+  for (const [zhKey, enVal] of CN_ROLE_EN) {
+    if (s.includes(zhKey)) return enVal;
+  }
+  return 'Stakeholder';
+}
+
+export function cleanReplyTarget(rawName, isEn, fallbackName = '') {
+  const s = String(rawName || '').trim().replace(/^@+/, '');
+  if (!s || /^(?:agent[_\s-]?)?\d+$/i.test(s)) {
+    return fallbackName ? localizeAgentName(fallbackName, isEn) : '';
+  }
+  return localizeAgentName(s, isEn);
+}
+
 /**
  * Call POST /api/workflow/analyze-topic and map into V2 Sandbox role cards.
  */
-export async function analyzeV2Scenario(question) {
+export async function analyzeV2Scenario(question, lang = 'zh') {
+  const isEn = lang === 'en';
   const data = await analyzeTopic(question);
   const structure = Array.isArray(data.structure) ? data.structure : [];
   const axes = Array.isArray(data.axes) ? data.axes : [];
@@ -419,45 +493,62 @@ export async function analyzeV2Scenario(question) {
   const inst = structure.slice(0, 6).map((item, i) => {
     if (typeof item === 'string') {
       return {
-        name: item,
-        w: `核心 #${i + 1}`,
-        d: '决策核心机构与政策/市场路径',
-        p: [['层级', '核心机构'], ['角度', data.angle || 'population'], ['地区', countries.join(', ') || 'Global']],
+        name: smartClip(item, 48),
+        w: isEn ? `Core #${i + 1}` : `核心 #${i + 1}`,
+        d: isEn ? 'Core decision maker & market/policy actor' : '决策核心机构与政策/市场路径',
+        p: isEn
+          ? [['Tier', 'Core Actor'], ['Angle', data.angle || 'population'], ['Region', countries.join(', ') || 'Global']]
+          : [['层级', '核心机构'], ['角度', data.angle || 'population'], ['地区', countries.join(', ') || 'Global']],
       };
     }
-    const name = item.name || item.title || `Institution ${i + 1}`;
+    const name = smartClip(item.name || item.title || `Institution ${i + 1}`, 48);
     const children = Array.isArray(item.children) ? item.children.filter(Boolean) : [];
     const desc = item.description || item.role
-      || (children.length ? children.slice(0, 3).join(' · ') : '决策核心与规则制定方');
-    const w = item.weight || (children.length ? `${children.length} 子单元` : `核心 #${i + 1}`);
-    const p = [
-      ['类型', item.kind || '核心机构'],
-      ['子单元', children.length ? children.slice(0, 4).join(' / ') : '独立实体'],
-      ['锚定区域', countries.join(', ') || 'Global'],
-    ];
-    return { name, w, d: desc, p };
+      || (children.length
+        ? children.slice(0, 3).join(' · ')
+        : (isEn ? 'Core decision maker & rule-setter' : '决策核心与规则制定方'));
+    const w = item.weight || (children.length
+      ? (isEn ? `${children.length} units` : `${children.length} 子单元`)
+      : (isEn ? `Core #${i + 1}` : `核心 #${i + 1}`));
+    const p = isEn
+      ? [
+          ['Type', item.kind || 'Core Institution'],
+          ['Sub-units', children.length ? children.slice(0, 4).join(' / ') : 'Standalone entity'],
+          ['Region', countries.join(', ') || 'Global'],
+        ]
+      : [
+          ['类型', item.kind || '核心机构'],
+          ['子单元', children.length ? children.slice(0, 4).join(' / ') : '独立实体'],
+          ['锚定区域', countries.join(', ') || 'Global'],
+        ];
+    return { name, w, d: smartClip(desc, 140), p };
   });
 
   const cohorts = axes.slice(0, 6).map((ax, i) => {
     if (typeof ax === 'string') {
       const parts = ax.split(/[:：]/);
-      const name = (parts[0] || ax).trim().slice(0, 28);
-      const rest = (parts.slice(1).join('：') || '受命题直接与二阶传导影响的群体').trim();
+      const name = smartClip(parts[0] || ax, 48);
+      const rest = (parts.slice(1).join(isEn ? ': ' : '：')
+        || (isEn ? 'Directly & indirectly affected stakeholder cohort' : '受命题直接与二阶传导影响的群体')).trim();
       const share = Math.max(12, Math.round(100 / Math.max(1, Math.min(axes.length, 6))));
       return {
         name,
         w: `~${share}%`,
-        d: rest,
-        p: [['轴线', `#${i + 1}`], ['样本代表', rest.slice(0, 48)], ['模拟方式', '多智能体独立决策']],
+        d: smartClip(rest, 140),
+        p: isEn
+          ? [['Axis', `#${i + 1}`], ['Profile', smartClip(rest, 60)], ['Mode', 'Autonomous multi-agent']]
+          : [['轴线', `#${i + 1}`], ['样本代表', smartClip(rest, 60)], ['模拟方式', '多智能体独立决策']],
       };
     }
-    const name = ax.name || ax.title || `Cohort ${i + 1}`;
-    const desc = ax.description || (Array.isArray(ax.examples) ? ax.examples.join(' · ') : '受影响观察群体');
+    const name = smartClip(ax.name || ax.title || `Cohort ${i + 1}`, 48);
+    const desc = ax.description || (Array.isArray(ax.examples) ? ax.examples.join(' · ') : (isEn ? 'Affected observer cohort' : '受影响观察群体'));
     return {
       name,
-      w: ax.weight || `群体 #${i + 1}`,
-      d: desc,
-      p: [['轴线', `#${i + 1}`], ['详情', desc.slice(0, 48)], ['状态', '已纳入抽样']],
+      w: ax.weight || (isEn ? `Cohort #${i + 1}` : `群体 #${i + 1}`),
+      d: smartClip(desc, 140),
+      p: isEn
+        ? [['Axis', `#${i + 1}`], ['Details', smartClip(desc, 60)], ['Status', 'Sampled']]
+        : [['轴线', `#${i + 1}`], ['详情', smartClip(desc, 60)], ['状态', '已纳入抽样']],
     };
   });
 

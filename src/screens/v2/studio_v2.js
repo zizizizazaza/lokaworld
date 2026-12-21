@@ -49,6 +49,9 @@ import {
   mintShareLink,
   publishToPlaza,
   togglePlazaLike,
+  localizeAgentName,
+  localizeAgentRole,
+  cleanReplyTarget,
 } from './v2_adapter.js';
 import { markdownToHtml } from '../../lib/project_client.js';
 import { authFetch } from '../../lib/api.js';
@@ -1438,7 +1441,15 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
 
   function currentTickerList() {
     if (Array.isArray(state.plazaActivity) && state.plazaActivity.length) {
-      return state.plazaActivity.map(it => (state.uiLang === 'en' ? (it.en || it.zh) : (it.zh || it.en))).filter(Boolean);
+      const items = state.plazaActivity
+        .map(it => (state.uiLang === 'en' ? (it.en || it.zh) : (it.zh || it.en)))
+        .filter(Boolean);
+      if (state.uiLang === 'en') {
+        const pureEn = items.filter(s => !/[\u4e00-\u9fff]/.test(s));
+        if (pureEn.length) return pureEn;
+        return tr('ticker');
+      }
+      if (items.length) return items;
     }
     return tr('ticker');
   }
@@ -1690,7 +1701,7 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
       state.analyzingTopic = true;
       renderSandbox();
       try {
-        const res = await analyzeV2Scenario(question);
+        const res = await analyzeV2Scenario(question, state.uiLang);
         if (state.screen === 2) {
           state.analyzedInsts = res.inst && res.inst.length ? res.inst : null;
           state.analyzedCohorts = res.cohorts && res.cohorts.length ? res.cohorts : null;
@@ -2287,7 +2298,11 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     const stat = q('vpStat');
     if (stat) {
       stat.className = 'vp-stat num';
-      animateStatRoll(stat, c.stat);
+      if (state.fromRun) {
+        animateStatRoll(stat, c.stat);
+      } else {
+        stat.textContent = String(c.stat || '');
+      }
     }
 
     const vpSub = q('vpSub');
@@ -2405,6 +2420,13 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
   }
 
   /* ---- Sub-view 2: Publishable Editorial Article ---- */
+  function ensureSentenceEnd(txt, isEn) {
+    const s = String(txt || '').trim();
+    if (!s) return '';
+    if (/[.!?。！？…]$/.test(s)) return s;
+    return isEn ? `${s}.` : `${s}。`;
+  }
+
   function buildPubArticleData(raw) {
     const src = raw || state.active;
     const c = lc(src);
@@ -2414,42 +2436,86 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     const r6 = c.report6 && typeof c.report6 === 'object' ? c.report6 : null;
     const rep = Array.isArray(c.report) ? c.report : [];
     const bars = Array.isArray(c.bars) ? c.bars : [];
+    const replayList = Array.isArray(c.replay) ? c.replay : [];
     const shareUrl = getLiveShareUrl(src);
 
-    const sec1Body = r6?.sec1_summary?.lead || rep[1]?.b || c.insight || '';
-    const sec2Body = r6?.sec3_causal?.lead || rep[2]?.b || c.insight || '';
-    const sec3Base = r6?.sec5_sensitivity?.lead || rep[3]?.b || '';
-    const debVoice = (c.debates && c.debates[2]) || (c.debates && c.debates[0]) || null;
+    const sec1Body = ensureSentenceEnd(r6?.sec1_summary?.lead || rep[1]?.b || c.insight || '', isEn);
+    const sec2Lead = ensureSentenceEnd(r6?.sec3_causal?.lead || rep[2]?.b || '', isEn);
+    const rawSteps = Array.isArray(r6?.sec3_causal?.steps) && r6.sec3_causal.steps.length
+      ? r6.sec3_causal.steps.map(st => ({
+          k: st.k || st.stage || '',
+          t: st.t || st.title || '',
+          d: ensureSentenceEnd(st.d || st.detail || '', isEn),
+        }))
+      : replayList.slice(0, 4).map(rp => ({
+          k: rp.r || '',
+          t: `${rp.t || ''}${rp.v ? ` (${rp.v})` : ''}`.trim(),
+          d: ensureSentenceEnd(rp.d || '', isEn),
+        }));
+    const causalBullets = rawSteps
+      .filter(st => st.t || st.d)
+      .map(st => `${st.k ? `[${st.k}] ` : ''}${st.t ? `${st.t}: ` : ''}${st.d}`.trim());
 
+    const sec3Base = ensureSentenceEnd(r6?.sec5_sensitivity?.lead || rep[3]?.b || '', isEn);
+    const debVoice = (c.debates && c.debates[2]) || (c.debates && c.debates[0]) || null;
+    const debName = debVoice ? localizeAgentName(debVoice.n, isEn) : '';
+    const debRole = debVoice ? localizeAgentRole(debVoice.role, isEn) : '';
+    const debQuoteText = debVoice ? String(debVoice.text || '').trim() : '';
+
+    const topWinner = bars.find(b => b.tone === 'blue' || String(b.val || '').startsWith('+'));
+    const topLoser = bars.find(b => b.tone === 'neg' || String(b.val || '').startsWith('-'));
+    const actionCue = isEn
+      ? (topWinner && topLoser
+          ? `Watch the divergence between ${topWinner.label} (${topWinner.val}) and ${topLoser.label} (${topLoser.val}); build liquidity buffer before the inflection round.`
+          : 'Stress-test your core buffer and exit thresholds before the second-order inflection hits.')
+      : (topWinner && topLoser
+          ? `重点盯紧「${topWinner.label}」（${topWinner.val}）与「${topLoser.label}」（${topLoser.val}）的剪刀差，在拐点轮次到来前提前留足安全垫。`
+          : '在二阶拐点全面传导前，优先加固现金流缓冲并设定明确的切换阈值。');
+
+    const cleanInsight = ensureSentenceEnd(c.insight, isEn);
     const lead = isEn
-      ? `${c.insight} Using Loka World's multi-agent sandbox (${agents} agents · ${rounds} rounds), here is what breaks first — and what to do instead.`
-      : `${c.insight} 我们用 Loka World 多智能体沙盒（${agents} 位智能体 · ${rounds} 轮博弈）推演了真实传导路径，以下是核心结论。`;
+      ? `${cleanInsight} Using Loka World's multi-agent sandbox (${agents} agents · ${rounds} rounds), here is what breaks first — and what to do instead.`
+      : `${cleanInsight} 我们用 Loka World 多智能体沙盒（${agents} 位智能体 · ${rounds} 轮博弈）推演了真实传导路径，以下是核心结论。`;
 
     const secs = isEn ? [
       {
         h: '1. The counter-intuitive takeaway',
         b: `${sec1Body} Headline readout: ${c.stat}.${bars[0] ? ` ${bars[0].label} shifts to ${bars[0].val}${bars[1] ? `, while ${bars[1].label} moves to ${bars[1].val}` : ''}.` : ''}`,
+        bullets: [],
       },
       {
         h: '2. Why it unfolds this way',
-        b: sec2Body,
+        b: sec2Lead || cleanInsight,
+        bullets: causalBullets,
       },
       {
         h: '3. Practical takeaway',
-        b: `${sec3Base} ${debVoice ? `(${debVoice.n}: "${debVoice.text}")` : ''}`.trim() || c.insight,
+        b: [
+          actionCue,
+          sec3Base,
+          debVoice && debQuoteText ? `Key panel voice — ${debName}${debRole ? ` (${debRole})` : ''}: "${debQuoteText}"` : '',
+        ].filter(Boolean).join(' '),
+        bullets: [],
       },
     ] : [
       {
         h: '一、最反常识的核心结论',
         b: `${sec1Body} 综合裁决：${c.stat}。${bars[0] ? `其中「${bars[0].label}」达到 ${bars[0].val}${bars[1] ? `，「${bars[1].label}」为 ${bars[1].val}` : ''}。` : ''}`,
+        bullets: [],
       },
       {
         h: '二、为什么会这样演化？',
-        b: sec2Body,
+        b: sec2Lead || cleanInsight,
+        bullets: causalBullets,
       },
       {
         h: '三、普通人 / 团队可以怎么做？',
-        b: `${sec3Base} ${debVoice ? `场内代表观点（${debVoice.n}）：“${debVoice.text}”` : ''}`.trim() || c.insight,
+        b: [
+          actionCue,
+          sec3Base,
+          debVoice && debQuoteText ? `场内代表观点（${debName}${debRole ? ` · ${debRole}` : ''}）：“${debQuoteText}”` : '',
+        ].filter(Boolean).join(' '),
+        bullets: [],
       },
     ];
 
@@ -2457,7 +2523,11 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
       ? `What is your bet before ${c.due || 'resolution'}? Remix your own assumptions: ${shareUrl}`
       : `在 ${c.due || '验收日'} 前，你更看好哪一边？欢迎改参数重跑推演：${shareUrl}`;
 
-    const plain = [c.title, '', lead, '', ...secs.flatMap(s => [s.h, s.b, '']), hook].join('\n');
+    const plain = [
+      c.title, '', lead, '',
+      ...secs.flatMap(s => [s.h, s.b, ...(s.bullets || []).map(bl => `- ${bl}`), '']),
+      hook,
+    ].join('\n');
     return { c, isEn, lead, secs, hook, plain };
   }
 
@@ -2471,7 +2541,12 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
       <h3 class="pa-title">${esc(c.title)}</h3>
       <p class="pa-lead">${esc(lead)}</p>
       <div class="pa-img-wrap"><img src="${dataUrl}" alt="Verdict summary poster" /></div>
-      ${secs.map(s => `<div class="pa-sec"><h5>${esc(s.h)}</h5><p>${esc(s.b)}</p></div>`).join('')}
+      ${secs.map(s => `
+        <div class="pa-sec">
+          <h5>${esc(s.h)}</h5>
+          <p>${esc(s.b)}</p>
+          ${s.bullets && s.bullets.length ? `<ul class="pa-steps">${s.bullets.map(bl => `<li>${esc(bl)}</li>`).join('')}</ul>` : ''}
+        </div>`).join('')}
       <div class="pa-hook">${esc(hook)}</div>
     `;
   }
@@ -4054,6 +4129,7 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
 
   /* ---- Tab 4: Interactive Roundtable Debate (Persisted Likes + Persisted LLM Q&A) ---- */
   function buildDebateMessages(c) {
+    const isEn = state.uiLang === 'en';
     const base = [];
     const qMap = {};
     (c.quotes || []).forEach((quo, idx) => { qMap[quo.name] = { ...quo, idx }; });
@@ -4071,19 +4147,27 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
         ? Number((likesMap && likesMap[msgKey] != null) ? likesMap[msgKey] : 0)
         : (typeof d.likes === 'number' ? d.likes : (18 + ((idx * 13) % 41) + Math.round((Number(c.likes) || 0) / 12)));
 
-      const resolvedRef = d.ref && d.ref.name
+      const dispName = localizeAgentName(d.n, isEn);
+      const rawRole = d.role || (qInfo ? qInfo.role : (isEn
+        ? (idx === 0 ? 'Platform / Strategy' : (idx === 1 ? 'Affected Cohort' : 'Industry Analyst'))
+        : (idx === 0 ? '平台 / 策略方' : (idx === 1 ? '受影响方' : '行业观察员'))));
+      const dispRole = localizeAgentRole(rawRole, isEn);
+
+      const prevMsg = idx > 0 ? base[idx - 1] : null;
+      const rawRefName = (d.ref && d.ref.name) ? d.ref.name : (d.reply_to || '');
+      const cleanRefName = cleanReplyTarget(rawRefName, isEn, prevMsg ? prevMsg.name : '');
+      const refOwner = cleanRefName ? base.find(b => b.name === cleanRefName) : null;
+      const resolvedRef = cleanRefName
         ? {
-            name: d.ref.name,
-            text: d.ref.text || (base.find(b => b.name === d.ref.name)?.text?.slice(0, 26) || ''),
+            name: cleanRefName,
+            text: (d.ref && d.ref.text) || (refOwner ? `${refOwner.text.slice(0, 32)}${refOwner.text.length > 32 ? '…' : ''}` : ''),
           }
-        : (idx > 0 ? { name: base[idx - 1].name, text: base[idx - 1].text.slice(0, 26) + (base[idx - 1].text.length > 26 ? '…' : '') } : null);
+        : (prevMsg ? { name: prevMsg.name, text: `${prevMsg.text.slice(0, 32)}${prevMsg.text.length > 32 ? '…' : ''}` } : null);
 
       base.push({
         key: msgKey,
-        name: d.n,
-        role: d.role || (qInfo ? qInfo.role : (state.uiLang === 'en'
-          ? (idx === 0 ? 'Platform / Strategy' : (idx === 1 ? 'Affected Cohort' : 'Industry Analyst'))
-          : (idx === 0 ? '平台 / 策略方' : (idx === 1 ? '受影响方' : '行业观察员')))),
+        name: dispName,
+        role: dispRole,
         round: d.r || `R${idx + 1}`,
         stance,
         color: AV_COLORS[idx % AV_COLORS.length],
@@ -4094,19 +4178,20 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     });
 
     (c.quotes || []).forEach((quo, idx) => {
-      if (!(c.debates || []).some(d => d.n === quo.name)) {
+      const qName = localizeAgentName(quo.name, isEn);
+      if (!base.some(b => b.name === qName)) {
         const msgKey = `${c.id}-q-${idx}`;
         const baseLikes = c._isReal
           ? Number((likesMap && likesMap[msgKey] != null) ? likesMap[msgKey] : 0)
           : (27 + idx * 11);
         base.push({
           key: msgKey,
-          name: quo.name,
-          role: quo.role,
+          name: qName,
+          role: localizeAgentRole(quo.role, isEn),
           round: `R${Math.min(6, idx + 4)}`,
           stance: quo.stance || (idx === 0 ? 'bear' : (idx === 1 ? 'bull' : 'neutral')),
           color: AV_COLORS[(idx + 3) % AV_COLORS.length],
-          ref: base.length ? { name: base[base.length - 1].name, text: base[base.length - 1].text.slice(0, 26) + '…' } : null,
+          ref: base.length ? { name: base[base.length - 1].name, text: base[base.length - 1].text.slice(0, 32) + '…' } : null,
           text: String(quo.text || '').replace(/^[“"]|[”"]$/g, ''),
           likes: baseLikes,
         });
@@ -4179,8 +4264,8 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
       </div>
       <div class="clash-list">
         <h4 class="side-title">${esc(tr('clashTitle'))}</h4>
-        <div class="clash-item"><strong>${esc(cmp.left)} vs ${esc(cmp.right)}</strong>${esc(c.insight)}</div>
-        <div class="clash-item"><strong>${esc(tr('pivotLbl'))} · ${esc(pivot.r)}</strong>${esc(pivot.d)}</div>
+        <div class="clash-item"><strong class="clash-head">${esc(cmp.left)} vs ${esc(cmp.right)}</strong><p class="clash-body">${esc(c.insight)}</p></div>
+        <div class="clash-item"><strong class="clash-head">${esc(tr('pivotLbl'))} · ${esc(pivot.r)}</strong><p class="clash-body">${esc(pivot.d)}</p></div>
       </div>
       <div class="mod-ask">
         <h4 class="side-title">${esc(tr('modAskTitle'))}</h4>

@@ -2249,6 +2249,21 @@
   color: var(--ink-2);
 }
 
+.loka-v2-root .pa-steps {
+  margin: 10px 0 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  font-size: 14px;
+  line-height: 1.62;
+  color: var(--ink-2);
+}
+
+.loka-v2-root .pa-steps li::marker {
+  color: var(--orange);
+}
+
 .loka-v2-root .pa-hook {
   margin-top: 4px;
   padding-top: 16px;
@@ -3468,7 +3483,13 @@
   display: block;
   color: var(--ink);
   font-weight: 600;
-  margin-bottom: 2px;
+  margin-bottom: 4px;
+}
+
+.loka-v2-root .clash-body {
+  margin: 0;
+  color: var(--ink-2);
+  line-height: 1.56;
 }
 
 .loka-v2-root .mod-ask {
