@@ -4873,8 +4873,14 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     if (actEl) {
       const act = actEl.dataset.action;
       if (act === 'brand-home') {
-        if (state.screen > 1) { goScreen(1); }
-        else if (onHome) { onHome(); }
+        if (onHome) {
+          state.screen = 1;
+          [1, 2, 3].forEach(i => q(`screen${i}`)?.classList.toggle('hidden', i !== 1));
+          q('backLink')?.classList.add('hidden');
+          onHome();
+        } else {
+          goScreen(1);
+        }
         return;
       }
       if (act === 'go-home') { goScreen(1); return; }
