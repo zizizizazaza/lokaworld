@@ -553,18 +553,11 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
                   <div class="video-stage" data-ref="vStage"></div>
                 </div>
 
-                <div class="v-bar" data-ref="vStoryboardBar">
-                  <button type="button" class="play-btn" data-ref="playBtn" data-action="toggle-vplay" aria-label="Play">▶</button>
-                  <div class="scrubber" data-ref="vScrubber"><div class="scrubber-fill" data-ref="scrubFill"></div></div>
-                  <span class="v-time num" data-ref="vTime">00:00 / 00:46</span>
-                  <button type="button" class="btn-primary" data-ref="btnDlMp4" data-action="download-mp4" style="padding:6px 14px;font-size:12.5px;">下载 MP4</button>
-                </div>
-
                 <div class="video-gen-bar hidden" data-ref="videoGenBar">
-                  <span data-ref="videoGenMsg">当前为分镜预览，可一键渲染真实配音 MP4</span>
+                  <span data-ref="videoGenMsg"></span>
                   <div style="display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap;">
-                    <button type="button" class="btn-outline hidden" data-ref="btnDlMp4Ready" data-action="download-mp4">下载 MP4</button>
-                    <button type="button" class="btn-gen-video" data-ref="btnGenVideo" data-action="generate-video">生成真实解说视频 MP4</button>
+                    <button type="button" class="btn-primary hidden" data-ref="btnDlMp4Ready" data-action="download-mp4" style="padding:6px 14px;font-size:12.5px;">下载 MP4</button>
+                    <button type="button" class="btn-outline hidden" data-ref="btnGenVideo" data-action="generate-video" style="padding:6px 12px;font-size:12px;">重新生成 MP4</button>
                   </div>
                 </div>
 
@@ -2669,7 +2662,6 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
   function renderVideoArea() {
     const c = lc(state.active);
     const stage = q('vStage');
-    const bar = q('vStoryboardBar');
     const genBar = q('videoGenBar');
     const genMsg = q('videoGenMsg');
     const genBtn = q('btnGenVideo');
@@ -2677,12 +2669,23 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     const pill = q('videoStatusPill');
     if (!stage || !c) return;
 
+    const isEn = state.uiLang === 'en';
+    const subLabels = {
+      bi: isEn ? 'Bilingual Subtitles' : '双语字幕',
+      zh: isEn ? 'Chinese Subtitles' : '中文字幕',
+      en: isEn ? 'English Subtitles' : '英文字幕',
+    };
+    const subLbl = subLabels[state.subLang] || subLabels.bi;
+    const ratioLbl = state.vRatio === '16:9'
+      ? (isEn ? '16:9 Widescreen' : '16:9 横屏')
+      : (isEn ? '9:16 Vertical' : '9:16 竖屏');
+
     const hasRealMp4 = Boolean(c._isReal && state.realVideoUrl);
     if (hasRealMp4) {
       stopStoryboardPlay();
+      stage.classList.remove('is-cover', 'is-rendering');
       stage.classList.add('has-video');
       stage.innerHTML = `<video class="v2-real-video" controls playsinline src="${esc(state.realVideoUrl)}"></video>`;
-      bar?.classList.add('hidden');
       if (pill) {
         pill.textContent = tr('videoReady');
         pill.className = 'video-status-pill ready';
@@ -2691,10 +2694,12 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
       genBar?.classList.remove('hidden');
       dlReadyBtn?.classList.remove('hidden');
       const canRegen = Boolean(c._isReal && c.projectId && !getShareToken() && isLoggedIn());
+      const durVal = Number(state.realVideoStatus?.duration_s || 0);
+      const durStr = durVal > 0 ? ` · ${Math.round(durVal)}s` : '';
       if (genMsg) {
-        genMsg.textContent = state.uiLang === 'en'
-          ? `MP4 ready (${state.vRatio} · ${state.subLang.toUpperCase()})`
-          : `MP4 已就绪（${state.vRatio} · 字幕 ${state.subLang.toUpperCase()}）`;
+        genMsg.textContent = isEn
+          ? `4.2 MP4 ready · ${ratioLbl} · ${subLbl}${durStr}`
+          : `4.2 解说视频已就绪 · ${ratioLbl} · ${subLbl}${durStr}`;
       }
       if (genBtn) {
         genBtn.classList.toggle('hidden', !canRegen);
@@ -2704,66 +2709,113 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
       return;
     }
 
-    // Storyboard preview mode
+    // 4.2 Editorial Warm Obsidian Cinema Cover / Launcher / Live Render HUD
+    stopStoryboardPlay();
     stage.classList.remove('has-video');
-    bar?.classList.remove('hidden');
+    stage.classList.add('is-cover');
+    genBar?.classList.add('hidden');
     dlReadyBtn?.classList.add('hidden');
-    const scenes = Array.isArray(c.scenes) && c.scenes.length
-      ? c.scenes
-      : [{ t: c.title, s: c.insight, c: c.stat }];
-    const idx = Math.min(scenes.length - 1, Math.max(0, state.vScene));
-    const sc = scenes[idx];
-    const totalSec = Number(c.sec) || 45;
-    stage.innerHTML = `
-      <div class="vs-top">
-        <span>LOKA WORLD · #${esc(c.id)}</span>
-        <span class="num">${idx + 1} / ${scenes.length}</span>
-      </div>
-      <div>
-        <h5 class="vs-title">${esc(sc.t)}</h5>
-        <p class="vs-sub">${esc(sc.s)}</p>
-      </div>
-      <div class="vs-cap">${esc(sc.c)}</div>
-    `;
-    const scrubFill = q('scrubFill');
-    if (scrubFill) scrubFill.style.width = `${Math.min(100, Math.round((state.vSec / totalSec) * 100))}%`;
-    const fmt = s => {
-      const m = Math.floor(s / 60);
-      const sec = Math.round(s % 60);
-      return `${String(m).padStart(2, '0')}:${String(sec).padStart(2, '0')}`;
-    };
-    const vTime = q('vTime');
-    if (vTime) vTime.textContent = `${fmt(state.vSec)} / ${fmt(totalSec)}`;
 
-    if (c._isReal && c.projectId && !getShareToken()) {
-      genBar?.classList.remove('hidden');
-      genBtn?.classList.remove('hidden');
-      const st = state.realVideoStatus;
-      const isRendering = st && (st.status === 'running' || st.status === 'queued' || st.status === 'rendering');
-      if (isRendering) {
-        const pct = typeof st.progress === 'number' ? `${Math.round(st.progress)}%` : '';
-        if (genMsg) genMsg.textContent = `${tr('videoRendering')} ${st.stage || ''} ${pct}`.trim();
-        if (genBtn) {
-          genBtn.disabled = true;
-          genBtn.textContent = tr('videoRendering');
-        }
-        if (pill) {
-          pill.textContent = `${tr('videoRendering')} ${pct}`.trim();
-          pill.className = 'video-status-pill';
-          pill.classList.remove('hidden');
-        }
-      } else {
-        if (genMsg) genMsg.textContent = tr('videoStoryboardHint');
-        if (genBtn) {
-          genBtn.disabled = false;
-          genBtn.textContent = tr('genRealVideo');
-        }
-        pill?.classList.add('hidden');
+    const st = state.realVideoStatus;
+    const isRendering = Boolean(
+      c._isReal && c.projectId && !getShareToken() &&
+      st && (st.status === 'running' || st.status === 'queued' || st.status === 'rendering')
+    );
+    const isError = Boolean(
+      c._isReal && c.projectId && !getShareToken() &&
+      st && st.status === 'error'
+    );
+    stage.classList.toggle('is-rendering', isRendering);
+
+    const isNeg = c.tone === 'neg';
+    const statClass = isNeg ? 'vc42-stat is-neg' : 'vc42-stat';
+    const insightText = String(c.insight || c.sub || '').trim();
+    const shortId = String(c.id || c.projectId || '').replace(/^proj_/i, '').slice(0, 8).toUpperCase();
+
+    if (isRendering) {
+      const pctNum = typeof st.progress === 'number' ? Math.max(3, Math.min(99, Math.round(st.progress))) : 8;
+      const stageTxt = String(st.stage || (isEn ? 'Synthesizing voiceover & cinema frames…' : '正在合成旁白与 4.2 社论镜头…')).trim();
+      if (pill) {
+        pill.textContent = `${tr('videoRendering')} ${pctNum}%`;
+        pill.className = 'video-status-pill';
+        pill.classList.remove('hidden');
       }
-    } else {
-      genBar?.classList.add('hidden');
-      pill?.classList.add('hidden');
+      stage.innerHTML = `
+        <div class="vc42-frame">
+          <div class="vc42-top">
+            <span class="vc42-brand">LOKA WORLD · 4.2 FILM</span>
+            <span class="vc42-spec">${esc(ratioLbl)} · ${esc(subLbl)}</span>
+          </div>
+          <div class="vc42-render-hud">
+            <div class="vc42-render-badge">
+              <span class="vc42-pulse"></span>
+              <span>${esc(isEn ? 'RENDERING IN PROGRESS' : '4.2 引擎后台渲染中')}</span>
+            </div>
+            <div class="vc42-render-pct num">${pctNum}%</div>
+            <div class="vc42-progress-track">
+              <div class="vc42-progress-fill" style="width:${pctNum}%;"></div>
+            </div>
+            <p class="vc42-render-stage">${esc(stageTxt)}</p>
+            <p class="vc42-render-safe">${esc(isEn ? 'Running on server — refreshing or switching tabs will not interrupt rendering' : '任务运行在服务器后台 · 刷新页面或切到其他标签都不会中断')}</p>
+          </div>
+          <div class="vc42-foot">
+            <span>#${esc(shortId)}</span>
+            <span>${esc(c.title)}</span>
+          </div>
+        </div>
+      `;
+      return;
     }
+
+    pill?.classList.add('hidden');
+    let ctaHtml = '';
+    if (c._isReal && c.projectId && !getShareToken()) {
+      const btnLabel = isError
+        ? (isEn ? 'Retry 4.2 Editorial Video MP4' : '重新生成 4.2 解说视频 MP4')
+        : (isEn ? 'Render 4.2 Editorial Video MP4' : '生成 4.2 解说视频 MP4');
+      const errNote = isError
+        ? `<p class="vc42-err">${esc(st.error || (isEn ? 'Last render failed, please retry.' : '上次渲染中断，点击重试'))}</p>`
+        : '';
+      const subNote = isEn
+        ? 'AI voiceover · Documentary piano BGM · ~40–90s (runs in background)'
+        : 'AI 旁白配音 · 纪录片钢琴 BGM · 约 40–90 秒（支持后台渲染）';
+      ctaHtml = `
+        ${errNote}
+        <button type="button" class="vc42-cta" data-action="generate-video">
+          <span class="vc42-cta-ico">▶</span>
+          <span>${esc(btnLabel)}</span>
+        </button>
+        <p class="vc42-hint">${esc(subNote)}</p>
+      `;
+    } else if (c._isReal && getShareToken()) {
+      ctaHtml = `
+        <div class="vc42-readonly-pill">${esc(isEn ? 'The author has not rendered a video for this simulation yet.' : '作者尚未渲染该推演的解说视频')}</div>
+      `;
+    } else {
+      ctaHtml = `
+        <button type="button" class="vc42-cta is-outline" data-action="remix-current">
+          <span>${esc(isEn ? 'Run Your Own Simulation & Render MP4 ↗' : '基于此案例运行推演并生成 MP4 ↗')}</span>
+        </button>
+        <p class="vc42-hint">${esc(isEn ? 'Showcase preview · Run a live simulation to render a custom 4.2 MP4' : '广场精选案例 · 运行你的专属推演即可一键渲染 4.2 真人解说 MP4')}</p>
+      `;
+    }
+
+    stage.innerHTML = `
+      <div class="vc42-frame">
+        <div class="vc42-top">
+          <span class="vc42-brand">LOKA WORLD · 4.2 EDITORIAL</span>
+          <span class="vc42-spec">${esc(ratioLbl)} · ${esc(subLbl)}</span>
+        </div>
+        <div class="vc42-center">
+          <div class="${statClass} num">${esc(c.stat)}</div>
+          <h5 class="vc42-title">${esc(c.title)}</h5>
+          ${insightText ? `<p class="vc42-insight">${esc(insightText)}</p>` : ''}
+        </div>
+        <div class="vc42-action-zone">
+          ${ctaHtml}
+        </div>
+      </div>
+    `;
   }
 
   async function checkRealVideoStatus(caseObj) {

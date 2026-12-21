@@ -2614,9 +2614,10 @@
 }
 
 .loka-v2-root .video-shell {
-  background: #141413;
+  background: #0a0a09;
+  border: 1px solid rgba(228, 198, 135, 0.14);
   border-radius: 16px;
-  padding: 10px;
+  padding: 12px;
   display: flex;
   justify-content: center;
 }
@@ -2624,32 +2625,306 @@
 .loka-v2-root .video-stage {
   width: 100%;
   aspect-ratio: 16 / 9;
-  border-radius: 10px;
-  background: #1c1b19;
-  color: #fafaf9;
-  padding: 20px;
+  border-radius: 12px;
+  background: #0e0e0d;
+  color: #f2efe9;
+  padding: 0;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  transition: all 0.22s var(--ease);
+  transition: width 0.22s var(--ease), aspect-ratio 0.22s var(--ease);
   position: relative;
   overflow: hidden;
+}
+
+.loka-v2-root .video-stage.is-cover {
+  background:
+    radial-gradient(ellipse 72% 52% at 50% 18%, rgba(228, 198, 135, 0.13) 0%, rgba(14, 14, 13, 0) 68%),
+    linear-gradient(180deg, #131311 0%, #0e0e0d 55%, #0a0a09 100%);
+  border: 1px solid rgba(228, 198, 135, 0.18);
+  box-shadow: inset 0 1px 0 rgba(242, 239, 233, 0.06);
 }
 
 .loka-v2-root .video-stage.has-video {
   padding: 0;
   background: #000000;
+  border: none;
 }
 
 .loka-v2-root .video-stage.vertical {
-  width: 242px;
+  width: 310px;
   max-width: 100%;
   aspect-ratio: 9 / 16;
-  padding: 18px 16px;
+  padding: 0;
 }
 
 .loka-v2-root .video-stage.vertical.has-video {
   padding: 0;
+}
+
+.loka-v2-root .vc42-frame {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  padding: 24px 28px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.loka-v2-root .video-stage.vertical .vc42-frame {
+  padding: 22px 20px;
+}
+
+.loka-v2-root .vc42-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding-bottom: 10px;
+  border-bottom: 1px solid rgba(228, 198, 135, 0.14);
+}
+
+.loka-v2-root .vc42-brand {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  color: #e4c687;
+  text-transform: uppercase;
+}
+
+.loka-v2-root .vc42-spec {
+  font-size: 10.5px;
+  color: #a39e93;
+  letter-spacing: 0.03em;
+}
+
+.loka-v2-root .vc42-center {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 10px;
+  margin: auto 0;
+  padding: 4px 0;
+}
+
+.loka-v2-root .vc42-stat {
+  font-family: var(--font-display);
+  font-size: 46px;
+  font-weight: 700;
+  line-height: 1.05;
+  letter-spacing: -0.02em;
+  color: #e4c687;
+}
+
+.loka-v2-root .vc42-stat.is-neg {
+  color: #e07a5f;
+}
+
+.loka-v2-root .video-stage.vertical .vc42-stat {
+  font-size: 40px;
+}
+
+.loka-v2-root .vc42-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 19px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: #f2efe9;
+  max-width: 540px;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.loka-v2-root .video-stage.vertical .vc42-title {
+  font-size: 16px;
+  -webkit-line-clamp: 4;
+}
+
+.loka-v2-root .vc42-insight {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: #a39e93;
+  max-width: 500px;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.loka-v2-root .video-stage.vertical .vc42-insight {
+  font-size: 12px;
+  -webkit-line-clamp: 3;
+}
+
+.loka-v2-root .vc42-action-zone {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid rgba(228, 198, 135, 0.12);
+}
+
+.loka-v2-root .vc42-cta {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 10px 22px;
+  border-radius: 999px;
+  background: #e4c687;
+  color: #0e0e0d;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  border: 1px solid rgba(228, 198, 135, 0.9);
+  box-shadow: 0 6px 20px rgba(228, 198, 135, 0.18);
+  transition: transform 0.15s ease, filter 0.15s ease;
+  cursor: pointer;
+}
+
+.loka-v2-root .vc42-cta:hover {
+  filter: brightness(1.06);
+  transform: translateY(-1px);
+}
+
+.loka-v2-root .vc42-cta.is-outline {
+  background: rgba(228, 198, 135, 0.08);
+  color: #e4c687;
+  border: 1px solid rgba(228, 198, 135, 0.45);
+  box-shadow: none;
+}
+
+.loka-v2-root .vc42-cta-ico {
+  font-size: 10px;
+  line-height: 1;
+}
+
+.loka-v2-root .vc42-hint {
+  margin: 0;
+  font-size: 11px;
+  color: #8c877c;
+  text-align: center;
+  line-height: 1.45;
+}
+
+.loka-v2-root .vc42-err {
+  margin: 0 0 2px;
+  font-size: 11.5px;
+  color: #e07a5f;
+  text-align: center;
+}
+
+.loka-v2-root .vc42-readonly-pill {
+  font-size: 12px;
+  color: #a39e93;
+  padding: 6px 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(242, 239, 233, 0.14);
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.loka-v2-root .vc42-render-hud {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 10px;
+  margin: auto 0;
+  width: 100%;
+  max-width: 420px;
+  align-self: center;
+}
+
+.loka-v2-root .vc42-render-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  color: #e4c687;
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: rgba(228, 198, 135, 0.1);
+  border: 1px solid rgba(228, 198, 135, 0.28);
+}
+
+.loka-v2-root .vc42-pulse {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #e4c687;
+  animation: vc42Pulse 1.4s ease-in-out infinite;
+}
+
+@keyframes vc42Pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.35; transform: scale(0.75); }
+}
+
+.loka-v2-root .vc42-render-pct {
+  font-family: var(--font-display);
+  font-size: 44px;
+  font-weight: 700;
+  line-height: 1.05;
+  color: #f2efe9;
+  letter-spacing: -0.02em;
+}
+
+.loka-v2-root .vc42-progress-track {
+  width: 100%;
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(242, 239, 233, 0.12);
+  overflow: hidden;
+}
+
+.loka-v2-root .vc42-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #c89f56 0%, #e4c687 100%);
+  transition: width 0.45s ease;
+}
+
+.loka-v2-root .vc42-render-stage {
+  margin: 0;
+  font-size: 12px;
+  color: #d6d1c7;
+  line-height: 1.4;
+}
+
+.loka-v2-root .vc42-render-safe {
+  margin: 0;
+  font-size: 11px;
+  color: #8c877c;
+  line-height: 1.45;
+}
+
+.loka-v2-root .vc42-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(228, 198, 135, 0.12);
+  font-size: 10.5px;
+  color: #787368;
+}
+
+.loka-v2-root .vc42-foot span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .loka-v2-root .v2-real-video {
