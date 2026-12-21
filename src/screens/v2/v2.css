@@ -3528,6 +3528,16 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
+  opacity: 1;
+  transform: none;
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  padding: 0;
+  margin: 0;
+  box-shadow: none;
+  max-height: none;
+  overflow: visible;
 }
 
 .loka-v2-root .toc-label {
