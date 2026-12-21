@@ -213,7 +213,7 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
 
         <div class="scope-tabs" data-ref="scopeTabs" role="tablist" aria-label="Simulation Scope">
           <button type="button" class="scope-btn active" data-scope="personal" data-ref="scope-personal">个人</button>
-          <button type="button" class="scope-btn" data-scope="org" data-ref="scope-org">项目</button>
+          <button type="button" class="scope-btn hidden" data-scope="org" data-ref="scope-org">项目</button>
           <button type="button" class="scope-btn" data-scope="world" data-ref="scope-world">世界</button>
         </div>
 
@@ -1025,7 +1025,8 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
   }
 
   function setScope(scope) {
-    if (!['personal', 'org', 'world'].includes(scope)) return;
+    if (scope === 'org') scope = 'world';
+    if (!['personal', 'world'].includes(scope)) return;
     state.scope = scope;
     state.topicBatchIdx = 0;
     state.extraPlans = [];
@@ -1270,7 +1271,7 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
   function renderCatTabs() {
     const el = q('catTabs');
     if (!el) return;
-    el.innerHTML = CATS.map(c => (
+    el.innerHTML = CATS.filter(c => c.id !== 'org').map(c => (
       `<button type="button" class="u-tab ${state.cat === c.id ? 'active' : ''}" data-cat="${c.id}">${esc(tr('cats')[c.id])}</button>`
     )).join('');
   }
@@ -1476,11 +1477,9 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     const raw = findCaseById(id) || state.active;
     if (!raw) return;
     const c = lc(raw);
-    const targetScope = (raw.scope && ['personal', 'org', 'world'].includes(raw.scope))
+    const targetScope = (raw.scope === 'personal' || raw.scope === 'world')
       ? raw.scope
-      : ((raw.cats && raw.cats.includes('org')) || (c.slots && c.slots.pathB)
-          ? 'org'
-          : (raw.cats && raw.cats.includes('world') ? 'world' : 'personal'));
+      : (raw.cats && raw.cats.includes('personal') ? 'personal' : 'world');
 
     state.scope = targetScope;
     state.extraPlans = Array.isArray(c.slots?.extraPlans) ? [...c.slots.extraPlans] : [];
