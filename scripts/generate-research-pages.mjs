@@ -577,7 +577,7 @@ function renderNav(isIndex) {
       <a class="lw-nav-link" href="/#population">Population</a>
       <a class="lw-nav-link" href="/#benchmark">Benchmark</a>
       <a class="lw-nav-link${isIndex ? ' is-current' : ''}" href="/research">Reports</a>
-      <a class="lw-btn" href="/">Start Simulation</a>
+      <a class="lw-btn" href="/#studio">Start Simulation</a>
     </div>
   </nav>`;
 }
@@ -601,7 +601,7 @@ function renderFooter() {
           </div>
           <div class="lw-foot-col">
             <span class="lw-foot-h">Get Started</span>
-            <a href="/">Start Simulation</a>
+            <a href="/#studio">Start Simulation</a>
           </div>
         </div>
       </div>

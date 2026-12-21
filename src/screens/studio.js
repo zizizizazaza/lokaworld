@@ -1640,8 +1640,9 @@ export function createStudio(onExit, onProfile) {
         // no extra history entry.
         if (LIVE.projectId) {
           try {
+            const baseH = (window.location.hash || '').startsWith('#studio-legacy') ? '#studio-legacy' : '#studio';
             history.replaceState(history.state, '',
-              `#studio?project=${encodeURIComponent(LIVE.projectId)}`);
+              `${baseH}?project=${encodeURIComponent(LIVE.projectId)}`);
           } catch (_) { /* sandboxed iframes reject history calls */ }
           // The finished run is a project now — retire the in-flight entry
           // and surface the real project row (force past the short cache).
@@ -2210,7 +2211,10 @@ export function createStudio(onExit, onProfile) {
             if (i >= 0) SESSIONS.splice(i, 1);
             if (state.activeSession === id) {
               state.activeSession = null;
-              try { history.replaceState(history.state, '', '#studio'); } catch (_) { /* iframe */ }
+              try {
+      const baseH = (window.location.hash || '').startsWith('#studio-legacy') ? '#studio-legacy' : '#studio';
+      history.replaceState(history.state, '', baseH);
+    } catch (_) { /* iframe */ }
               goHome();
             }
             renderRecents();
@@ -2414,7 +2418,10 @@ export function createStudio(onExit, onProfile) {
     }
     // Drop ?project=<id> so a refresh / boot path can't re-open the old
     // session on top of this fresh home (New simulation must be clean).
-    try { history.replaceState(history.state, '', '#studio'); } catch (_) { /* iframe */ }
+    try {
+      const baseH = (window.location.hash || '').startsWith('#studio-legacy') ? '#studio-legacy' : '#studio';
+      history.replaceState(history.state, '', baseH);
+    } catch (_) { /* iframe */ }
     renderHome();
     renderRecents();
   }
@@ -4745,7 +4752,10 @@ export function createStudio(onExit, onProfile) {
     // Drop a stale ?project=<old> from the URL: a mid-run refresh must
     // reattach to the NEW run, not restore the old report. Completion
     // stamps the new project id back on.
-    try { history.replaceState(history.state, '', '#studio'); } catch (_) { /* sandboxed iframe */ }
+    try {
+      const baseH = (window.location.hash || '').startsWith('#studio-legacy') ? '#studio-legacy' : '#studio';
+      history.replaceState(history.state, '', baseH);
+    } catch (_) { /* sandboxed iframe */ }
     if (state.scenario) bubble('user', _esc(state.scenario));
     if (state.role) bubble('user', state.role === 'organization' ? 'An organization' : 'An individual');
     if (state.analysisFocus.length) bubble('user', _esc(state.analysisFocus.map((f) => FOCUS_LABELS[f] || f).join(', ')));
@@ -8271,7 +8281,10 @@ export function createStudio(onExit, onProfile) {
       // The live state was replaced (another project was opened mid-run) —
       // the run itself is still executing on the backend, so REATTACH to it
       // exactly like a mid-run refresh does (cursor-0 replay catches up).
-      try { history.replaceState(history.state, '', '#studio'); } catch (_) { /* iframe */ }
+      try {
+      const baseH = (window.location.hash || '').startsWith('#studio-legacy') ? '#studio-legacy' : '#studio';
+      history.replaceState(history.state, '', baseH);
+    } catch (_) { /* iframe */ }
       reattachLiveRun().then((ok) => {
         if (!ok) {
           // Run finished (or died) while we were away — refresh the list so
@@ -8290,7 +8303,10 @@ export function createStudio(onExit, onProfile) {
     // lands back on it.
     goWork();
     start();
-    try { history.replaceState(history.state, '', `#studio?project=${encodeURIComponent(sess.id)}`); } catch (_) { /* iframe */ }
+    try {
+      const baseH = (window.location.hash || '').startsWith('#studio-legacy') ? '#studio-legacy' : '#studio';
+      history.replaceState(history.state, '', `${baseH}?project=${encodeURIComponent(sess.id)}`);
+    } catch (_) { /* iframe */ }
     restoreSession(sess.id);
   });
   // Dismiss the row menu on any outside click / scroll.

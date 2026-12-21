@@ -597,6 +597,15 @@ window.addEventListener('popstate', (e) => {
       window.scrollTo(0, 0);
     }
   }
+  if (target === 9 && currentScreen === 9) {
+    const pid = _urlProjectId();
+    const sv2 = screens[9];
+    if (pid && sv2 && sv2._openProject) {
+      sv2._openProject(pid);
+    } else if (!pid && sv2 && sv2._goHome) {
+      sv2._goHome();
+    }
+  }
   // No `target !== currentScreen` pre-check: that is the same trust-the-variable
   // mistake goToScreen just stopped making, and it would re-open the hole here.
   // goToScreen returns immediately when state and DOM already agree.

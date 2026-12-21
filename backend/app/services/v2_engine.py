@@ -401,11 +401,12 @@ def _normalize_world_spec(
     question: str,
     scope: str,
     time_horizon: str,
+    custom_cohorts: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
     """Merge LLM output onto fallback defaults with strict type & bounds validation."""
     out = dict(fallback)
     if not isinstance(raw, dict):
-        return out
+        raw = {}
 
     if raw.get("category") in ("personal", "org", "world", "polymarket", "invest", "cashflow", "kol"):
         out["category"] = raw["category"]
@@ -530,6 +531,60 @@ def _normalize_world_spec(
         if len(norm_cohorts) >= 2:
             out["cohorts"] = norm_cohorts
 
+    # Guarantee every user-added custom cohort is tracked in `out["cohorts"]`
+    clean_custom = [str(x).strip()[:40] for x in (custom_cohorts or []) if str(x or "").strip()]
+    if clean_custom:
+        cohorts_list = list(out.get("cohorts") or [])
+        existing_lower = {str(c.get("name") or "").strip().lower() for c in cohorts_list}
+        for cname in clean_custom[:3]:
+            if cname.lower() in existing_lower:
+                continue
+            new_coh = {
+                "name": cname,
+                "name_en": cname,
+                "w": "20%",
+                "w_en": "20%",
+                "d": "用户指定独立追踪的受影响观察群体",
+                "d_en": "User-specified custom cohort tracked independently",
+                "p": [["来源", "用户追加"], ["敏感度", "高"]],
+                "p_en": [["Source", "Custom"], ["Sensitivity", "High"]],
+                "weight": 0.22,
+                "exposure": -0.65,
+                "elasticity": 1.15,
+                "switching_friction": 0.35,
+                "is_custom": True,
+            }
+            if len(cohorts_list) >= 4:
+                # Replace the last non-custom cohort so custom cohorts never get dropped
+                replaced = False
+                for ridx in range(len(cohorts_list) - 1, -1, -1):
+                    if not cohorts_list[ridx].get("is_custom"):
+                        cohorts_list[ridx] = new_coh
+                        replaced = True
+                        break
+                if not replaced:
+                    cohorts_list.append(new_coh)
+            else:
+                cohorts_list.append(new_coh)
+            existing_lower.add(cname.lower())
+        out["cohorts"] = cohorts_list
+
+    # Normalize cohort weights so they always sum cleanly to 1.0 (100%)
+    cohs = out.get("cohorts") or []
+    if cohs:
+        total_w = sum(max(0.05, float(c.get("weight") or 0.25)) for c in cohs) or 1.0
+        running = 0
+        for idx, c in enumerate(cohs):
+            norm_w = max(0.05, float(c.get("weight") or 0.25)) / total_w
+            if idx == len(cohs) - 1:
+                pct_int = max(5, 100 - running)
+            else:
+                pct_int = max(5, int(round(norm_w * 100)))
+                running += pct_int
+            c["weight"] = round(pct_int / 100.0, 3)
+            c["w"] = f"{pct_int}%"
+            c["w_en"] = f"{pct_int}%"
+
     raw_plans = raw.get("plans")
     if isinstance(raw_plans, list) and len(raw_plans) >= 2:
         norm_plans: List[Dict[str, Any]] = []
@@ -605,9 +660,15 @@ def build_v2_world(
         time_horizon=time_horizon or "12w",
     )
 
+    custom_cohorts_req: List[str] = []
+    if isinstance(topic_analysis, dict):
+        raw_cc = topic_analysis.get("custom_cohorts")
+        if isinstance(raw_cc, list):
+            custom_cohorts_req = [str(x).strip()[:40] for x in raw_cc if str(x or "").strip()]
+
     caller = llm_fn if llm_fn is not None else make_default_llm_fn(temperature=0.3, max_tokens=2200)
     if caller is None:
-        return _normalize_world_spec({}, fallback, question, scope, time_horizon)
+        return _normalize_world_spec({}, fallback, question, scope, time_horizon, custom_cohorts=custom_cohorts_req)
 
     doc_excerpt = (doc_text or "").strip()[:5000]
     slots_json = json.dumps(slots or {}, ensure_ascii=False)[:1200]
@@ -624,6 +685,11 @@ def build_v2_world(
         f"Structured Slots: {slots_json}\n"
         f"Initial Plan Candidates (if any): {plans_hint}\n"
     )
+    if custom_cohorts_req:
+        user_prompt += (
+            f"MANDATORY User-Added Cohorts (MUST appear verbatim in cohorts[]): "
+            f"{json.dumps(custom_cohorts_req, ensure_ascii=False)}\n"
+        )
     if doc_excerpt:
         user_prompt += f"\n--- Grounding Context (Uploaded Docs / Extracted URL / Project Notes) ---\n{doc_excerpt}\n---\n"
 
@@ -665,11 +731,17 @@ def build_v2_world(
         raw_text = caller(_WORLD_SYS, user_prompt)
         parsed = _extract_json_payload(raw_text)
         if isinstance(parsed, dict):
-            return _normalize_world_spec(parsed, fallback, question, scope, time_horizon)
+            return _normalize_world_spec(
+                parsed, fallback, question, scope, time_horizon,
+                custom_cohorts=custom_cohorts_req,
+            )
     except Exception as e:
         logger.warning(f"build_v2_world LLM failed, using deterministic fallback: {e}")
 
-    return _normalize_world_spec({}, fallback, question, scope, time_horizon)
+    return _normalize_world_spec(
+        {}, fallback, question, scope, time_horizon,
+        custom_cohorts=custom_cohorts_req,
+    )
 
 
 # ---------------------------------------------------------------------------

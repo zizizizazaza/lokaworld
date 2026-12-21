@@ -553,6 +553,7 @@ export async function executeV2Simulation(
     models = ['IO', 'CGE'],
     topicAnalysis = null,
     axes = null,
+    customCohorts = null,
     docText = '',
     publishPublic = true,
     category = 'world',
@@ -573,6 +574,9 @@ export async function executeV2Simulation(
   let mergedTopicAnalysis = topicAnalysis ? { ...topicAnalysis } : null;
   if (Array.isArray(axes) && axes.length) {
     mergedTopicAnalysis = { ...(mergedTopicAnalysis || {}), axes };
+  }
+  if (Array.isArray(customCohorts) && customCohorts.length) {
+    mergedTopicAnalysis = { ...(mergedTopicAnalysis || {}), custom_cohorts: customCohorts };
   }
 
   onProgress && onProgress(4, 'Compiling V2 simulation workflow…', null);

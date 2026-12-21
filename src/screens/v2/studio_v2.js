@@ -1360,6 +1360,18 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     }
   }
 
+  function syncStudioUrl(projectId = null) {
+    if (getShareToken()) return;
+    try {
+      const target = projectId
+        ? `#studio?project=${encodeURIComponent(projectId)}`
+        : '#studio';
+      if (window.location.hash !== target || window.location.search) {
+        history.replaceState({ screen: 9 }, '', `${window.location.pathname}${target}`);
+      }
+    } catch {}
+  }
+
   function goScreen(n) {
     closeShareModal();
     stopStoryboardPlay();
@@ -1369,8 +1381,14 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     state.screen = n;
     [1, 2, 3].forEach(i => q(`screen${i}`)?.classList.toggle('hidden', i !== n));
     q('backLink')?.classList.toggle('hidden', n === 1);
+    if (n === 1) syncStudioUrl(null);
     if (n === 2) renderSandbox();
-    if (n === 3) renderResult();
+    if (n === 3) {
+      if (state.active && state.active._isReal && state.active.projectId) {
+        syncStudioUrl(state.active.projectId);
+      }
+      renderResult();
+    }
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
@@ -1572,6 +1590,7 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
 
       q('s3Loading')?.classList.add('hidden');
       q('resultWrap')?.classList.remove('hidden');
+      syncStudioUrl(caseObj.projectId || projectId);
       renderResult();
       checkRealVideoStatus(caseObj);
     } catch (err) {
@@ -1874,6 +1893,7 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
           models: models.length ? models : ['IO', 'CGE'],
           topicAnalysis: state.topicAnalysis,
           axes,
+          customCohorts: state.customCohorts.map(c => c.name).filter(Boolean),
           docText: combinedDocText,
           publishPublic,
           category: targetCategory,
@@ -4378,8 +4398,10 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
               <button type="button" class="btn-outline hidden" data-ref="btnSensRemix" data-action="remix-sensitivity"></button>
             </div>
           </div>
-          <div style="margin-top:20px;">
+          <div style="margin-top:20px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;">
             <button type="button" class="btn-primary" data-action="remix-current">${esc(tr('remixFromReport'))}</button>
+            <button type="button" class="btn-outline" data-action="copy-md">${esc(tr('copyMd'))}</button>
+            <button type="button" class="btn-outline" data-action="download-pdf">${esc(tr('printPdf'))}</button>
           </div>
         </section>
       `;
@@ -4556,7 +4578,11 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
         <table class="rp-assumptions" style="margin-bottom:18px;">
           ${sec6Rows.map(([k, v]) => `<tr><td>${esc(k)}</td><td>${esc(v)}</td></tr>`).join('')}
         </table>
-        <button type="button" class="btn-primary" data-action="remix-current">${esc(tr('remixFromReport'))}</button>
+        <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;">
+          <button type="button" class="btn-primary" data-action="remix-current">${esc(tr('remixFromReport'))}</button>
+          <button type="button" class="btn-outline" data-action="copy-md">${esc(tr('copyMd'))}</button>
+          <button type="button" class="btn-outline" data-action="download-pdf">${esc(tr('printPdf'))}</button>
+        </div>
       </section>
     `;
     updateSens(state.sensValue);
@@ -5382,6 +5408,7 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
   };
 
   root._openProject = (projectId, shareToken = null) => openRealProject(projectId, shareToken);
+  root._goHome = () => goScreen(1);
 
   // Initial static render with clean Personal scope default
   setScope('personal');

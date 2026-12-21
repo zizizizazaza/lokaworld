@@ -960,3 +960,53 @@ def test_social_cards_html_and_endpoint_guards(client):
     assert client.get("/api/project/proj_public_1/social-card/x_summary.png").status_code == 401
     tok = "tok_public_1_abcdefghijklmnopqrstuvwxyz"
     assert client.get(f"/api/project/proj_public_1/social-card/bad_type.png?share={tok}").status_code == 400
+
+
+def test_v2_world_preserves_custom_cohorts_and_sums_100():
+    from app.services.v2_engine import _deterministic_world_fallback, _normalize_world_spec, build_v2_world
+
+    fallback = _deterministic_world_fallback(
+        question="AI副业路线对比",
+        scope="personal",
+        slots={},
+        seed_label="",
+        doc_text=None,
+        topic_analysis=None,
+        time_horizon="12m",
+    )
+    raw = {
+        "insts": [
+            {"name": "AI平台方", "w": "35%", "d": "持续下调API价格", "weight": 0.35},
+            {"name": "企业客户", "w": "35%", "d": "评估长期ROI", "weight": 0.35},
+        ],
+        "cohorts": [
+            {"name": "独立开发者", "w": "30%", "d": "关注分发成本", "weight": 0.30},
+            {"name": "中小商户", "w": "30%", "d": "重视交付周期", "weight": 0.30},
+            {"name": "企业采购", "w": "30%", "d": "评估长期ROI", "weight": 0.30},
+        ],
+    }
+    world = _normalize_world_spec(
+        raw,
+        fallback,
+        question="AI副业路线对比",
+        scope="personal",
+        time_horizon="12m",
+        custom_cohorts=["自由职业设计师"],
+    )
+    names = [c["name"] for c in world["cohorts"]]
+    assert "自由职业设计师" in names
+    total_pct = sum(int(str(c["w"]).rstrip("%")) for c in world["cohorts"])
+    assert total_pct == 100
+    assert abs(sum(float(c["weight"]) for c in world["cohorts"]) - 1.0) < 0.02
+
+    # Also verify full build_v2_world() path with a stubbed LLM that omits the custom cohort
+    world2 = build_v2_world(
+        question="AI副业路线对比",
+        scope="personal",
+        topic_analysis={"custom_cohorts": ["自由职业设计师"]},
+        time_horizon="12m",
+        llm_fn=lambda sys, usr: json.dumps(raw, ensure_ascii=False),
+    )
+    assert "自由职业设计师" in [c["name"] for c in world2["cohorts"]]
+    assert sum(int(str(c["w"]).rstrip("%")) for c in world2["cohorts"]) == 100
+
