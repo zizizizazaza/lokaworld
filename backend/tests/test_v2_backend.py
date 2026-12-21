@@ -1,0 +1,868 @@
+"""Tests for Loka World 2.0 Backend Phase 1:
+- Deterministic V2 verdict extraction & 05f_verdict.json caching
+- Public Plaza feed privacy/security invariants (GET /api/plaza)
+- Publish & remix attribution workflow (POST /api/plaza/<id>/publish)
+- Public likes counter (POST /api/plaza/<id>/like)
+- /api/project/<id>/data?share=<token> v2_verdict + is_public wiring
+"""
+
+import importlib.util
+import json
+import os
+import sys
+import types
+from pathlib import Path
+
+import pytest
+
+# Ensure backend/ is importable as top-level `app`
+_BACKEND_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+if _BACKEND_DIR not in sys.path:
+    sys.path.insert(0, _BACKEND_DIR)
+
+
+class _DummyModule(types.ModuleType):
+    def __getattr__(self, name):
+        cls = type(name, (), {})
+        setattr(self, name, cls)
+        return cls
+
+
+def _stub_missing_optional_sdks():
+    """Allow importing the Flask app on dev machines that don't have heavy
+    runtime SDKs (openai, zep_cloud, fitz) installed outside Docker."""
+    for mod_name in (
+        "openai",
+        "zep_cloud",
+        "zep_cloud.client",
+        "zep_cloud.types",
+        "zep_cloud.external_clients",
+        "zep_cloud.external_clients.ontology",
+        "fitz",
+    ):
+        top = mod_name.split(".")[0]
+        if mod_name not in sys.modules and (
+            top in sys.modules or importlib.util.find_spec(top) is None
+        ):
+            sys.modules[mod_name] = _DummyModule(mod_name)
+
+
+def _seed_project_files(proj_dir: Path, *, with_video_script: bool = False):
+    proj_dir.mkdir(parents=True, exist_ok=True)
+
+    (proj_dir / "01_workflow_dag.json").write_text(
+        json.dumps(
+            {
+                "question": "If tier-1 cities replace all taxis with Robotaxis overnight, what happens to courier pay?",
+                "agent_count": 4,
+                "max_rounds": 3,
+                "topic_analysis": {
+                    "structure": [
+                        {
+                            "name": "Municipal Transport Bureau",
+                            "mandate": "Regulates taxi medallions and autonomous fleet permits.",
+                            "children": ["Licensing Division"],
+                        }
+                    ]
+                },
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    (proj_dir / "00_world.json").write_text(
+        json.dumps(
+            {
+                "summary": "Overnight Robotaxi rollout displaces taxi drivers into food delivery, driving a -31% drop in courier hourly pay.",
+                "domains": ["Autonomous Mobility", "AI", "Urban Labor Market"],
+                "nodes": [
+                    {
+                        "id": "dot",
+                        "name": "Municipal Transport Bureau",
+                        "kind": "institution",
+                        "category": "government",
+                        "role": "Sets autonomous vehicle fleet caps and retraining levies.",
+                        "authority": 5,
+                        "influence": 5,
+                        "seats": ["Director of Mobility Regulation"],
+                    },
+                    {
+                        "id": "fleet_ops",
+                        "name": "Robotaxi Fleet Operators",
+                        "kind": "institution",
+                        "category": "corporate",
+                        "role": "Deploy autonomous fleets at $0.58/km marginal cost.",
+                        "authority": 3,
+                        "influence": 5,
+                        "seats": ["VP Fleet Operations"],
+                    },
+                    {
+                        "id": "couriers",
+                        "name": "Food Delivery Couriers",
+                        "kind": "group",
+                        "category": "labor",
+                        "role": "Absorb displaced drivers flooding delivery apps.",
+                        "seats": ["Senior Courier"],
+                    },
+                ],
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    (proj_dir / "03d_profiles.json").write_text(
+        json.dumps(
+            {
+                "count": 4,
+                "profiles": [
+                    {
+                        "user_id": 0,
+                        "name": "Robotaxi Fleet Operators·Lin Wei",
+                        "department": "Robotaxi Fleet Operators",
+                        "profession": "VP Fleet Operations",
+                        "source_entity_type": "institution",
+                        "bio": "Leads autonomous fleet expansion and pricing.",
+                    },
+                    {
+                        "user_id": 1,
+                        "name": "Food Delivery Couriers·Ajie",
+                        "department": "Food Delivery Couriers",
+                        "profession": "Senior Courier",
+                        "source_entity_type": "group",
+                        "bio": "8-year full-time delivery courier.",
+                    },
+                    {
+                        "user_id": 2,
+                        "name": "Municipal Transport Bureau·Prof Zhou",
+                        "department": "Municipal Transport Bureau",
+                        "profession": "Transport Policy Researcher",
+                        "source_entity_type": "institution",
+                        "bio": "Studies second-order labor market shocks.",
+                    },
+                    {
+                        "user_id": 3,
+                        "name": "Displaced Taxi Drivers·Driver Chen",
+                        "department": "Displaced Taxi Drivers",
+                        "profession": "Veteran Taxi Driver",
+                        "source_entity_type": "group",
+                        "bio": "Switched to delivery platforms after taxi revenue fell.",
+                    },
+                ],
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    actions = [
+        {
+            "action_type": "CREATE_POST",
+            "agent_id": -1,
+            "agent_name": "system",
+            "round_num": 1,
+            "action_args": {"post_id": 99, "content": "[SYSTEM] Simulation round 1 started."},
+        },
+        {
+            "action_type": "CREATE_POST",
+            "agent_id": 0,
+            "agent_name": "Robotaxi Fleet Operators·Lin Wei",
+            "round_num": 1,
+            "action_args": {
+                "post_id": 1,
+                "content": "Marginal cost dropped to $0.58/km and fleet margins grew +29% with strong positive expansion in night-time mobility orders.",
+            },
+        },
+        {
+            "action_type": "QUOTE_POST",
+            "agent_id": 1,
+            "agent_name": "Food Delivery Couriers·Ajie",
+            "round_num": 2,
+            "action_args": {
+                "new_post_id": 2,
+                "quoted_id": 1,
+                "original_content": "Marginal cost dropped...",
+                "quote_content": "I oppose this unchecked rollout — I didn't get hit by a Robotaxi, I got hit by displaced drivers. Hourly pay dropped -31% and peak orders are squeezed badly.",
+            },
+        },
+        {
+            "action_type": "LIKE_POST",
+            "agent_id": 3,
+            "agent_name": "Displaced Taxi Drivers·Driver Chen",
+            "round_num": 2,
+            "action_args": {"post_id": 2},
+        },
+        {
+            "action_type": "LIKE_POST",
+            "agent_id": 2,
+            "agent_name": "Municipal Transport Bureau·Prof Zhou",
+            "round_num": 2,
+            "action_args": {"post_id": 2},
+        },
+        {
+            "action_type": "CREATE_COMMENT",
+            "agent_id": 2,
+            "agent_name": "Municipal Transport Bureau·Prof Zhou",
+            "round_num": 3,
+            "action_args": {
+                "comment_id": 3,
+                "content": "Both mobility efficiency and labor transition matter; a per-kilometer retraining levy balances innovation with workforce stability.",
+            },
+        },
+        {
+            "action_type": "DO_NOTHING",
+            "agent_id": 3,
+            "agent_name": "Displaced Taxi Drivers·Driver Chen",
+            "round_num": 3,
+            "action_args": {},
+        },
+    ]
+    (proj_dir / "04e_actions.jsonl").write_text(
+        "\n".join(json.dumps(a, ensure_ascii=False) for a in actions),
+        encoding="utf-8",
+    )
+
+    report_md = """# Overnight Robotaxi Rollout: Second-Order Shock Hits Delivery Couriers
+
+> Multi-agent simulation finds courier hourly pay drops -31% within 90 days as 64% of displaced taxi drivers flood delivery platforms.
+
+## Executive Summary
+
+The primary casualty of an overnight Robotaxi replacement is not legacy taxi fleets alone, but food delivery couriers whose hourly pay drops **-31%** as delivery supply surges **+38%**.
+
+[[exhibit]]
+{"type":"comparison","title":"Core 12-Month Impact Metrics","unit":"%","series":[{"label":"Courier Hourly Pay","value":-31},{"label":"Delivery Supply Surge","value":38},{"label":"Robotaxi Fleet Margin","value":29},{"label":"Taxi Driver Retention","value":-64}]}
+[[/exhibit]]
+
+## Transmission Mechanism
+
+64% of displaced taxi drivers register on delivery apps within 90 days because switching friction is lowest. Dynamic dispatch algorithms cut per-order payouts once courier supply rises +38%.
+
+## Policy Thresholds
+
+A $0.15/km transition levy or capping quarterly fleet rollout at 15% narrows the courier hourly pay decline from -31% to -11%.
+"""
+    (proj_dir / "05c_report.md").write_text(report_md, encoding="utf-8")
+
+    if with_video_script:
+        (proj_dir / "05e_video_script.json").write_text(
+            json.dumps(
+                {
+                    "title": "Robotaxi Second-Order Shock",
+                    "scenes": [
+                        {"title": "Scene 1 Hook", "sub": "Sub 1", "cap": "Narration 1", "dur": 9},
+                        {"title": "Scene 2 Metric", "sub": "Sub 2", "cap": "Narration 2", "dur": 11},
+                        {"title": "Scene 3 Quote", "sub": "Sub 3", "cap": "Narration 3", "dur": 10},
+                        {"title": "Scene 4 Remix", "sub": "Sub 4", "cap": "Narration 4", "dur": 8},
+                    ],
+                },
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+
+
+@pytest.fixture
+def app_ctx(monkeypatch, tmp_path):
+    """Create a production-mode Flask app backed by a temporary SQLite DB and temp projects dir."""
+    _stub_missing_optional_sdks()
+
+    db_file = tmp_path / "v2_test.sqlite3"
+    uploads_projects = tmp_path / "uploads" / "projects"
+    uploads_projects.mkdir(parents=True, exist_ok=True)
+
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{db_file.as_posix()}")
+    monkeypatch.setenv("ALLOW_ANON", "0")
+    monkeypatch.setenv("ADMIN_TOKEN", "test-admin-secret-token")
+    monkeypatch.delenv("INVITE_CODES", raising=False)
+    monkeypatch.delenv("EXPOSE_ERROR_DETAILS", raising=False)
+
+    import app.db as db_mod
+    monkeypatch.setattr(db_mod, "_engine", None)
+    monkeypatch.setattr(db_mod, "_SessionLocal", None)
+
+    import app.utils.auth as auth_mod
+    monkeypatch.setattr(auth_mod, "ALLOW_ANON", False)
+
+    import app.utils.rate_limit as rl_mod
+    rl_mod.reset_rate_limits()
+
+    from app import create_app
+    flask_app = create_app()
+    flask_app.config["DEBUG"] = False
+    flask_app.config["TESTING"] = False
+    flask_app.config["PROPAGATE_EXCEPTIONS"] = False
+
+    # Redirect project directory helpers to temp dir so tests never touch real repo uploads
+    import app.api.project as project_api
+    import app.api.plaza as plaza_api
+
+    monkeypatch.setattr(project_api, "_uploads_dir", lambda: uploads_projects)
+
+    def _tmp_safe_project_dir(pid: str):
+        pid = (pid or "").strip()
+        if not pid or "/" in pid or "\\" in pid or ".." in pid:
+            return None
+        d = (uploads_projects / pid).resolve()
+        if d.parent != uploads_projects.resolve():
+            return None
+        return d
+
+    monkeypatch.setattr(plaza_api, "_safe_project_dir", _tmp_safe_project_dir)
+
+    # Seed project directories on disk
+    _seed_project_files(uploads_projects / "proj_public_1")
+    _seed_project_files(uploads_projects / "proj_private_shared")
+    _seed_project_files(uploads_projects / "proj_owner_a_ready")
+    _seed_project_files(uploads_projects / "proj_owner_b_remix")
+
+    from app.db import session_scope
+    from app.models_db import Project, User
+
+    with session_scope() as s:
+        s.add(User(id="did:privy:user_a", email="alice-secret@example.com"))
+        s.add(User(id="did:privy:user_b", email="bob-secret@example.com"))
+
+        # 1. Explicitly public completed project
+        s.add(Project(
+            id="proj_public_1",
+            owner_id="did:privy:user_a",
+            title="Public Robotaxi Study",
+            scenario="Overnight Robotaxi rollout impact on urban delivery couriers.",
+            status="completed",
+            share_token="tok_public_1_abcdefghijklmnopqrstuvwxyz",
+            meta={"is_public": True, "category": "tech", "likes_count": 3, "remix_count": 1},
+        ))
+
+        # 2. Private completed project WITH a share_token (must NEVER appear in Plaza!)
+        s.add(Project(
+            id="proj_private_shared",
+            owner_id="did:privy:user_a",
+            title="CONFIDENTIAL M&A Memo",
+            scenario="Secret internal prompt that must never leak to Plaza.",
+            status="completed",
+            share_token="tok_private_shared_abcdefghijklmnopqrstuv",
+            meta={"is_public": False},
+        ))
+
+        # 3. Private completed project with NO meta (must NEVER appear in Plaza!)
+        s.add(Project(
+            id="proj_owner_a_ready",
+            owner_id="did:privy:user_a",
+            title="User A Draft To Publish",
+            scenario="Testing publish workflow from User A.",
+            status="completed",
+            share_token=None,
+            meta=None,
+        ))
+
+        # 4. Running project marked is_public=True (must NEVER appear in Plaza until completed!)
+        s.add(Project(
+            id="proj_running_1",
+            owner_id="did:privy:user_a",
+            title="Still Running Project",
+            scenario="Running scenario",
+            status="running",
+            meta={"is_public": True},
+        ))
+
+        # 5. User B completed project for remix test
+        s.add(Project(
+            id="proj_owner_b_remix",
+            owner_id="did:privy:user_b",
+            title="User B Remix Study",
+            scenario="Remix of Robotaxi with 15% levy.",
+            status="completed",
+            share_token=None,
+            meta=None,
+        ))
+
+    return flask_app, uploads_projects
+
+
+@pytest.fixture
+def client(app_ctx):
+    flask_app, _ = app_ctx
+    return flask_app.test_client()
+
+
+def test_verdict_extractor_generates_v2_schema_and_caches(tmp_path):
+    _stub_missing_optional_sdks()
+    from app.services.verdict_extractor import CACHE_FILENAME, ensure_v2_verdict
+
+    pdir = tmp_path / "proj_extract_1"
+    _seed_project_files(pdir)
+
+    verdict = ensure_v2_verdict(pdir, "proj_extract_1")
+
+    assert verdict["id"] == "proj_extract_1"
+    assert verdict["isReal"] is True
+    assert verdict["cat"] in ("macro", "tech", "career", "finance", "creator")
+    assert "Robotaxi" in verdict["title"]
+    assert verdict["stat"] == "-31%"
+    assert verdict["neg"] is True
+    assert len(verdict["sub"]) > 20
+    assert verdict["agents"] == 4
+    assert verdict["rounds"] == 3
+
+    # Bars
+    assert 3 <= len(verdict["bars"]) <= 4
+    for b in verdict["bars"]:
+        assert set(b.keys()) == {"label", "val", "pct", "tone"}
+        assert b["tone"] in ("neg", "pos", "neu")
+        assert 15 <= b["pct"] <= 95
+
+    # Institutions & Cohorts
+    assert len(verdict["inst"]) >= 2
+    for inst in verdict["inst"]:
+        assert set(inst.keys()) == {"name", "role", "tag", "detail"}
+    assert len(verdict["cohorts"]) >= 1
+    for coh in verdict["cohorts"]:
+        assert set(coh.keys()) == {"name", "count", "tag", "detail"}
+        assert isinstance(coh["count"], int)
+
+    # Quotes & Debate (system post & DO_NOTHING excluded; likes tallied)
+    assert len(verdict["debate"]) == 3
+    assert all("system" not in m["agent"].lower() for m in verdict["debate"])
+    ajie_msgs = [m for m in verdict["debate"] if m["agent"] == "Ajie"]
+    assert len(ajie_msgs) == 1
+    assert ajie_msgs[0]["likes"] == 2
+    assert ajie_msgs[0]["stance"] == "oppose"
+
+    assert 3 <= len(verdict["quotes"]) <= 5
+    for q in verdict["quotes"]:
+        assert set(q.keys()) == {"role", "name", "stance", "text"}
+        assert q["stance"] in ("oppose", "support", "neutral")
+
+    # Replay
+    assert isinstance(verdict["replay"], dict)
+    assert len(verdict["replay"]["agents"]) == 4
+    assert len(verdict["replay"]["rounds"]) == 3
+
+    # Scenes & Copy
+    assert len(verdict["scenes"]) == 4
+    for sc in verdict["scenes"]:
+        assert set(sc.keys()) == {"title", "sub", "cap", "dur"}
+    assert set(verdict["copy"].keys()) == {"x", "xhs", "li"}
+    assert "-31%" in verdict["copy"]["x"]
+
+    # Cache file written and reused on subsequent calls
+    cache_path = pdir / CACHE_FILENAME
+    assert cache_path.exists()
+    cached_obj = json.loads(cache_path.read_text(encoding="utf-8"))
+    cached_obj["title"] = "CACHED_SENTINEL_TITLE"
+    cache_path.write_text(json.dumps(cached_obj), encoding="utf-8")
+
+    verdict_2 = ensure_v2_verdict(pdir, "proj_extract_1")
+    assert verdict_2["title"] == "CACHED_SENTINEL_TITLE"
+
+
+def test_verdict_extractor_reads_video_script_if_present(tmp_path):
+    _stub_missing_optional_sdks()
+    from app.services.verdict_extractor import ensure_v2_verdict
+
+    pdir = tmp_path / "proj_extract_vid"
+    _seed_project_files(pdir, with_video_script=True)
+
+    verdict = ensure_v2_verdict(pdir, "proj_extract_vid")
+    assert [s["title"] for s in verdict["scenes"]] == [
+        "Scene 1 Hook",
+        "Scene 2 Metric",
+        "Scene 3 Quote",
+        "Scene 4 Remix",
+    ]
+    assert verdict["scenes"][0]["dur"] == 9
+
+
+def test_plaza_list_only_exposes_explicitly_public_completed_projects(client):
+    resp = client.get("/api/plaza")
+    assert resp.status_code == 200
+    body = resp.get_json()
+    assert body["success"] is True
+
+    items = body["data"]
+    ids = [it["id"] for it in items]
+    assert ids == ["proj_public_1"]
+
+    item = items[0]
+    expected_keys = {
+        "id", "title", "scenario", "category", "created_at", "share_token",
+        "stat", "neg", "sub", "bars", "agents", "rounds", "likes",
+        "remixes", "remixed_from", "views", "author", "scope", "due",
+        "seed", "slots", "compare", "video_ready",
+    }
+    assert expected_keys.issubset(set(item.keys()))
+    assert "owner_id" not in item
+    assert "email" not in item
+    assert item["stat"] == "-31%"
+    assert item["neg"] is True
+    assert item["agents"] == 4
+    assert item["rounds"] == 3
+    assert item["likes"] == 3
+    assert item["remixes"] == 1
+    assert item["share_token"] == "tok_public_1_abcdefghijklmnopqrstuvwxyz"
+
+    # Privacy guarantee: no owner_id, email, private titles, or paths leaked anywhere
+    raw = resp.get_data(as_text=True)
+    assert "did:privy:" not in raw
+    assert "alice-secret@example.com" not in raw
+    assert "bob-secret@example.com" not in raw
+    assert "CONFIDENTIAL M&A Memo" not in raw
+    assert "proj_private_shared" not in raw
+    assert "proj_running_1" not in raw
+    assert "uploads" not in raw
+
+    # Category filtering works
+    r_match = client.get("/api/plaza?category=tech&limit=10")
+    assert r_match.status_code == 200
+    assert [i["id"] for i in r_match.get_json()["data"]] == ["proj_public_1"]
+
+    r_miss = client.get("/api/plaza?category=creator")
+    assert r_miss.status_code == 200
+    assert r_miss.get_json()["data"] == []
+
+
+def test_plaza_publish_auth_invite_ownership_and_remix(client, monkeypatch):
+    import app.utils.auth as auth_mod
+
+    monkeypatch.setenv("INVITE_CODES", "LOKA-PLAZA-2026")
+
+    # 1. Unauthenticated -> 401
+    r_unauth = client.post("/api/plaza/proj_owner_a_ready/publish", json={"is_public": True})
+    assert r_unauth.status_code == 401
+
+    # Authenticate as user_a (not yet invited) -> 403 invite_required
+    monkeypatch.setattr(
+        auth_mod,
+        "verify_privy_token",
+        lambda tok: {"sub": "did:privy:user_a" if tok == "jwt-a" else "did:privy:user_b", "linked_accounts": []},
+    )
+    headers_a = {"Authorization": "Bearer jwt-a"}
+    headers_b = {"Authorization": "Bearer jwt-b"}
+
+    r_no_inv = client.post("/api/plaza/proj_owner_a_ready/publish", json={"is_public": True}, headers=headers_a)
+    assert r_no_inv.status_code == 403
+    assert r_no_inv.get_json()["code"] == "invite_required"
+
+    # Redeem invite for user_a and user_b (use two distinct codes)
+    monkeypatch.setenv("INVITE_CODES", "LOKA-PLAZA-A,LOKA-PLAZA-B")
+    assert client.post("/api/auth/check-invite", json={"code": "LOKA-PLAZA-A"}, headers=headers_a).status_code == 200
+    assert client.post("/api/auth/check-invite", json={"code": "LOKA-PLAZA-B"}, headers=headers_b).status_code == 200
+
+    # 2. Cross-user publish attempt (user_b tries to publish user_a's project) -> 403
+    r_idor = client.post("/api/plaza/proj_owner_a_ready/publish", json={"is_public": True}, headers=headers_b)
+    assert r_idor.status_code == 403
+
+    # 3. Running project -> 409
+    r_run = client.post("/api/plaza/proj_running_1/publish", json={"is_public": True}, headers=headers_a)
+    assert r_run.status_code == 409
+    assert r_run.get_json()["code"] == "not_completed"
+
+    # 4. Owner publishes completed project -> mints share_token & appears in Plaza
+    r_pub = client.post(
+        "/api/plaza/proj_owner_a_ready/publish",
+        json={"is_public": True, "category": "macro", "slots": {"event": "Robotaxi rollout"}},
+        headers=headers_a,
+    )
+    assert r_pub.status_code == 200
+    pub_data = r_pub.get_json()["data"]
+    assert pub_data["is_public"] is True
+    assert pub_data["share_token"] and len(pub_data["share_token"]) >= 24
+    assert pub_data["category"] == "macro"
+
+    plaza_ids = [i["id"] for i in client.get("/api/plaza").get_json()["data"]]
+    assert "proj_owner_a_ready" in plaza_ids
+
+    # 5. User B publishes a remix referencing proj_public_1 -> increments proj_public_1 remixes
+    r_remix = client.post(
+        "/api/plaza/proj_owner_b_remix/publish",
+        json={"is_public": True, "category": "tech", "remixed_from": "proj_public_1"},
+        headers=headers_b,
+    )
+    assert r_remix.status_code == 200
+    assert r_remix.get_json()["data"]["remixed_from"] == "proj_public_1"
+
+    plaza_after = {i["id"]: i for i in client.get("/api/plaza").get_json()["data"]}
+    assert plaza_after["proj_public_1"]["remixes"] == 2
+    assert plaza_after["proj_owner_b_remix"]["remixed_from"] == "proj_public_1"
+
+    # 6. Unpublish removes project from Plaza
+    r_unpub = client.post(
+        "/api/plaza/proj_owner_a_ready/publish",
+        json={"is_public": False},
+        headers=headers_a,
+    )
+    assert r_unpub.status_code == 200
+    plaza_ids_after = [i["id"] for i in client.get("/api/plaza").get_json()["data"]]
+    assert "proj_owner_a_ready" not in plaza_ids_after
+
+
+def test_plaza_like_only_works_on_public_projects_and_clamps_zero(client):
+    # Private project -> 404 (no existence leak)
+    assert client.post("/api/plaza/proj_private_shared/like", json={"delta": 1}).status_code == 404
+    # Running project -> 404
+    assert client.post("/api/plaza/proj_running_1/like", json={"delta": 1}).status_code == 404
+    # Non-existent project -> 404
+    assert client.post("/api/plaza/proj_does_not_exist/like", json={"delta": 1}).status_code == 404
+
+    # Public project starts at 3 likes
+    r1 = client.post("/api/plaza/proj_public_1/like", json={"delta": 1})
+    assert r1.status_code == 200
+    assert r1.get_json()["data"] == {"project_id": "proj_public_1", "likes": 4}
+
+    # Decrement repeatedly -> clamps at 0
+    for expected in (3, 2, 1, 0, 0):
+        rd = client.post("/api/plaza/proj_public_1/like", json={"delta": -1})
+        assert rd.status_code == 200
+        assert rd.get_json()["data"]["likes"] == expected
+
+
+def test_project_data_share_includes_v2_verdict_and_is_public(client):
+    tok = "tok_public_1_abcdefghijklmnopqrstuvwxyz"
+    r = client.get(f"/api/project/proj_public_1/data?share={tok}")
+    assert r.status_code == 200
+    body = r.get_json()
+    assert body["success"] is True
+
+    data = body["data"]
+    assert data["is_public"] is True
+    assert isinstance(data["v2_verdict"], dict)
+    assert data["v2_verdict"]["id"] == "proj_public_1"
+    assert data["v2_verdict"]["isReal"] is True
+    assert data["v2_verdict"]["stat"] == "-31%"
+    assert data["v2_verdict"]["neg"] is True
+    assert len(data["v2_verdict"]["bars"]) >= 3
+    assert len(data["v2_verdict"]["scenes"]) == 4
+
+    # Private shared project still works via share token, with is_public == False
+    tok_priv = "tok_private_shared_abcdefghijklmnopqrstuv"
+    r_priv = client.get(f"/api/project/proj_private_shared/data?share={tok_priv}")
+    assert r_priv.status_code == 200
+    assert r_priv.get_json()["data"]["is_public"] is False
+    assert r_priv.get_json()["data"]["published"] is False
+    assert isinstance(r_priv.get_json()["data"]["v2_verdict"], dict)
+
+
+def test_econ_models_io_cge_mc_and_sensitivity():
+    _stub_missing_optional_sdks()
+    from app.services.econ_models import run_economic_models
+
+    world_spec = {
+        "scope": "org",
+        "shock_magnitude": -0.30,
+        "shock_unit": "%",
+        "primary_metric_label": "Hourly Pay",
+        "cohorts": [
+            {"name": "Taxi Drivers", "weight": 0.38, "exposure": 0.9, "elasticity": 1.1, "adaptation_speed": 0.6},
+            {"name": "Food Couriers", "weight": 0.34, "exposure": 0.75, "elasticity": 1.3, "adaptation_speed": 0.4},
+            {"name": "Urban Households", "weight": 0.28, "exposure": 0.35, "elasticity": 0.8, "adaptation_speed": 0.8},
+        ],
+        "plans": [
+            {"label": "Plan A: $29 Paywall", "base_return": 1.8, "cost": 0.2, "risk": 0.35, "conversion": 0.22},
+            {"label": "Plan B: Free + Templates", "base_return": 1.4, "cost": 0.15, "risk": 0.20, "conversion": 0.40},
+            {"label": "Plan C: Enterprise Cohort", "base_return": 2.1, "cost": 0.45, "risk": 0.50, "conversion": 0.15},
+        ],
+    }
+    res = run_economic_models(world_spec, ["io", "cge", "mc"], rounds=6, seed=42)
+    assert "io" in res and "cge" in res and "mc" in res
+    assert res["io"]["leontief_multiplier"] >= 1.0
+    assert res["cge"]["converged"] is True or res["cge"]["iterations"] > 0
+    assert res["mc"]["trials"] == 1000
+    assert res["mc"]["p10"] <= res["mc"]["p50"] <= res["mc"]["p90"]
+    assert len(res["sensitivity_grid"]) == 5
+    assert [p["pct"] for p in res["sensitivity_grid"]] == [0, 25, 50, 75, 100]
+    assert len(res["round_trajectory"]) == 6
+
+
+def test_v2_pure_python_pipeline_end_to_end(tmp_path):
+    _stub_missing_optional_sdks()
+    from app.services.v2_engine import build_v2_world, run_v2_quant_stage, run_v2_agent_simulation
+    from app.services.verdict_extractor import generate_v2_verdict_llm, render_v2_report_markdown
+
+    run_dir = tmp_path / "proj_v2_e2e"
+    run_dir.mkdir(parents=True, exist_ok=True)
+    world = build_v2_world(
+        question="If tier-1 taxis turn into Robotaxis overnight, predict courier hourly pay in 12 months",
+        scope="world",
+        slots={"event": "Robotaxi takeover", "target": "Food couriers", "metric": "hourly pay", "horizon": "12 months"},
+        seed_label="Reuters Waymo 250K",
+        doc_text="Waymo weekly rides passed 250K.",
+        topic_analysis=None,
+        economic_models=["io", "cge", "mc"],
+        agent_count=50,
+        max_rounds=4,
+        time_horizon="12m",
+        llm_fn=None,
+    )
+    quant = run_v2_quant_stage(world, ["io", "cge", "mc"], max_rounds=4)
+    traj = run_v2_agent_simulation(
+        run_dir=run_dir,
+        question="Robotaxi overnight takeover",
+        scope="world",
+        world_spec=world,
+        quant_result=quant,
+        agent_count=50,
+        max_rounds=4,
+        llm_fn=None,
+    )
+    assert (run_dir / "03d_profiles.json").exists()
+    assert (run_dir / "04e_actions.jsonl").exists()
+    assert (run_dir / "04c_v2_trajectory.json").exists()
+
+    actions = [
+        json.loads(line)
+        for line in (run_dir / "04e_actions.jsonl").read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    verdict = generate_v2_verdict_llm(
+        project_dir=run_dir,
+        project_id="proj_v2_e2e",
+        world_spec=world,
+        quant_result=quant,
+        trajectory=traj,
+        actions=actions,
+        llm_fn=None,
+    )
+    assert verdict["version"] >= 2
+    assert "zh" in verdict and "en" in verdict
+    for lang_key in ("zh", "en"):
+        loc = verdict[lang_key]
+        assert "report6" in loc
+        assert len(loc["report6"]["sec3_causal"]["steps"]) == 4
+        assert len(loc["report6"]["sec5_sensitivity"]["points"]) == 5
+        assert len(loc["quotes"]) >= 1
+        assert "x" in loc["copy"] and "xhs" in loc["copy"] and "script" in loc["copy"]
+    md_zh = render_v2_report_markdown(verdict, lang="zh")
+    md_en = render_v2_report_markdown(verdict, lang="en")
+    assert len(md_zh) > 200 and len(md_en) > 200
+
+
+def test_workflow_plan_v2_auth_invite_and_dag(client, monkeypatch):
+    import app.utils.auth as auth_mod
+
+    monkeypatch.setenv("INVITE_CODES", "LOKA-V2-PLAN")
+    monkeypatch.setattr(
+        auth_mod,
+        "verify_privy_token",
+        lambda tok: {"sub": "did:privy:user_a", "linked_accounts": []},
+    )
+    headers_a = {"Authorization": "Bearer jwt-a"}
+
+    # Unauth -> 401
+    assert client.post("/api/workflow/plan", json={"question": "Test", "sim_kind": "v2"}).status_code == 401
+    # Without invite -> 403
+    assert client.post("/api/workflow/plan", json={"question": "Test", "sim_kind": "v2"}, headers=headers_a).status_code == 403
+    # Redeem invite -> 200 with 4-node pure-Python V2 DAG
+    assert client.post("/api/auth/check-invite", json={"code": "LOKA-V2-PLAN"}, headers=headers_a).status_code == 200
+    r = client.post(
+        "/api/workflow/plan",
+        json={
+            "question": "Compare Plan A vs Plan B for $29 paywall",
+            "sim_kind": "v2",
+            "scope": "org",
+            "agent_count": 50,
+            "max_rounds": 4,
+            "time_horizon": "6m",
+            "economic_models": ["io", "cge", "mc"],
+            "video_ratio": "9:16",
+            "sub_lang": "bi",
+        },
+        headers=headers_a,
+    )
+    assert r.status_code == 200
+    dag = r.get_json()["data"]
+    assert dag["sim_kind"] == "v2"
+    tools = [n["tool"] for n in dag["nodes"]]
+    assert tools == ["v2_world_setup", "v2_quant_models", "v2_agent_sim", "v2_verdict_report"]
+
+
+def test_url_extractor_ssrf_and_endpoint_guards(client, monkeypatch):
+    import app.utils.auth as auth_mod
+    from app.services.url_extractor import extract_url_content
+
+    for bad_url in (
+        "http://127.0.0.1:5003/health",
+        "http://localhost/admin",
+        "http://169.254.169.254/latest/meta-data/",
+        "http://10.0.0.1/internal",
+        "file:///etc/passwd",
+        "ftp://example.com/a",
+    ):
+        with pytest.raises(ValueError):
+            extract_url_content(bad_url)
+
+    # Endpoint requires login + invite
+    assert client.post("/api/project/extract-url", json={"url": "https://example.com"}).status_code == 401
+    monkeypatch.setenv("INVITE_CODES", "LOKA-URL-OK")
+    monkeypatch.setattr(
+        auth_mod,
+        "verify_privy_token",
+        lambda tok: {"sub": "did:privy:user_a", "linked_accounts": []},
+    )
+    headers_a = {"Authorization": "Bearer jwt-a"}
+    assert client.post("/api/project/extract-url", json={"url": "https://example.com"}, headers=headers_a).status_code == 403
+    assert client.post("/api/auth/check-invite", json={"code": "LOKA-URL-OK"}, headers=headers_a).status_code == 200
+    r_ssrf = client.post("/api/project/extract-url", json={"url": "http://127.0.0.1:5003/health"}, headers=headers_a)
+    assert r_ssrf.status_code == 400
+
+
+def test_plaza_activity_debate_likes_and_views(client):
+    # 1. Plaza activity only exposes public completed runs
+    r_act = client.get("/api/plaza/activity")
+    assert r_act.status_code == 200
+    act = r_act.get_json()["data"]
+    assert act["total_public"] == 1
+    assert len(act["items"]) >= 1
+    assert act["items"][0]["project_id"] == "proj_public_1"
+    assert "CONFIDENTIAL" not in r_act.get_data(as_text=True)
+
+    # 2. Debate likes persist and clamp at 0
+    tok = "tok_public_1_abcdefghijklmnopqrstuvwxyz"
+    r_like1 = client.post(
+        f"/api/project/proj_public_1/debate-like?share={tok}",
+        json={"key": "msg-0", "delta": 1},
+    )
+    assert r_like1.status_code == 200
+    assert r_like1.get_json()["data"]["count"] == 1
+
+    r_like2 = client.post(
+        f"/api/project/proj_public_1/debate-like?share={tok}",
+        json={"key": "msg-0", "delta": -1},
+    )
+    assert r_like2.status_code == 200
+    assert r_like2.get_json()["data"]["count"] == 0
+
+    # 3. /data returns published == is_public, debate_likes, chat_messages, and increments views
+    r_d1 = client.get(f"/api/project/proj_public_1/data?share={tok}")
+    assert r_d1.status_code == 200
+    d1 = r_d1.get_json()["data"]
+    assert d1["is_public"] is True and d1["published"] is True
+    assert d1["views"] >= 1
+    assert isinstance(d1["debate_likes"], dict)
+    assert isinstance(d1["chat_messages"], list)
+
+    r_d2 = client.get(f"/api/project/proj_public_1/data?share={tok}")
+    assert r_d2.get_json()["data"]["views"] == d1["views"] + 1
+
+
+def test_video_aspect_and_sub_lang_support(tmp_path):
+    _stub_missing_optional_sdks()
+    from app.services.video_director import get_video_dimensions
+    from app.services.report_video import _fallback_storyboard, sanitize_storyboard
+
+    assert get_video_dimensions("16:9") == (1280, 720)
+    assert get_video_dimensions("9:16") == (720, 1280)
+
+    sb = _fallback_storyboard(
+        "# Test Report\nCourier hourly pay drops -31% after overnight Robotaxi shift.",
+        "Robotaxi Courier Pay Impact",
+        "en",
+        aspect="9:16",
+        sub_lang="bi",
+        bonus_quotes=[{"name": "Jay", "role": "Courier", "text": "Peak-hour pay dropped from 42 to 29."}],
+    )
+    cleaned = sanitize_storyboard(sb, fallback_title="Robotaxi Courier Pay Impact", aspect="9:16", sub_lang="bi")
+    assert cleaned["aspect"] == "9:16"
+    assert cleaned["sub_lang"] == "bi"
+    assert len(cleaned["scenes"]) >= 3

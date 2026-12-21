@@ -28,3 +28,6 @@ from .panel import panel_bp  # noqa: E402, F401
 
 # Read-only admin analytics console (users / runs / reports).
 from .admin import admin_bp  # noqa: E402, F401
+
+# Public Plaza feed & publishing (Loka World 2.0).
+from .plaza import plaza_bp  # noqa: E402, F401

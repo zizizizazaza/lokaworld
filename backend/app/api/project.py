@@ -551,6 +551,34 @@ def project_extract_doc_text():
     }})
 
 
+@project_bp.route('/extract-url', methods=['POST'])
+@login_required
+def project_extract_url():
+    """Extract readable text from a public URL, X/Tweet, or Polymarket event (SSRF-safe)."""
+    inv_guard = require_invite_or_403()
+    if inv_guard is not None:
+        return inv_guard
+    rl = enforce_rate_limit("extract_url", limit=20, window_sec=60, by="user_and_ip")
+    if rl is not None:
+        return rl
+
+    body = request.get_json(silent=True) or {}
+    if not isinstance(body, dict):
+        return jsonify({"success": False, "error": "invalid JSON body"}), 400
+    url = body.get("url")
+    if not isinstance(url, str) or not url.strip():
+        return jsonify({"success": False, "error": "url is required"}), 400
+
+    from ..services.url_extractor import extract_url_content
+    try:
+        result = extract_url_content(url)
+    except ValueError as e:
+        return jsonify({"success": False, "error": str(e)}), 400
+    except RuntimeError as e:
+        return jsonify({"success": False, "error": str(e)}), 502
+    return jsonify({"success": True, "data": result})
+
+
 @project_bp.route('/<run_id>/status', methods=['GET'])
 @login_required
 def project_status(run_id: str):
@@ -917,6 +945,11 @@ def project_data(project_id: str):
     # project predates run_id tracking or the DB is unavailable; the frontend
     # simply skips the replay in that case.
     run_id_for_replay = None
+    is_public = False
+    views_count = 0
+    likes_count = 0
+    remix_count = 0
+    author_handle = "@loka_user"
     try:
         from ..db import session_scope
         from ..models_db import Project
@@ -924,6 +957,26 @@ def project_data(project_id: str):
             prow = s.get(Project, project_id)
             if prow is not None:
                 run_id_for_replay = prow.run_id
+                prow_meta = prow.meta if isinstance(prow.meta, dict) else {}
+                is_public = bool(prow_meta.get("is_public") is True)
+                views_count = max(0, int(prow_meta.get("views_count") or 0))
+                likes_count = max(0, int(prow_meta.get("likes_count") or 0))
+                remix_count = max(0, int(prow_meta.get("remix_count") or 0))
+                raw_author = prow_meta.get("author_handle")
+                if isinstance(raw_author, str) and raw_author.strip():
+                    a_str = raw_author.strip()
+                    if "@" in a_str[1:]:
+                        a_str = "@" + a_str.lstrip("@").split("@", 1)[0]
+                    if not a_str.lower().lstrip("@").startswith("did:"):
+                        author_handle = a_str if a_str.startswith("@") else f"@{a_str}"
+                if request.args.get("count_view", "1") != "0":
+                    try:
+                        views_count += 1
+                        new_meta = dict(prow_meta)
+                        new_meta["views_count"] = views_count
+                        prow.meta = new_meta
+                    except Exception as ve:
+                        logger.warning(f"project_data: views_count increment failed for {project_id}: {ve}")
     except Exception as e:
         logger.warning(f"project_data: run_id lookup failed for {project_id}: {e}")
 
@@ -960,6 +1013,23 @@ def project_data(project_id: str):
             "results": load_json("06_decision.json"),
         }
 
+    # Deterministic V2 verdict bundle (cached to 05f_verdict.json; zero LLM calls)
+    v2_verdict = None
+    try:
+        from ..services.verdict_extractor import ensure_v2_verdict
+        v2_verdict = ensure_v2_verdict(
+            d,
+            project_id,
+            report_md=report_md,
+            report_payload=report_payload,
+            requirement=requirement,
+            profiles=profiles,
+            actions=actions,
+            decision_payload=decision_payload,
+        )
+    except Exception as e:
+        logger.warning(f"project_data: v2_verdict extraction failed for {project_id}: {e}")
+
     return jsonify({
         "success": True,
         "data": {
@@ -974,6 +1044,15 @@ def project_data(project_id: str):
             "report_markdown": report_md,
             "profileCount": profile_count,
             "decision": decision_payload,
+            "v2_verdict": v2_verdict,
+            "is_public": is_public,
+            "published": is_public,
+            "views": views_count,
+            "likes": likes_count,
+            "remixes": remix_count,
+            "author": author_handle,
+            "debate_likes": _read_debate_likes(d),
+            "chat_messages": _read_chat_messages(d),
         }
     })
 
@@ -1092,6 +1171,28 @@ def project_report_pdf(project_id: str):
                      download_name=report_pdf_filename(d))
 
 
+def _parse_video_request_options(body: dict):
+    """Extract optional aspect ('16:9'|'9:16'), sub_lang ('bi'|'zh'|'en'), and bonus_quotes (<=6 dicts)."""
+    raw_aspect = body.get("aspect")
+    aspect = None
+    if isinstance(raw_aspect, str) and raw_aspect.strip() in ("16:9", "9:16"):
+        aspect = raw_aspect.strip()
+
+    raw_sub = body.get("sub_lang")
+    sub_lang = None
+    if isinstance(raw_sub, str) and raw_sub.strip().lower() in ("bi", "zh", "en"):
+        sub_lang = raw_sub.strip().lower()
+
+    raw_bonus = body.get("bonus_quotes")
+    bonus_quotes = None
+    if isinstance(raw_bonus, list):
+        filtered = [q for q in raw_bonus if isinstance(q, dict)][:6]
+        if filtered:
+            bonus_quotes = filtered
+
+    return aspect, sub_lang, bonus_quotes
+
+
 @project_bp.route('/<project_id>/report/video/script', methods=['GET', 'POST'])
 def project_report_video_script(project_id: str):
     """Step 1: generate, read, or save an editable storyboard script (~1:30)."""
@@ -1115,6 +1216,7 @@ def project_report_video_script(project_id: str):
         saved = load_saved_script(d)
         return jsonify({"success": True, "data": saved})
     body = request.get_json(silent=True) or {}
+    aspect, sub_lang, bonus_quotes = _parse_video_request_options(body)
     instruction = str(body.get("instruction") or "").strip()
     tone = str(body.get("tone") or "").strip()
     if body.get("action") == "rewrite" or instruction or tone:
@@ -1123,6 +1225,9 @@ def project_report_video_script(project_id: str):
                 d,
                 instruction=instruction,
                 tone=tone,
+                aspect=aspect,
+                sub_lang=sub_lang,
+                bonus_quotes=bonus_quotes,
                 storyboard=body.get("storyboard") if isinstance(body.get("storyboard"), dict) else None,
             )
             return jsonify({"success": True, "data": sb})
@@ -1130,13 +1235,26 @@ def project_report_video_script(project_id: str):
             return jsonify({"success": False, "error": str(e)[:300]}), 500
     if isinstance(body.get("storyboard"), dict):
         try:
-            saved = save_script(d, body["storyboard"])
+            sb_in = dict(body["storyboard"])
+            if aspect is not None:
+                sb_in["aspect"] = aspect
+            if sub_lang is not None:
+                sb_in["sub_lang"] = sub_lang
+            if bonus_quotes is not None:
+                sb_in["bonus_quotes"] = bonus_quotes
+            saved = save_script(d, sb_in)
             return jsonify({"success": True, "data": saved})
         except ValueError as e:
             return jsonify({"success": False, "error": str(e)}), 400
     force = bool(body.get("force")) or request.args.get("force") == "1"
     try:
-        sb = ensure_script(d, force=force)
+        sb = ensure_script(
+            d,
+            force=force,
+            aspect=aspect or "16:9",
+            sub_lang=sub_lang or "bi",
+            bonus_quotes=bonus_quotes,
+        )
         return jsonify({"success": True, "data": sb})
     except Exception as e:
         return jsonify({"success": False, "error": str(e)[:300]}), 500
@@ -1158,11 +1276,20 @@ def project_report_video_start(project_id: str):
     if not (d / "05c_report.md").exists():
         return jsonify({"success": False, "error": "no report yet"}), 404
     body = request.get_json(silent=True) or {}
+    aspect, sub_lang, bonus_quotes = _parse_video_request_options(body)
     force = bool(body.get("force")) or request.args.get("force") == "1"
     storyboard = body.get("storyboard") if isinstance(body.get("storyboard"), dict) else None
     from ..services.report_video import start_video_job
     try:
-        state = start_video_job(project_id, d, force=force, storyboard=storyboard)
+        state = start_video_job(
+            project_id,
+            d,
+            force=force,
+            storyboard=storyboard,
+            aspect=aspect,
+            sub_lang=sub_lang,
+            bonus_quotes=bonus_quotes,
+        )
     except ValueError as e:
         return jsonify({"success": False, "error": str(e)}), 400
     if state.get("status") == "error" and state.get("stage") == "Unavailable":
@@ -1211,6 +1338,85 @@ def project_report_video_file(project_id: str):
 # question/answer round. Backend-side cap keeps the file bounded.
 _CHAT_FILE = "chat_history.json"
 _CHAT_MAX_MESSAGES = 100   # = 50 Q&A rounds
+_DEBATE_LIKES_FILE = "debate_likes.json"
+_DEBATE_LIKES_MAX_KEYS = 200
+_DEBATE_LIKES_MAX_KEY_LEN = 80
+_DEBATE_LIKES_LOCK = threading.Lock()
+
+
+def _read_debate_likes(d: Path) -> dict:
+    p = d / _DEBATE_LIKES_FILE
+    if not p.exists():
+        return {}
+    try:
+        raw = json.loads(p.read_text(encoding="utf-8"))
+        counts = raw.get("counts") if isinstance(raw, dict) else None
+        if not isinstance(counts, dict):
+            return {}
+        return {
+            str(k)[:_DEBATE_LIKES_MAX_KEY_LEN]: max(0, int(v))
+            for k, v in list(counts.items())[:_DEBATE_LIKES_MAX_KEYS]
+            if isinstance(k, str) and k.strip() and isinstance(v, (int, float))
+        }
+    except Exception:
+        return {}
+
+
+@project_bp.route('/<project_id>/debate-like', methods=['POST'])
+def project_debate_like(project_id: str):
+    """Persist resonance like counts for roundtable debate messages."""
+    guard = verify_project_access(project_id, allow_share=True, require_owner=True)
+    if guard is not None:
+        return guard
+    rl = enforce_rate_limit("debate_like", limit=60, window_sec=60, by="ip")
+    if rl is not None:
+        return rl
+
+    d = _project_dir(project_id, create=False)
+    if not d.exists():
+        return jsonify({"success": False, "error": "project not found"}), 404
+
+    body = request.get_json(silent=True) or {}
+    if not isinstance(body, dict):
+        return jsonify({"success": False, "error": "invalid JSON body"}), 400
+
+    raw_key = body.get("key")
+    if not isinstance(raw_key, str) or not raw_key.strip():
+        return jsonify({"success": False, "error": "key is required"}), 400
+    key = raw_key.strip()
+    if len(key) > _DEBATE_LIKES_MAX_KEY_LEN:
+        return jsonify({
+            "success": False,
+            "error": f"key exceeds max length of {_DEBATE_LIKES_MAX_KEY_LEN}",
+        }), 400
+
+    raw_delta = body.get("delta", 1)
+    if raw_delta in (1, "1", None):
+        delta = 1
+    elif raw_delta in (-1, "-1"):
+        delta = -1
+    else:
+        return jsonify({"success": False, "error": "delta must be 1 or -1"}), 400
+
+    with _DEBATE_LIKES_LOCK:
+        counts = _read_debate_likes(d)
+        if key not in counts and len(counts) >= _DEBATE_LIKES_MAX_KEYS:
+            return jsonify({"success": False, "error": "debate likes key limit reached"}), 400
+        new_val = max(0, int(counts.get(key) or 0) + delta)
+        counts[key] = new_val
+        (d / _DEBATE_LIKES_FILE).write_text(
+            json.dumps({"counts": counts}, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+
+    return jsonify({
+        "success": True,
+        "data": {
+            "key": key,
+            "count": new_val,
+            "counts": counts,
+        },
+    })
 
 
 def _read_chat_messages(d: Path) -> list:

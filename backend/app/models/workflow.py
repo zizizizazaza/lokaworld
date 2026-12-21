@@ -15,7 +15,7 @@ M1 scope: schema + planner only. Execution is M2.
 
 from __future__ import annotations
 
-from typing import List, Literal, Optional, Tuple
+from typing import Any, Dict, List, Literal, Optional, Tuple
 from pydantic import BaseModel, Field, field_validator
 
 
@@ -39,6 +39,12 @@ AVAILABLE_TOOLS = [
     "life_agents",              # personal/life_agents.py (agents over engine storylines)
     "decision_engine",          # personal/decision_engine.py | generic_engine.py (Monte Carlo)
     "decision_report",          # personal/report_v2.py
+    # Loka World 2.0 pure-Python pipeline (sim_kind == "v2"). Fixed 4-node DAG
+    # (workflow_planner.plan_v2_dag), skips OASIS and legacy English ReportAgent.
+    "v2_world_setup",           # v2_engine.build_v2_world
+    "v2_quant_models",          # v2_engine.run_v2_quant_stage (econ_models.py)
+    "v2_agent_sim",             # v2_engine.run_v2_agent_simulation
+    "v2_verdict_report",        # verdict_extractor.generate_v2_verdict_llm
 ]
 
 # Tools that belong to the personal pipeline only. The economic planner's tool
@@ -46,11 +52,15 @@ AVAILABLE_TOOLS = [
 PERSONAL_TOOLS = ("self_world_building", "decision_assumptions", "life_agents",
                   "decision_engine", "decision_report")
 
+# Tools that belong to the Loka World 2.0 pure-Python pipeline only.
+V2_TOOLS = ("v2_world_setup", "v2_quant_models", "v2_agent_sim", "v2_verdict_report")
+
 # What kind of simulation a run is. "economic" is the original multi-agent
-# pipeline; "personal" is one person's decision (fixed 4-node DAG, no OASIS).
+# pipeline; "personal" is one person's decision (fixed 4-node DAG, no OASIS);
+# "v2" is the Loka World 2.0 pure-Python sandbox + quantitative + bilingual report DAG.
 # Deliberately NOT `mode` (that is how decision points resolve) nor
 # `scenario_mode` (outcome count) — both names are taken.
-SimKind = Literal["economic", "personal"]
+SimKind = Literal["economic", "personal", "v2"]
 
 RunMode = Literal["sandbox", "community", "user"]
 NodeType = Literal["single-agent", "multi-agent", "tool"]
@@ -152,6 +162,9 @@ TOOL_PREREQS = {
     "life_agents":        ("decision_assumptions",),
     "decision_engine":    ("decision_assumptions",),
     "decision_report":    ("decision_engine",),
+    "v2_quant_models":    ("v2_world_setup",),
+    "v2_agent_sim":       ("v2_quant_models",),
+    "v2_verdict_report":  ("v2_agent_sim",),
 }
 
 
@@ -253,6 +266,12 @@ class WorkflowDAG(BaseModel):
     # ({profile, provided, options, variants, lang, summary}). None → the
     # first personal node extracts it from the question.
     personal_profile: Optional[dict] = Field(default=None)
+    # Loka World 2.0 (sim_kind == "v2") optional scenario metadata.
+    scope: Optional[str] = None
+    slots: Optional[Dict[str, Any]] = None
+    seed_label: Optional[str] = None
+    video_ratio: Optional[str] = None
+    sub_lang: Optional[str] = None
     nodes: List[WorkflowNode]
     edges: List[Tuple[str, str]] = Field(
         default_factory=list,

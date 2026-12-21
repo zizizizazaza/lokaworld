@@ -647,6 +647,115 @@ def plan_personal_dag(question: str, *, mode: RunMode = "sandbox",
     })
 
 
+def plan_v2_dag(
+    question: str,
+    mode: RunMode = "sandbox",
+    agent_count: int = 100,
+    max_rounds: int = 6,
+    time_horizon: str = "12w",
+    economic_models: list | None = None,
+    scope: str = "world",
+    slots: dict | None = None,
+    seed_label: str = "",
+    doc_text: str | None = None,
+    topic_analysis: dict | None = None,
+    video_ratio: str = "16:9",
+    sub_lang: str = "bi",
+) -> WorkflowDAG:
+    """Fixed 4-node pure-Python DAG for Loka World 2.0 (sim_kind == 'v2').
+
+    Zero LLM planning wait, zero OASIS dependency:
+      v2_world_setup -> v2_quant_models -> v2_agent_sim -> v2_verdict_report
+    """
+    from .horizon_utils import normalize_horizon
+
+    norm_horizon = normalize_horizon(time_horizon or "12w", default="12w", strict=False) or "12w"
+    clamped_agents = max(10, min(500, int(agent_count or 100)))
+    clamped_rounds = max(2, min(24, int(max_rounds or 6)))
+    clean_models = [
+        str(m).lower().strip()
+        for m in (economic_models or [])
+        if str(m).lower().strip() in ("io", "cge", "mc", "dsge", "var")
+    ]
+    if not clean_models:
+        clean_models = ["io", "cge"]
+    clean_scope = str(scope or "world").lower().strip()
+    if clean_scope not in ("personal", "org", "world"):
+        clean_scope = "world"
+
+    models_txt = ", ".join(m.upper() for m in clean_models)
+    nodes = [
+        {
+            "id": "v2_world",
+            "name": "Build V2 World Model",
+            "description": "Extract core institutions, affected cohorts, candidate plans, and causal parameters grounded in the scenario and reference materials.",
+            "type": "tool",
+            "tool": "v2_world_setup",
+            "inputs": ["question"],
+            "produces": ["v2_world"],
+            "decision_point": None,
+            "est_minutes": 1,
+        },
+        {
+            "id": "v2_quant",
+            "name": "Quantitative Economic Solvers",
+            "description": f"Run pure-Python numerical solvers ({models_txt}), 5-level buffer sensitivity grid (0%-100%), and round-by-round equilibrium trajectory.",
+            "type": "tool",
+            "tool": "v2_quant_models",
+            "inputs": ["v2_world"],
+            "produces": ["v2_quant"],
+            "decision_point": None,
+            "est_minutes": 1,
+        },
+        {
+            "id": "v2_sim",
+            "name": "Multi-Agent Sandbox",
+            "description": f"Spawn {clamped_agents} stakeholder agents and run {clamped_rounds} rounds of concurrent bilingual debates anchored to quantitative round KPIs.",
+            "type": "tool",
+            "tool": "v2_agent_sim",
+            "inputs": ["v2_world", "v2_quant"],
+            "produces": ["v2_trajectory", "actions"],
+            "decision_point": None,
+            "est_minutes": 1,
+        },
+        {
+            "id": "v2_report",
+            "name": "Bilingual Verdict & 6-Section Report",
+            "description": "Synthesize the bilingual (ZH + EN) V2 verdict, 6-section structured report, storyboard scenes, and publication copy grounded in solver outputs.",
+            "type": "tool",
+            "tool": "v2_verdict_report",
+            "inputs": ["v2_world", "v2_quant", "v2_trajectory"],
+            "produces": ["report", "verdict"],
+            "decision_point": None,
+            "est_minutes": 1,
+        },
+    ]
+
+    return WorkflowDAG.model_validate({
+        "workflow_id": _new_workflow_id(),
+        "question": question,
+        "mode": mode,
+        "agent_count": clamped_agents,
+        "max_rounds": clamped_rounds,
+        "time_horizon": norm_horizon,
+        "economic_models": clean_models,
+        "doc_text": doc_text or None,
+        "topic_analysis": topic_analysis or None,
+        "sim_kind": "v2",
+        "scope": clean_scope,
+        "slots": slots if isinstance(slots, dict) else None,
+        "seed_label": (seed_label or "").strip()[:200] or None,
+        "video_ratio": (video_ratio or "16:9").strip(),
+        "sub_lang": (sub_lang or "bi").strip(),
+        "nodes": nodes,
+        "edges": [
+            ["v2_world", "v2_quant"],
+            ["v2_quant", "v2_sim"],
+            ["v2_sim", "v2_report"],
+        ],
+    })
+
+
 def refine_workflow(
     dag: WorkflowDAG,
     instruction: str,

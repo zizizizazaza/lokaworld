@@ -131,6 +131,131 @@ def _detect_lang(text: str) -> str:
     return "zh" if cjk >= 20 else "en"
 
 
+def _detect_scene_tts_lang(text: str, default: str = "zh") -> str:
+    cjk = len(re.findall(r"[\u4e00-\u9fff]", text or ""))
+    if cjk >= 4:
+        return "zh"
+    latin = len(re.findall(r"[A-Za-z]", text or ""))
+    if latin >= 8:
+        return "en"
+    return default
+
+
+def _sanitize_aspect(aspect: Optional[str]) -> str:
+    return "9:16" if str(aspect or "").strip() == "9:16" else "16:9"
+
+
+def _sanitize_sub_lang(sub_lang: Optional[str]) -> str:
+    v = str(sub_lang or "").strip().lower()
+    return v if v in ("bi", "zh", "en") else "bi"
+
+
+def _sanitize_bonus_quotes(raw: Any, limit: int = 6) -> List[Dict[str, str]]:
+    if not isinstance(raw, list):
+        return []
+    out: List[Dict[str, str]] = []
+    seen = set()
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        quote_txt = re.sub(r"\s+", " ", str(item.get("quote") or item.get("text") or item.get("content") or "")).strip()[:240]
+        if not quote_txt:
+            continue
+        dedup = quote_txt[:60].lower()
+        if dedup in seen:
+            continue
+        seen.add(dedup)
+        speaker = str(item.get("speaker") or item.get("name") or item.get("agent") or "Roundtable Agent").strip()[:36]
+        role = str(item.get("role") or item.get("dept") or item.get("stance") or "").strip()[:48]
+        source = str(item.get("source") or "Roundtable").strip()[:28]
+        out.append({
+            "speaker": speaker,
+            "role": role,
+            "source": source,
+            "quote": quote_txt,
+        })
+        if len(out) >= limit:
+            break
+    return out
+
+
+def _weave_bonus_quotes(
+    sb: Dict[str, Any],
+    bonus_quotes: List[Dict[str, str]],
+    lang: str,
+    sub_lang: str,
+) -> Dict[str, Any]:
+    """Ensure user-selected bonus quotes genuinely appear in the storyboard scenes."""
+    if not bonus_quotes or not isinstance(sb, dict):
+        return sb
+    scenes = list(sb.get("scenes") or [])
+    if not scenes:
+        return sb
+
+    joined = " ".join(
+        f"{s.get('quote', '')} {s.get('narration', '')} {s.get('line1', '')} {s.get('line2', '')}"
+        for s in scenes
+    ).lower()
+
+    missing = [q for q in bonus_quotes if q["quote"][:18].lower() not in joined]
+    if not missing:
+        sb["bonus_quotes"] = bonus_quotes
+        return sb
+
+    lead = missing[0]
+    q_txt = lead["quote"]
+    sp = lead["speaker"]
+    role = lead["role"]
+    if lang == "zh":
+        narration = f"番外高光原话：来自{sp}的直击判断——{q_txt[:95]}"
+        alt = f"Bonus roundtable quote from {sp}: {q_txt[:110]}" if sub_lang == "bi" else ""
+        bonus_scene: Dict[str, Any] = {
+            "chapter": "番外原话",
+            "type": "evidence",
+            "badge": "圆桌番外",
+            "speaker": sp[:28],
+            "role": (role or "圆桌参与者")[:36],
+            "source": "圆桌精选",
+            "quote": q_txt[:160],
+            "highlight": q_txt[:18],
+            "snapshot_tab": "discussion",
+            "narration": narration[:380],
+        }
+    else:
+        narration = f"Bonus roundtable quote from {sp}: {q_txt[:120]}"
+        alt = f"圆桌番外原话（{sp}）：{q_txt[:95]}" if sub_lang == "bi" else ""
+        bonus_scene = {
+            "chapter": "Bonus Quote",
+            "type": "evidence",
+            "badge": "Roundtable",
+            "speaker": sp[:28],
+            "role": (role or "Roundtable Agent")[:36],
+            "source": "Roundtable Pick",
+            "quote": q_txt[:160],
+            "highlight": q_txt[:24],
+            "snapshot_tab": "discussion",
+            "narration": narration[:380],
+        }
+    if alt:
+        bonus_scene["subtitle_alt"] = alt[:380]
+
+    # Insert right before outro (or append if no outro), respecting max 9 scenes
+    outro_idx = next((i for i, s in enumerate(scenes) if s.get("type") == "outro"), len(scenes))
+    if len(scenes) >= 9:
+        ev_idx = next((i for i, s in enumerate(scenes) if s.get("type") == "evidence"), None)
+        if ev_idx is not None:
+            scenes[ev_idx] = bonus_scene
+        else:
+            scenes[max(0, outro_idx - 1)] = bonus_scene
+    else:
+        scenes.insert(outro_idx, bonus_scene)
+
+    sb["scenes"] = scenes
+    sb["bonus_quotes"] = bonus_quotes
+    sb["estimated_duration_s"] = estimate_duration_s(scenes, lang)
+    return sb
+
+
 def _clean_report_for_script(md: str) -> Tuple[str, List[Dict[str, Any]], str]:
     title_m = re.match(r"^#\s+(.+)$", md.strip(), re.M)
     title = title_m.group(1).strip() if title_m else "Loka Analysis Report"
@@ -162,14 +287,40 @@ def estimate_duration_s(scenes: List[Dict[str, Any]], lang: str) -> float:
 
 # ───────────────────────────────────────────────────────────── storyboard ──
 
-def _storyboard_sys(lang: str) -> str:
+def _storyboard_sys(lang: str, sub_lang: str = "bi", aspect: str = "16:9") -> str:
+    sub_lang = _sanitize_sub_lang(sub_lang)
+    aspect = _sanitize_aspect(aspect)
+    aspect_hint_zh = (
+        "6. **9:16 竖屏适配**：当前为 720x1280 竖屏短视频，所有 `headline`/`title` 保持精炼短句（<=14字），视觉节奏更利落。\n"
+        if aspect == "9:16"
+        else ""
+    )
+    aspect_hint_en = (
+        "6. **9:16 Portrait Framing**: Target is 720x1280 vertical Shorts/TikTok — keep `headline`/`title` ultra-punchy (<=6 words) for crisp vertical typography.\n"
+        if aspect == "9:16"
+        else ""
+    )
+    if sub_lang == "bi":
+        sub_hint_zh = (
+            "7. **中英双语字幕（强制）**：每一幕除了中文 `narration`（口播与主字幕）外，必须提供对应的自然英文翻译字段 `subtitle_alt`（<=180字符），用于画面底部双语字幕同步展示。\n"
+        )
+        sub_hint_en = (
+            "7. **Bilingual Dual-Line Captions (MANDATORY)**: For EVERY scene, alongside `narration`, you MUST include a natural paired Chinese translation in `subtitle_alt` (<=160 chars) for crisp dual-line bilingual subtitles.\n"
+        )
+    elif sub_lang == "zh":
+        sub_hint_zh = "7. **纯中文字幕与口播**：所有 `narration` 与画面文字严格使用自然中文，不需要 `subtitle_alt`。\n"
+        sub_hint_en = "7. **Chinese Only**: Output natural Chinese `narration` and on-screen copy; omit `subtitle_alt`.\n"
+    else:
+        sub_hint_zh = "7. **纯英文字幕与口播**：所有 `narration` 与画面文字严格使用自然英文，不需要 `subtitle_alt`。\n"
+        sub_hint_en = "7. **English Only**: Output natural English `narration` and on-screen copy; omit `subtitle_alt`.\n"
+
     if lang == "zh":
         return (
             "你是一位顶级财经/深度杂志解说视频编导（类似 Vox / WSJ / 华尔街深度解读风格：视觉层次丰富、实景配图 + 动态数据图 + 荧光笔证据卡 + 3D 视觉道具交错，绝不做千篇一律的纯文字 PPT）。\n"
             "请把下面的模拟报告改编成一条 **约 1 分 30 秒（90 秒）** 的 6–7 幕解说脚本。\n\n"
             "严格要求：\n"
             "1. **新闻播报体 + 结果前置（绝不铺垫 15 秒、绝不说教）**：只用报告和访谈里的真实数字、原话和结论，严禁编造数字，严禁说「你应该…」「建议不要…」，让观众自己判断。报告里的英文动作代码（如 `bid_up`、`hold`、`wait`）必须翻译成自然中文。\n"
-            "2. **黄金 6 幕叙事 + 50–65 秒快节奏**：严格输出 **6 幕**，总口播字数控制在 **230–285 个汉字**（每幕只讲 1 个核心信息点，约 36–50 字，最后一幕 Verdict 约 20–32 字）：\n"
+            "2. **黄金 6 幕叙事 + 50–65 秒快节奏**：严格输出 **6 幕**（如有用户指定的番外原话可为 6–7 幕），总口播字数控制在 **230–285 个汉字**（每幕只讲 1 个核心信息点，约 36–50 字，最后一幕 Verdict 约 20–32 字）：\n"
             "   - 第 1 幕 `chapter`: `Hook`（`photo_split` 或 `hero_stat`）— 前 3 秒直接砸「冲突 + 反直觉结果大数字」，可选 `concept_prompt`（无字暗金隐喻）或 `photo_query`\n"
             "   - 第 2 幕 `chapter`: `Agents`（`icon_card` 或 `prop_spotlight`，加 `snapshot_tab`: `agents`）— 亮出真实 Agents 矩阵立住可信度 + 抛出第一道现实阻力\n"
             "   - 第 3 幕 `chapter`: `Ledger`（`hero_stat` 或 `compare`）— 摊开硬核账本：C 位巨型数字 + 2–3 条核心财务/比例指标\n"
@@ -186,21 +337,23 @@ def _storyboard_sys(lang: str) -> str:
             "   - `icon_card`：关键机制卡，字段 `icon`(coins|shield|users|chart|clock|target)、`title`、`sub`、`keyword`、可选 `snapshot_tab`\n"
             "   - `outro`：品牌金句收尾幕，字段 `brand`、`slogan`(一句锋利可转发金句)、`disclaimer`\n"
             "4. `photo_query`、`concept_prompt` 和 `prop_prompt` 必须写简短精准的英文视觉词；`concept_prompt` 全片最多 1–2 幕，且严禁包含文字/数字。\n"
-            "5. 只输出严格合法的 JSON，不要任何多余文字。\n\n"
+            "5. 只输出严格合法的 JSON，不要任何多余文字。\n"
+            f"{aspect_hint_zh}"
+            f"{sub_hint_zh}\n"
             "JSON 结构：\n"
             "{\n"
             '  "title": "极窄单变量标题（<=22字）",\n'
             '  "brand": "Loka World",\n'
             '  "slogan": "在行动前先看清未来",\n'
-            '  "scenes": [ { "chapter": "Hook", "type": "...", "badge": "模型模拟", "narration": "...", ... } ]\n'
+            '  "scenes": [ { "chapter": "Hook", "type": "...", "badge": "模型模拟", "narration": "...", "subtitle_alt": "...", ... } ]\n'
             "}"
         )
     return (
         "You are an elite Loka World 3.0 data-journalism short-video producer (WSJ / Economist black-gold empirical style).\n"
-        "Turn the simulation report into a **tight 50–65 second** narrated script of **EXACTLY 6 scenes**.\n\n"
+        "Turn the simulation report into a **tight 50–65 second** narrated script of **6–7 scenes**.\n\n"
         "STRICT 3.0 RULES:\n"
         "1. **News-anchor tone, NEVER preach**: State hard numbers and real agent quotes objectively. NEVER say 'You should...' or 'Don't...'.\n"
-        "2. **One Idea Per Scene (20–35 English words per scene, 135–175 words total)** across the 6 golden acts:\n"
+        "2. **One Idea Per Scene (20–35 English words per scene, 135–175 words total)** across the golden acts:\n"
         "   - Act 1 `chapter`: `Hook` (`photo_split` or `hero_stat`) — Lead with conflict + counter-intuitive result in the first 3 seconds! Optional `concept_prompt` (minimalist dark-gold metaphor, NO text) or `photo_query`.\n"
         "   - Act 2 `chapter`: `Agents` (`icon_card` or `prop_spotlight`, `snapshot_tab`: `agents`) — Show the real Loka World Agents matrix for credibility + introduce the first real-world friction.\n"
         "   - Act 3 `chapter`: `Ledger` (`hero_stat` or `compare`) — Giant rolling hero number + 2–3 key financial/ratio ledger rows.\n"
@@ -217,7 +370,9 @@ def _storyboard_sys(lang: str) -> str:
         "   - `icon_card`: `icon` (coins|shield|users|chart|clock|target), `title`, `sub`, `keyword`, optional `snapshot_tab`\n"
         "   - `outro`: `brand`, `slogan` (one crisp shareable punchline), `disclaimer` ('Simulation, not a prediction.')\n"
         "4. Use `concept_prompt` on at most 1–2 scenes (strictly NO text or numbers in imagery).\n"
-        "5. Return ONLY valid JSON: {\"title\": \"...\", \"brand\": \"Loka World\", \"slogan\": \"...\", \"scenes\": [...]}"
+        "5. Return ONLY valid JSON: {\"title\": \"...\", \"brand\": \"Loka World\", \"slogan\": \"...\", \"scenes\": [...]}\n"
+        f"{aspect_hint_en}"
+        f"{sub_hint_en}"
     )
 
 
@@ -240,11 +395,13 @@ def _sanitize_chart_spec(raw_chart: Any, fallback_title: str = "") -> Optional[D
 
 def sanitize_storyboard(obj: Any, fallback_title: str = "Loka Analysis Report",
                         lang: Optional[str] = None,
-                        fallback_theme: Optional[str] = None) -> Optional[Dict[str, Any]]:
+                        fallback_theme: Optional[str] = None,
+                        aspect: Optional[str] = None,
+                        sub_lang: Optional[str] = None) -> Optional[Dict[str, Any]]:
     if not isinstance(obj, dict) or not isinstance(obj.get("scenes"), list):
         return None
     detected_lang = lang or obj.get("lang") or _detect_lang(
-        str(obj.get("title") or "") + " " + " ".join(str(s.get("narration") or "") for s in obj["scenes"] if isinstance(s, dict))
+        str(obj.get("title") or "") + " " + " ".join(str(s.get("narration") or s.get("voiceover") or "") for s in obj["scenes"] if isinstance(s, dict))
     )
     icons = {"coins", "shield", "users", "chart", "clock", "target"}
     scenes: List[Dict[str, Any]] = []
@@ -254,7 +411,7 @@ def sanitize_storyboard(obj: Any, fallback_title: str = "Loka Analysis Report",
         stype = str(raw.get("type") or "").strip().lower()
         if stype not in SCENE_TYPES:
             stype = "quote"
-        narration = re.sub(r"\s+", " ", str(raw.get("narration") or "")).strip()
+        narration = re.sub(r"\s+", " ", str(raw.get("narration") or raw.get("voiceover") or "")).strip()
         if not narration:
             continue
         chapter = str(raw.get("chapter") or (f"第{idx + 1}幕" if detected_lang == "zh" else f"Part {idx + 1}")).strip()[:14]
@@ -265,6 +422,9 @@ def sanitize_storyboard(obj: Any, fallback_title: str = "Loka Analysis Report",
             "badge": badge,
             "narration": narration[:380],
         }
+        sub_alt = re.sub(r"\s+", " ", str(raw.get("subtitle_alt") or "")).strip()[:380]
+        if sub_alt:
+            sc["subtitle_alt"] = sub_alt
         photo_q = str(raw.get("photo_query") or "").strip()[:80]
         if photo_q:
             sc["photo_query"] = photo_q
@@ -371,24 +531,29 @@ def sanitize_storyboard(obj: Any, fallback_title: str = "Loka Analysis Report",
     mode = str(obj.get("mode") or "director").strip().lower()
     if mode not in ("director", "editorial"):
         mode = "director"
-    aspect = str(obj.get("aspect") or "16:9").strip()
-    if aspect not in ("16:9", "9:16"):
-        aspect = "16:9"
-    return {
+    final_aspect = _sanitize_aspect(aspect if aspect is not None else obj.get("aspect"))
+    raw_sub = sub_lang if sub_lang is not None else obj.get("sub_lang")
+    final_sub_lang = _sanitize_sub_lang(raw_sub) if raw_sub is not None else _sanitize_sub_lang(detected_lang if detected_lang in ("zh", "en") else "bi")
+    bonus_q = _sanitize_bonus_quotes(obj.get("bonus_quotes"))
+    out: Dict[str, Any] = {
         "title": str(obj.get("title") or fallback_title).strip()[:60],
         "brand": str(obj.get("brand") or "Loka World").strip()[:30],
         "slogan": str(obj.get("slogan") or (
             "在行动前先看清未来" if detected_lang == "zh" else "Simulation, not a prediction."
         )).strip()[:48],
         "lang": detected_lang,
+        "sub_lang": final_sub_lang,
         "tone": str(obj.get("tone") or "rational").strip()[:24],
         "theme": theme,
         "mode": mode,
-        "aspect": aspect,
+        "aspect": final_aspect,
         "target_duration_s": TARGET_DURATION_S,
         "estimated_duration_s": estimate_duration_s(scenes, detected_lang),
         "scenes": scenes,
     }
+    if bonus_q:
+        out["bonus_quotes"] = bonus_q
+    return out
 
 
 def _fallback_storyboard(
@@ -398,7 +563,14 @@ def _fallback_storyboard(
     *,
     exhibits: Optional[List[Dict[str, Any]]] = None,
     quotes: Optional[List[Dict[str, str]]] = None,
+    aspect: str = "16:9",
+    sub_lang: str = "bi",
+    bonus_quotes: Optional[List[Dict[str, str]]] = None,
 ) -> Dict[str, Any]:
+    aspect = _sanitize_aspect(aspect)
+    sub_lang = _sanitize_sub_lang(sub_lang)
+    clean_bonus = _sanitize_bonus_quotes(bonus_quotes)
+    merged_quotes = clean_bonus + list(quotes or [])
     sections = re.split(r"^##\s+", report_md, flags=re.M)[1:]
     bullets: List[str] = []
     for sec in sections[:5]:
@@ -414,7 +586,7 @@ def _fallback_storyboard(
         first_chart = normalize_exhibit_for_video(ex)
         if first_chart:
             break
-    first_q = (quotes or [None])[0]
+    first_q = (merged_quotes or [None])[0]
     theme = pick_default_theme(title, report_md)
 
     if lang == "zh":
@@ -425,12 +597,14 @@ def _fallback_storyboard(
                 "sub": b(1, b(0, title))[:56],
                 "chart": first_chart,
                 "narration": f"把模拟数据摊开来看：{b(1, b(0, title))}。图表把不同路径的真实差距清楚地摆在了台面上。",
+                **({"subtitle_alt": "Looking at the quantified simulation metrics across paths."} if sub_lang == "bi" else {}),
             }
             if first_chart
             else {
                 "chapter": "关键对比", "type": "icon_card", "badge": "模型模拟",
                 "icon": "coins", "title": "方案之间的真实差距", "sub": b(1, b(0, title))[:50], "keyword": "量化差距",
                 "narration": f"进一步拆开看：{b(1, b(0, title))}。把隐性成本算进去之后，差距会比表面上更清楚。",
+                **({"subtitle_alt": "Once hidden costs are included, the gap between paths becomes clear."} if sub_lang == "bi" else {}),
             }
         )
         ev_scene = {
@@ -441,12 +615,14 @@ def _fallback_storyboard(
             "quote": (first_q or {}).get("quote") or b(2, "真正改变结果的往往不是平均值，而是最坏情景下的现金流与现实阻力。"),
             "highlight": ((first_q or {}).get("quote") or b(2, "现实阻力"))[:14],
             "narration": f"在多轮推演与访谈里，参与者的真实反馈很直接：{(first_q or {}).get('quote') or b(2, '需要提前预留安全垫')}。",
+            **({"subtitle_alt": f"Direct quote from {(first_q or {}).get('speaker') or 'key participant'} inside the simulation."} if sub_lang == "bi" else {}),
         }
         scenes = [
             {"chapter": "核心问题", "type": "photo_split", "badge": "模型模拟",
              "kicker": "LOKA 深度推演", "headline": title[:26], "sub": b(0, "用多智能体模拟把每条路的真实账本摊开来看")[:60],
              "photo_query": "modern city skyline architecture", "align": "left",
-             "narration": f"面对{title}，靠直觉做决定往往容易忽略长期代价。我们用多智能体与多轮模拟，把每条路的真实账本摊开来看。"},
+             "narration": f"面对{title}，靠直觉做决定往往容易忽略长期代价。我们用多智能体与多轮模拟，把每条路的真实账本摊开来看。",
+             **({"subtitle_alt": f"Multi-agent simulation unpacking the real ledger behind {title[:48]}."} if sub_lang == "bi" else {})},
             chart_scene,
             ev_scene,
             {"chapter": "关键变量", "type": "prop_spotlight", "badge": "现实摩擦",
@@ -454,14 +630,17 @@ def _fallback_storyboard(
              "bullets": [b(0, "先看底线与现金流缓冲")[:30], b(2, "关注隐性成本与执行摩擦")[:30]],
              "prop_prompt": "minimalist brass balance scale and stacked coins",
              "photo_query": "business desk notebook strategy",
-             "narration": f"回到核心机制：{b(0, title)}。提前把关键变量和下行缓冲算清楚，比事后补救有效得多。"},
+             "narration": f"回到核心机制：{b(0, title)}。提前把关键变量和下行缓冲算清楚，比事后补救有效得多。",
+             **({"subtitle_alt": "Core levers: quantify downside buffers and execution friction early."} if sub_lang == "bi" else {})},
             {"chapter": "行动清单", "type": "quote", "badge": "行动建议",
              "line1": "做决定前先核实关键假设", "line2": "把不确定变成可验证的数字", "highlight": "可验证的数字",
-             "narration": f"所以在拍板之前，建议优先核实：{b(3, '最关键的金额、时间和外部承诺')}。把关键变量落到实处再行动。"},
+             "narration": f"所以在拍板之前，建议优先核实：{b(3, '最关键的金额、时间和外部承诺')}。把关键变量落到实处再行动。",
+             **({"subtitle_alt": "Verify key assumptions first and turn uncertainty into testable numbers."} if sub_lang == "bi" else {})},
             {"chapter": "结语", "type": "outro", "badge": "Loka World",
              "brand": "Loka World", "slogan": "在行动前先看清未来",
              "disclaimer": "本片模拟数据由模型推断，非现实统计；内容由AI辅助生成，不构成任何建议",
-             "narration": "世界从不奖励盲目冲动，只奖励清醒的判断力。这里是 Loka World，在行动前先看清未来。"},
+             "narration": "世界从不奖励盲目冲动，只奖励清醒的判断力。这里是 Loka World，在行动前先看清未来。",
+             **({"subtitle_alt": "Loka World — Simulation, not a prediction."} if sub_lang == "bi" else {})},
         ]
     else:
         chart_scene = (
@@ -471,12 +650,14 @@ def _fallback_storyboard(
                 "sub": b(1, b(0, title))[:64],
                 "chart": first_chart,
                 "narration": f"Looking directly at the simulation chart: {b(1, b(0, title))}. The gap becomes unmistakable once quantified.",
+                **({"subtitle_alt": "直接看模拟数据图表：不同路径的真实差距一目了然。"} if sub_lang == "bi" else {}),
             }
             if first_chart
             else {
                 "chapter": "Comparison", "type": "icon_card", "badge": "Simulation",
                 "icon": "coins", "title": "How the paths diverge", "sub": b(1, b(0, title))[:60], "keyword": "The Gap",
                 "narration": f"Looking closer at the numbers: {b(1, b(0, title))}. Once hidden costs are included, the gap becomes much clearer.",
+                **({"subtitle_alt": "把隐性成本算进去之后，不同方案的差距更加清晰。"} if sub_lang == "bi" else {}),
             }
         )
         ev_scene = {
@@ -487,12 +668,14 @@ def _fallback_storyboard(
             "quote": (first_q or {}).get("quote") or b(2, "What reverses decisions is rarely the median—it is the downside tail."),
             "highlight": ((first_q or {}).get("quote") or "downside tail")[:22],
             "narration": f"Inside the simulation transcript, one signal stood out: {(first_q or {}).get('quote') or b(2, 'build a real buffer before committing')}.",
+            **({"subtitle_alt": "多轮推演访谈中的真实一线声音。"} if sub_lang == "bi" else {}),
         }
         scenes = [
             {"chapter": "The Choice", "type": "photo_split", "badge": "Simulation",
              "kicker": "LOKA EXPLAINER", "headline": title[:38], "sub": b(0, "Testing every path before you commit")[:70],
              "photo_query": "modern city architecture aerial", "align": "left",
-             "narration": f"When facing {title}, intuition alone hides long-term trade-offs. We ran multi-agent simulations to see how each path actually plays out."},
+             "narration": f"When facing {title}, intuition alone hides long-term trade-offs. We ran multi-agent simulations to see how each path actually plays out.",
+             **({"subtitle_alt": "用多智能体模拟提前看清每条决策路径的真实权衡。"} if sub_lang == "bi" else {})},
             chart_scene,
             ev_scene,
             {"chapter": "Key Levers", "type": "prop_spotlight", "badge": "Mechanics",
@@ -500,16 +683,27 @@ def _fallback_storyboard(
              "bullets": [b(0, "Check downside buffer first")[:38], b(2, "Account for hidden friction")[:38]],
              "prop_prompt": "minimalist brass balance scale and coins",
              "photo_query": "editorial desk notebook analysis",
-             "narration": f"Start with the core mechanics: {b(0, title)}. Quantifying the leverage points upfront beats reacting late."},
+             "narration": f"Start with the core mechanics: {b(0, title)}. Quantifying the leverage points upfront beats reacting late.",
+             **({"subtitle_alt": "先算清核心杠杆与下行安全垫，远胜事后补救。"} if sub_lang == "bi" else {})},
             {"chapter": "Verify First", "type": "quote", "badge": "Next Steps",
              "line1": "Verify the key assumptions first", "line2": "Turn guesswork into real numbers", "highlight": "real numbers",
-             "narration": f"Before you commit, verify the highest-leverage assumptions: {b(3, 'confirm actual quotes, timelines, and commitments')}."},
+             "narration": f"Before you commit, verify the highest-leverage assumptions: {b(3, 'confirm actual quotes, timelines, and commitments')}.",
+             **({"subtitle_alt": "拍板前先核实最关键的假设，把猜测变成可验证数字。"} if sub_lang == "bi" else {})},
             {"chapter": "Closing", "type": "outro", "badge": "Loka World",
              "brand": "Loka World", "slogan": "Test every decision before you commit",
              "disclaimer": "Simulated outcomes are model-based estimates, not financial or legal advice.",
-             "narration": "Good decisions come from seeing the mechanics before you commit. This is Loka World."},
+             "narration": "Good decisions come from seeing the mechanics before you commit. This is Loka World.",
+             **({"subtitle_alt": "Loka World — 模拟推演，并非预测。"} if sub_lang == "bi" else {})},
         ]
-    return sanitize_storyboard({"title": title[:60], "theme": theme, "scenes": scenes}, title, lang, fallback_theme=theme)
+    sb = sanitize_storyboard(
+        {"title": title[:60], "theme": theme, "scenes": scenes, "aspect": aspect, "sub_lang": sub_lang, "bonus_quotes": clean_bonus},
+        title,
+        lang,
+        fallback_theme=theme,
+        aspect=aspect,
+        sub_lang=sub_lang,
+    )
+    return sb
 
 
 def generate_storyboard(
@@ -517,9 +711,20 @@ def generate_storyboard(
     complete_fn: Optional[CompleteFn] = None,
     *,
     project_dir: Optional[Path] = None,
+    aspect: str = "16:9",
+    sub_lang: str = "bi",
+    bonus_quotes: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
+    aspect = _sanitize_aspect(aspect)
+    sub_lang = _sanitize_sub_lang(sub_lang)
+    clean_bonus = _sanitize_bonus_quotes(bonus_quotes)
     core_md, exhibits, title = _clean_report_for_script(report_md)
-    lang = _detect_lang(core_md or title)
+    if sub_lang == "zh":
+        lang = "zh"
+    elif sub_lang == "en":
+        lang = "en"
+    else:
+        lang = _detect_lang(core_md or title)
     default_theme = pick_default_theme(title, core_md)
     norm_charts = [c for c in (normalize_exhibit_for_video(ex) for ex in exhibits) if c]
     quotes = extract_discussion_quotes(project_dir, limit=6) if project_dir else []
@@ -531,24 +736,38 @@ def generate_storyboard(
         except Exception:
             complete_fn = None
     if complete_fn is not None:
-        user = f"REPORT TITLE: {title}\n\nREPORT CONTENT:\n{core_md}"
+        user = f"REPORT TITLE: {title}\nASPECT: {aspect}\nSUBTITLE_MODE: {sub_lang}\n\nREPORT CONTENT:\n{core_md}"
         if norm_charts:
             user += "\n\nNORMALIZED CHART DATA (use directly in a `chart` scene):\n" + json.dumps(norm_charts[:3], ensure_ascii=False)
         elif exhibits:
             user += "\n\nCHART DATA:\n" + json.dumps(exhibits[:3], ensure_ascii=False)
+        if clean_bonus:
+            user += (
+                "\n\nUSER-SELECTED BONUS ROUNDTABLE QUOTES (MUST weave these sharpest quotes verbatim into the `evidence` scene or a dedicated bonus quote scene before `outro`):\n"
+                + json.dumps(clean_bonus, ensure_ascii=False)
+            )
         if quotes:
             user += "\n\nREAL SIMULATION QUOTES (use verbatim in an `evidence` scene):\n" + json.dumps(quotes[:5], ensure_ascii=False)
         try:
-            raw = complete_fn(_storyboard_sys(lang), user)
+            raw = complete_fn(_storyboard_sys(lang, sub_lang=sub_lang, aspect=aspect), user)
             m = _JSON_RE.search(raw or "")
             if m:
                 parsed = json.loads(m.group(0))
-                sb = sanitize_storyboard(parsed, title, lang, fallback_theme=default_theme)
+                parsed["aspect"] = aspect
+                parsed["sub_lang"] = sub_lang
+                if clean_bonus:
+                    parsed["bonus_quotes"] = clean_bonus
+                sb = sanitize_storyboard(parsed, title, lang, fallback_theme=default_theme, aspect=aspect, sub_lang=sub_lang)
                 if sb and len(sb["scenes"]) >= 3:
-                    return sb
+                    return _weave_bonus_quotes(sb, clean_bonus, lang, sub_lang)
         except Exception as e:
             logger.warning(f"report_video: storyboard LLM failed, using fallback: {e}")
-    return _fallback_storyboard(core_md, title, lang, exhibits=exhibits, quotes=quotes)
+    fb = _fallback_storyboard(
+        core_md, title, lang,
+        exhibits=exhibits, quotes=quotes,
+        aspect=aspect, sub_lang=sub_lang, bonus_quotes=clean_bonus,
+    )
+    return _weave_bonus_quotes(fb, clean_bonus, lang, sub_lang)
 
 
 def load_saved_script(project_dir: Path) -> Optional[Dict[str, Any]]:
@@ -573,12 +792,33 @@ def save_script(project_dir: Path, storyboard: Dict[str, Any]) -> Dict[str, Any]
     return clean
 
 
-def ensure_script(project_dir: Path, *, force: bool = False,
-                  complete_fn: Optional[CompleteFn] = None) -> Dict[str, Any]:
+def ensure_script(
+    project_dir: Path,
+    *,
+    force: bool = False,
+    complete_fn: Optional[CompleteFn] = None,
+    aspect: str = "16:9",
+    sub_lang: str = "bi",
+    bonus_quotes: Optional[List[Dict[str, Any]]] = None,
+) -> Dict[str, Any]:
+    req_aspect = _sanitize_aspect(aspect)
+    req_sub_lang = _sanitize_sub_lang(sub_lang)
+    clean_bonus = _sanitize_bonus_quotes(bonus_quotes)
+
     if not force:
         saved = load_saved_script(project_dir)
         if saved:
-            return saved
+            saved_aspect = _sanitize_aspect(saved.get("aspect"))
+            saved_sub = _sanitize_sub_lang(saved.get("sub_lang") or saved.get("lang") or "zh")
+            saved_bonus = _sanitize_bonus_quotes(saved.get("bonus_quotes"))
+            bonus_matches = (not clean_bonus) or (saved_bonus == clean_bonus)
+            if saved_sub == req_sub_lang and bonus_matches:
+                if saved_aspect == req_aspect:
+                    return saved
+                # Only aspect changed — update cleanly without extra LLM roundtrip
+                saved["aspect"] = req_aspect
+                return save_script(project_dir, saved)
+            # sub_lang or bonus_quotes changed — regenerate below
     report_path = project_dir / "05c_report.md"
     if not report_path.exists():
         raise FileNotFoundError("05c_report.md not found")
@@ -586,6 +826,9 @@ def ensure_script(project_dir: Path, *, force: bool = False,
         report_path.read_text(encoding="utf-8"),
         complete_fn=complete_fn,
         project_dir=project_dir,
+        aspect=req_aspect,
+        sub_lang=req_sub_lang,
+        bonus_quotes=clean_bonus,
     )
     return save_script(project_dir, sb)
 
@@ -616,12 +859,18 @@ def rewrite_storyboard(
     *,
     instruction: str = "",
     tone: str = "",
+    aspect: Optional[str] = None,
+    sub_lang: Optional[str] = None,
+    bonus_quotes: Optional[List[Dict[str, Any]]] = None,
     project_dir: Optional[Path] = None,
     complete_fn: Optional[CompleteFn] = None,
 ) -> Dict[str, Any]:
     """Rewrite an existing storyboard according to a tone preset and/or user instruction."""
     core_md, exhibits, title = _clean_report_for_script(report_md)
-    lang = storyboard.get("lang") or _detect_lang(core_md or title)
+    keep_aspect = _sanitize_aspect(aspect if aspect is not None else storyboard.get("aspect"))
+    keep_sub_lang = _sanitize_sub_lang(sub_lang if sub_lang is not None else (storyboard.get("sub_lang") or "bi"))
+    clean_bonus = _sanitize_bonus_quotes(bonus_quotes if bonus_quotes is not None else storyboard.get("bonus_quotes"))
+    lang = "zh" if keep_sub_lang == "zh" else ("en" if keep_sub_lang == "en" else (storyboard.get("lang") or _detect_lang(core_md or title)))
     keep_theme = storyboard.get("theme") or pick_default_theme(title, core_md)
     tone_key = str(tone or storyboard.get("tone") or "rational").strip().lower()
     if tone_key not in TONE_PROMPTS:
@@ -638,7 +887,7 @@ def rewrite_storyboard(
             complete_fn = None
 
     if complete_fn is not None:
-        sys_prompt = _storyboard_sys(lang) + (
+        sys_prompt = _storyboard_sys(lang, sub_lang=keep_sub_lang, aspect=keep_aspect) + (
             "\n\nRewrite rules:\n"
             "- Keep all numbers strictly grounded in the original report.\n"
             "- Apply the requested tone and user rewrite instruction across the narration and on-screen copy.\n"
@@ -655,6 +904,8 @@ def rewrite_storyboard(
         )
         if exhibits:
             user_prompt += "\n\nCHART DATA:\n" + json.dumps(exhibits[:3], ensure_ascii=False)
+        if clean_bonus:
+            user_prompt += "\n\nUSER-SELECTED BONUS QUOTES:\n" + json.dumps(clean_bonus, ensure_ascii=False)
         if quotes:
             user_prompt += "\n\nREAL SIMULATION QUOTES:\n" + json.dumps(quotes[:4], ensure_ascii=False)
         try:
@@ -664,14 +915,24 @@ def rewrite_storyboard(
                 parsed = json.loads(m.group(0))
                 parsed["tone"] = tone_key
                 parsed["theme"] = keep_theme
-                sb = sanitize_storyboard(parsed, title, lang, fallback_theme=keep_theme)
+                parsed["aspect"] = keep_aspect
+                parsed["sub_lang"] = keep_sub_lang
+                if clean_bonus:
+                    parsed["bonus_quotes"] = clean_bonus
+                sb = sanitize_storyboard(parsed, title, lang, fallback_theme=keep_theme, aspect=keep_aspect, sub_lang=keep_sub_lang)
                 if sb and len(sb["scenes"]) >= 3:
-                    return sb
+                    return _weave_bonus_quotes(sb, clean_bonus, lang, keep_sub_lang)
         except Exception as e:
             logger.warning(f"report_video: rewrite LLM failed, keeping previous storyboard: {e}")
 
-    fallback = sanitize_storyboard({**storyboard, "tone": tone_key, "theme": keep_theme}, title, lang, fallback_theme=keep_theme)
-    return fallback or _fallback_storyboard(core_md, title, lang, exhibits=exhibits, quotes=quotes)
+    fallback = sanitize_storyboard(
+        {**storyboard, "tone": tone_key, "theme": keep_theme, "aspect": keep_aspect, "sub_lang": keep_sub_lang, "bonus_quotes": clean_bonus},
+        title, lang, fallback_theme=keep_theme, aspect=keep_aspect, sub_lang=keep_sub_lang,
+    )
+    return _weave_bonus_quotes(
+        fallback or _fallback_storyboard(core_md, title, lang, exhibits=exhibits, quotes=quotes, aspect=keep_aspect, sub_lang=keep_sub_lang, bonus_quotes=clean_bonus),
+        clean_bonus, lang, keep_sub_lang,
+    )
 
 
 def rewrite_script(
@@ -679,6 +940,9 @@ def rewrite_script(
     *,
     instruction: str = "",
     tone: str = "",
+    aspect: Optional[str] = None,
+    sub_lang: Optional[str] = None,
+    bonus_quotes: Optional[List[Dict[str, Any]]] = None,
     storyboard: Optional[Dict[str, Any]] = None,
     complete_fn: Optional[CompleteFn] = None,
 ) -> Dict[str, Any]:
@@ -689,13 +953,21 @@ def rewrite_script(
     base = sanitize_storyboard(storyboard) if isinstance(storyboard, dict) else None
     if base is None:
         base = load_saved_script(project_dir) or generate_storyboard(
-            report_md, complete_fn=complete_fn, project_dir=project_dir,
+            report_md,
+            complete_fn=complete_fn,
+            project_dir=project_dir,
+            aspect=_sanitize_aspect(aspect),
+            sub_lang=_sanitize_sub_lang(sub_lang),
+            bonus_quotes=bonus_quotes,
         )
     rewritten = rewrite_storyboard(
         report_md,
         base,
         instruction=instruction,
         tone=tone,
+        aspect=aspect,
+        sub_lang=sub_lang,
+        bonus_quotes=bonus_quotes,
         project_dir=project_dir,
         complete_fn=complete_fn,
     )
@@ -759,14 +1031,23 @@ def _build_caption_chunks(text: str, cues: List[Dict[str, Any]], audio_dur: floa
 
 def synthesize_audio(storyboard: Dict[str, Any], work_dir: Path) -> Tuple[Path, float]:
     """Loka World 3.0 edge-tts synthesis: brisk pacing (+20% EN / +14% ZH), 0.16s scene gap, 1.10s outro hold."""
-    lang = storyboard.get("lang") or "zh"
-    voices = list(DEFAULT_VOICES.get(lang, DEFAULT_VOICES["en"]))
-    # 3.0 spec: crisp data-news pacing (+20% EN Andrew, +14% ZH)
-    rate = "+14%" if lang == "zh" else "+20%"
+    sub_lang = _sanitize_sub_lang(storyboard.get("sub_lang") or storyboard.get("lang") or "bi")
+    default_lang = storyboard.get("lang") or "zh"
+
+    def _scene_voice_lang(sc: Dict[str, Any]) -> str:
+        if sub_lang == "en":
+            return "en"
+        if sub_lang == "zh":
+            return "zh"
+        return _detect_scene_tts_lang(str(sc.get("narration") or ""), default=default_lang if default_lang in ("zh", "en") else "zh")
 
     async def _run_all():
         results = []
         for idx, sc in enumerate(storyboard["scenes"]):
+            sc_lang = _scene_voice_lang(sc)
+            voices = list(DEFAULT_VOICES.get(sc_lang, DEFAULT_VOICES["zh"]))
+            # 3.0 spec: crisp data-news pacing (+20% EN Andrew, +14% ZH)
+            rate = "+14%" if sc_lang == "zh" else "+20%"
             mp3 = work_dir / f"scene_{idx:02d}.mp3"
             cues: List[Dict[str, Any]] = []
             last_err = None
@@ -780,7 +1061,7 @@ def synthesize_audio(storyboard: Dict[str, Any], work_dir: Path) -> Tuple[Path, 
                     last_err = e
             if last_err is not None:
                 raise RuntimeError(f"edge-tts failed on scene {idx}: {last_err}")
-            results.append((mp3, cues))
+            results.append((mp3, cues, sc_lang))
         return results
 
     loop = asyncio.new_event_loop()
@@ -789,12 +1070,12 @@ def synthesize_audio(storyboard: Dict[str, Any], work_dir: Path) -> Tuple[Path, 
     finally:
         loop.close()
 
-    raw_durs = [_probe_duration(mp3) for mp3, _ in scene_files]
+    raw_durs = [_probe_duration(mp3) for mp3, _, _ in scene_files]
     n_scenes = max(1, len(raw_durs))
 
     padded_wavs: List[Path] = []
     t_cursor = 0.0
-    for idx, (sc, (mp3, cues), audio_dur) in enumerate(zip(storyboard["scenes"], scene_files, raw_durs)):
+    for idx, (sc, (mp3, cues, sc_lang), audio_dur) in enumerate(zip(storyboard["scenes"], scene_files, raw_durs)):
         is_last = idx == n_scenes - 1
         pad_s = OUTRO_HOLD_S if is_last else DEFAULT_SCENE_PAD_S
         scene_dur = round(max(2.2, audio_dur + pad_s), 3)
@@ -802,7 +1083,13 @@ def synthesize_audio(storyboard: Dict[str, Any], work_dir: Path) -> Tuple[Path, 
         sc["duration_s"] = scene_dur
         sc["end_s"] = round(t_cursor + scene_dur, 3)
         sc["audio_s"] = round(audio_dur, 3)
-        sc["captions"] = _build_caption_chunks(sc["narration"], cues, audio_dur, lang)
+        sc["captions"] = _build_caption_chunks(sc["narration"], cues, audio_dur, sc_lang)
+        alt_txt = str(sc.get("subtitle_alt") or "").strip()
+        if sub_lang == "bi" and alt_txt:
+            alt_lang = _detect_scene_tts_lang(alt_txt, default="en" if sc_lang == "zh" else "zh")
+            sc["captions_alt"] = _build_caption_chunks(alt_txt, [], audio_dur, alt_lang)
+        else:
+            sc.pop("captions_alt", None)
         t_cursor += scene_dur
 
         wav = work_dir / f"scene_{idx:02d}.wav"
@@ -998,8 +1285,8 @@ __CSS_VARS__
   .ps-grid {
     position: absolute;
     inset: -26px -56px -92px -56px;
-    width: 1280px;
-    height: 720px;
+    width: __W__px;
+    height: __H__px;
     display: grid;
     grid-template-columns: 1.08fr 0.92fr;
     gap: 0;
@@ -1568,6 +1855,10 @@ __CSS_VARS__
     bottom: 22px;
     z-index: 15;
     text-align: center;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
   }
   .caption-text {
     display: inline-block;
@@ -1582,10 +1873,52 @@ __CSS_VARS__
     letter-spacing: 0.02em;
   }
   .caption-text:empty { display: none; }
+  .caption-alt {
+    display: inline-block;
+    font-family: "Inter", "Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei", sans-serif;
+    font-size: 18px;
+    font-weight: 600;
+    line-height: 1.35;
+    color: rgba(248, 250, 252, 0.92);
+    background: var(--cap-bg);
+    padding: 3px 14px;
+    border-radius: 6px;
+    letter-spacing: 0.01em;
+  }
+  .caption-alt:empty { display: none; }
+
+  /* ── Portrait 9:16 (720x1280) responsive overrides ── */
+  .stage.is-vert {
+    padding: 88px 34px 210px 34px;
+  }
+  .stage.is-vert .ps-grid,
+  .stage.is-vert .ps-grid.is-right {
+    inset: -88px -34px -210px -34px;
+    grid-template-columns: 1fr;
+    grid-template-rows: 0.95fr 1.05fr;
+  }
+  .stage.is-vert .ps-copy {
+    padding: 34px 36px 210px 36px;
+  }
+  .stage.is-vert .ps-headline { font-size: 38px; }
+  .stage.is-vert .sp-grid,
+  .stage.is-vert .cmp-grid {
+    grid-template-columns: 1fr;
+    gap: 20px;
+  }
+  .stage.is-vert .stat-mega { font-size: 92px; }
+  .stage.is-vert .ev-card { padding: 28px 26px; }
+  .stage.is-vert .ev-quote { font-size: 26px; }
+  .stage.is-vert .quote-line { font-size: 38px; }
+  .stage.is-vert .icard { flex-direction: column; text-align: center; padding: 28px 24px; }
+  .stage.is-vert .src-badge { left: 28px; bottom: 196px; }
+  .stage.is-vert .caption-bar { left: 28px; right: 28px; bottom: 72px; }
+  .stage.is-vert .caption-text { font-size: 24px; }
+  .stage.is-vert .caption-alt { font-size: 17px; }
 </style>
 </head>
 <body>
-  <div class="stage">
+  <div class="stage __VERT_CLASS__">
     <div class="bg-photo-wrap" id="bgPhotoWrap">
       <img class="bg-photo-img" id="bgPhotoImg" alt="" />
       <div class="bg-photo-scrim"></div>
@@ -1605,7 +1938,10 @@ __CSS_VARS__
     </div>
     <div class="canvas" id="canvas"></div>
     <div class="src-badge" id="srcBadge"></div>
-    <div class="caption-bar"><span class="caption-text" id="caption"></span></div>
+    <div class="caption-bar">
+      <span class="caption-text" id="caption"></span>
+      <span class="caption-alt" id="captionAlt"></span>
+    </div>
   </div>
 <script>
 const DATA = __PAYLOAD_JSON__;
@@ -1617,6 +1953,7 @@ const chaptersEl = document.getElementById('chapters');
 const canvasEl = document.getElementById('canvas');
 const srcBadgeEl = document.getElementById('srcBadge');
 const captionEl = document.getElementById('caption');
+const captionAltEl = document.getElementById('captionAlt');
 const bgPhotoWrap = document.getElementById('bgPhotoWrap');
 const bgPhotoImg = document.getElementById('bgPhotoImg');
 let lastIdx = -1;
@@ -2027,6 +2364,24 @@ window.__seek = function(tSec) {
     capText = caps[caps.length - 1].text;
   }
   captionEl.textContent = capText;
+
+  if (captionAltEl) {
+    const altCaps = sc.captions_alt || [];
+    let altText = '';
+    for (let i = 0; i < altCaps.length; i++) {
+      if (localT >= altCaps[i].start && localT <= altCaps[i].end + 0.18) {
+        altText = altCaps[i].text;
+        break;
+      }
+    }
+    if (!altText && altCaps.length && localT <= (sc.audio_s || sc.duration_s)) {
+      altText = altCaps[altCaps.length - 1].text;
+    }
+    if (!altText && DATA.subLang === 'bi' && sc.subtitle_alt && localT <= (sc.audio_s || sc.duration_s)) {
+      altText = sc.subtitle_alt;
+    }
+    captionAltEl.textContent = altText;
+  }
 };
 window.__seek(0);
 </script>
@@ -2035,8 +2390,10 @@ window.__seek(0);
 
 
 def build_player_html(storyboard: Dict[str, Any], total_duration_s: float) -> str:
-    """1280x720 editorial magazine player with theme palette, charts, photos & 3D props."""
+    """Editorial magazine player supporting 16:9 (1280x720) & 9:16 (720x1280) with theme palette & bilingual subtitles."""
     pal = get_palette(storyboard.get("theme"))
+    vid_w, vid_h = get_video_dimensions(storyboard.get("aspect"))
+    is_vert = vid_h > vid_w
     is_light = pal.get("mode") == "light"
     css_vars = "\n".join([
         f"    --bg: {pal['bg']};",
@@ -2063,6 +2420,8 @@ def build_player_html(storyboard: Dict[str, Any], total_duration_s: float) -> st
         "brand": storyboard.get("brand") or "Loka World",
         "slogan": storyboard.get("slogan") or "",
         "lang": storyboard.get("lang") or "zh",
+        "subLang": _sanitize_sub_lang(storyboard.get("sub_lang") or "bi"),
+        "aspect": _sanitize_aspect(storyboard.get("aspect")),
         "theme": pal["id"],
         "chartColors": pal["chart_colors"],
         "totalDuration": total_duration_s,
@@ -2072,8 +2431,9 @@ def build_player_html(storyboard: Dict[str, Any], total_duration_s: float) -> st
     return (
         _PLAYER_HTML_TEMPLATE
         .replace("__LANG__", html.escape(storyboard.get("lang") or "zh"))
-        .replace("__W__", str(VIDEO_WIDTH))
-        .replace("__H__", str(VIDEO_HEIGHT))
+        .replace("__W__", str(vid_w))
+        .replace("__H__", str(vid_h))
+        .replace("__VERT_CLASS__", "is-vert" if is_vert else "")
         .replace("__CSS_VARS__", css_vars)
         .replace("__PAYLOAD_JSON__", payload_json)
     )
@@ -2093,6 +2453,7 @@ def render_video_mp4(html_path: Path, audio_wav: Path, total_duration_s: float,
         "ffmpeg", "-y", "-v", "error",
         "-f", "image2pipe", "-vcodec", "mjpeg", "-framerate", str(VIDEO_FPS), "-i", "-",
         "-i", str(audio_wav),
+        "-vf", f"scale={width}:{height}",
         "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
         "-c:a", "aac", "-b:a", "128k",
         "-shortest", "-movflags", "+faststart",
@@ -2135,15 +2496,27 @@ def render_video_mp4(html_path: Path, audio_wav: Path, total_duration_s: float,
 
 def generate_report_video(project_dir: Path, *, force: bool = False,
                           storyboard: Optional[Dict[str, Any]] = None,
+                          aspect: Optional[str] = None,
+                          sub_lang: Optional[str] = None,
+                          bonus_quotes: Optional[List[Dict[str, Any]]] = None,
                           complete_fn: Optional[CompleteFn] = None,
                           progress_cb: Optional[ProgressFn] = None) -> Dict[str, Any]:
     out_mp4 = project_dir / VIDEO_FILENAME
     meta_path = project_dir / META_FILENAME
-    if out_mp4.exists() and not force and storyboard is None and meta_path.exists():
+    req_aspect = _sanitize_aspect(aspect) if aspect is not None else None
+    req_sub_lang = _sanitize_sub_lang(sub_lang) if sub_lang is not None else None
+    clean_bonus = _sanitize_bonus_quotes(bonus_quotes) if bonus_quotes else None
+
+    if out_mp4.exists() and not force and storyboard is None and not clean_bonus and meta_path.exists():
         try:
             meta = json.loads(meta_path.read_text(encoding="utf-8"))
             if meta.get("status") == "done":
-                return meta
+                meta_aspect = _sanitize_aspect(meta.get("aspect"))
+                meta_sub = _sanitize_sub_lang(meta.get("sub_lang") or meta.get("lang") or "zh")
+                aspect_ok = req_aspect is None or meta_aspect == req_aspect
+                sub_ok = req_sub_lang is None or meta_sub == req_sub_lang
+                if aspect_ok and sub_ok:
+                    return meta
         except Exception:
             pass
 
@@ -2153,11 +2526,31 @@ def generate_report_video(project_dir: Path, *, force: bool = False,
 
     t0 = time.time()
     if storyboard is not None:
-        sb = save_script(project_dir, storyboard)
+        sb_in = dict(storyboard)
+        if req_aspect is not None:
+            sb_in["aspect"] = req_aspect
+        if req_sub_lang is not None:
+            sb_in["sub_lang"] = req_sub_lang
+        if clean_bonus:
+            sb_in["bonus_quotes"] = clean_bonus
+        sb = save_script(project_dir, sb_in)
+        if clean_bonus:
+            sb = _weave_bonus_quotes(sb, clean_bonus, sb.get("lang") or "zh", _sanitize_sub_lang(sb.get("sub_lang")))
+            sb = save_script(project_dir, sb)
     else:
         if progress_cb:
             progress_cb(8, "Preparing video script...")
-        sb = ensure_script(project_dir, force=False, complete_fn=complete_fn)
+        saved_existing = load_saved_script(project_dir)
+        eff_aspect = req_aspect or (saved_existing.get("aspect") if saved_existing else "16:9") or "16:9"
+        eff_sub_lang = req_sub_lang or (saved_existing.get("sub_lang") if saved_existing else "bi") or "bi"
+        sb = ensure_script(
+            project_dir,
+            force=False,
+            complete_fn=complete_fn,
+            aspect=eff_aspect,
+            sub_lang=eff_sub_lang,
+            bonus_quotes=clean_bonus,
+        )
 
     with tempfile.TemporaryDirectory(prefix="loka_vid_") as tmp:
         work = Path(tmp)
@@ -2210,8 +2603,11 @@ def generate_report_video(project_dir: Path, *, force: bool = False,
         "stage": "Ready",
         "title": sb["title"],
         "lang": sb.get("lang") or "zh",
+        "sub_lang": _sanitize_sub_lang(sb.get("sub_lang") or "bi"),
         "theme": sb.get("theme") or DEFAULT_THEME,
-        "aspect": sb.get("aspect") or "16:9",
+        "aspect": _sanitize_aspect(sb.get("aspect")),
+        "width": vid_w,
+        "height": vid_h,
         "engine": engine_used,
         "director_stats": director_stats,
         "bgm": True,
@@ -2262,32 +2658,75 @@ def get_video_status(project_id: str, project_dir: Path) -> Dict[str, Any]:
             "available": ok, **({"error": err} if not ok else {})}
 
 
-def start_video_job(project_id: str, project_dir: Path, *, force: bool = False,
-                    storyboard: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+def start_video_job(
+    project_id: str,
+    project_dir: Path,
+    *,
+    force: bool = False,
+    storyboard: Optional[Dict[str, Any]] = None,
+    aspect: Optional[str] = None,
+    sub_lang: Optional[str] = None,
+    bonus_quotes: Optional[List[Dict[str, Any]]] = None,
+) -> Dict[str, Any]:
     ok, err = check_dependencies()
     if not ok:
         return {"status": "error", "progress": 0, "stage": "Unavailable", "error": err}
 
+    req_aspect = _sanitize_aspect(aspect) if aspect is not None else None
+    req_sub_lang = _sanitize_sub_lang(sub_lang) if sub_lang is not None else None
+    clean_bonus = _sanitize_bonus_quotes(bonus_quotes) if bonus_quotes else None
+
     if storyboard is not None:
+        sb_in = dict(storyboard)
+        if req_aspect is not None:
+            sb_in["aspect"] = req_aspect
+        if req_sub_lang is not None:
+            sb_in["sub_lang"] = req_sub_lang
+        if clean_bonus:
+            sb_in["bonus_quotes"] = clean_bonus
         # Validate & persist user's edited script immediately before queueing
-        storyboard = save_script(project_dir, storyboard)
+        storyboard = save_script(project_dir, sb_in)
+        if clean_bonus:
+            storyboard = _weave_bonus_quotes(
+                storyboard, clean_bonus, storyboard.get("lang") or "zh", _sanitize_sub_lang(storyboard.get("sub_lang"))
+            )
+            storyboard = save_script(project_dir, storyboard)
         force = True
 
     if not force:
         cur = get_video_status(project_id, project_dir)
-        if cur.get("status") in ("queued", "running", "done"):
+        if cur.get("status") in ("queued", "running"):
             return cur
+        if cur.get("status") == "done":
+            cur_aspect = _sanitize_aspect(cur.get("aspect"))
+            cur_sub = _sanitize_sub_lang(cur.get("sub_lang") or cur.get("lang") or "zh")
+            aspect_mismatch = req_aspect is not None and cur_aspect != req_aspect
+            sub_mismatch = req_sub_lang is not None and cur_sub != req_sub_lang
+            if aspect_mismatch or sub_mismatch or clean_bonus:
+                force = True
+            else:
+                return cur
 
     with _JOBS_LOCK:
         cur = _JOBS.get(project_id)
         if cur and cur.get("status") in ("queued", "running"):
             return dict(cur)
-        state = {"status": "queued", "progress": 3, "stage": "Queued for rendering..."}
+        state = {
+            "status": "queued",
+            "progress": 3,
+            "stage": "Queued for rendering...",
+            **({"aspect": req_aspect} if req_aspect else {}),
+            **({"sub_lang": req_sub_lang} if req_sub_lang else {}),
+        }
         _JOBS[project_id] = state
 
     def _update(pct: int, stage: str, status: str = "running", extra: Optional[Dict[str, Any]] = None):
         with _JOBS_LOCK:
             d = {"status": status, "progress": pct, "stage": stage}
+            if req_aspect:
+                d["aspect"] = req_aspect
+            if req_sub_lang:
+                d["sub_lang"] = req_sub_lang
             if extra:
                 d.update(extra)
             _JOBS[project_id] = d
@@ -2300,6 +2739,9 @@ def start_video_job(project_id: str, project_dir: Path, *, force: bool = False,
                     project_dir,
                     force=force,
                     storyboard=storyboard,
+                    aspect=req_aspect,
+                    sub_lang=req_sub_lang,
+                    bonus_quotes=clean_bonus,
                     progress_cb=lambda pct, st: _update(pct, st),
                 )
                 _update(100, "Ready", status="done", extra=meta)

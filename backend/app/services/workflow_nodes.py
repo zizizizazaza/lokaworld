@@ -200,6 +200,13 @@ class NodeContext:
     sim_kind: str = "economic"
     personal_profile: Optional[Dict[str, Any]] = None
 
+    # Loka World 2.0 pure-Python runs (dag.sim_kind == "v2").
+    scope: Optional[str] = None
+    slots: Optional[Dict[str, Any]] = None
+    seed_label: Optional[str] = None
+    video_ratio: Optional[str] = None
+    sub_lang: Optional[str] = None
+
     # Per-node id used by emit_event when the handler doesn't pass one;
     # set by dispatch_node before invoking each handler.
     _current_node_id: Optional[str] = None
@@ -3367,6 +3374,205 @@ def handle_decision_report(ctx: NodeContext, node: WorkflowNode) -> None:
     ctx.emit(node.id, 100, "Report ready")
 
 
+# ─────────────────────────────────────────── Loka World 2.0 (sim_kind="v2") ──
+
+
+def _v2_artifact(ctx: NodeContext, key: str, filename: str) -> Dict[str, Any]:
+    if key in ctx.artifacts and ctx.artifacts[key] is not None:
+        return ctx.artifacts[key]
+    p = ctx.run_dir / filename
+    if p.exists():
+        val = json.loads(p.read_text(encoding="utf-8"))
+        ctx.artifacts[key] = val
+        return val
+    raise RuntimeError(f"{key} missing — expected {filename} from upstream V2 node")
+
+
+def handle_v2_world_setup(ctx: NodeContext, node: WorkflowNode) -> None:
+    """Stage 1 of sim_kind='v2': Build structured world_spec + mint project_id."""
+    import uuid as _uuid
+    from . import v2_engine
+
+    ctx.emit(node.id, 10, "Building V2 causal world model...")
+    ctx.check_cancel()
+
+    world_spec = v2_engine.build_v2_world(
+        question=ctx.requirement,
+        scope=ctx.scope or "world",
+        slots=ctx.slots or {},
+        seed_label=ctx.seed_label or "",
+        doc_text=ctx.doc_text,
+        topic_analysis=getattr(ctx, "topic_analysis", None),
+        economic_models=ctx.economic_models,
+        agent_count=ctx.agent_count,
+        max_rounds=ctx.max_rounds,
+        time_horizon=ctx.time_horizon or "12w",
+    )
+    ctx.save("00_world.json", world_spec)
+    ctx.artifacts["v2_world"] = world_spec
+
+    if not ctx.project_id:
+        try:
+            from ..models.project import ProjectManager
+            _proj = ProjectManager.create_project(name=(ctx.requirement or "Loka V2")[:60])
+            _proj.simulation_requirement = ctx.requirement or ""
+            _txt = "\n".join(filter(None, [ctx.requirement or "", world_spec.get("summary_zh", "")]))
+            _proj.total_text_length = len(_txt)
+            ProjectManager.save_project(_proj)
+            ProjectManager.save_extracted_text(_proj.project_id, _txt or "v2")
+            ctx.project_id = _proj.project_id
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"{node.id} ProjectManager create skipped, minting local id: {e}")
+            ctx.project_id = f"proj_v2_{_uuid.uuid4().hex[:10]}"
+
+    ctx.emit_event("world_built", {
+        "summary": world_spec.get("summary_zh", ""),
+        "summary_en": world_spec.get("summary_en", ""),
+        "scope": world_spec.get("scope", "world"),
+        "category": world_spec.get("category", "world"),
+        "due_date": world_spec.get("due_date", ""),
+        "insts": world_spec.get("insts", []),
+        "cohorts": world_spec.get("cohorts", []),
+        "plans": world_spec.get("plans", []),
+        "nodes": world_spec.get("nodes", []),
+    })
+    ctx.emit(
+        node.id, 100,
+        f"World ready · {len(world_spec.get('insts') or [])} institutions, "
+        f"{len(world_spec.get('cohorts') or [])} cohorts",
+    )
+
+
+def handle_v2_quant_models(ctx: NodeContext, node: WorkflowNode) -> None:
+    """Stage 2 of sim_kind='v2': Run real pure-Python IO / CGE / MC solvers + 5-level grid."""
+    from . import v2_engine
+
+    world_spec = _v2_artifact(ctx, "v2_world", "00_world.json")
+    ctx.emit(node.id, 15, "Running quantitative economic solvers...")
+    ctx.check_cancel()
+
+    quant_result = v2_engine.run_v2_quant_stage(
+        world_spec=world_spec,
+        economic_models=ctx.economic_models,
+        max_rounds=ctx.max_rounds,
+    )
+    ctx.save("04b_econ_quant.json", quant_result)
+    ctx.artifacts["v2_quant"] = quant_result
+
+    models_str = " + ".join(m.upper() for m in (quant_result.get("models_used") or []))
+    ctx.emit_event("quant_ready", {
+        "models_used": quant_result.get("models_used", []),
+        "headline_formatted": quant_result.get("headline_formatted", ""),
+        "headline_num": quant_result.get("headline_num", 0.0),
+        "tone": quant_result.get("tone", "neg"),
+        "sensitivity_grid": quant_result.get("sensitivity_grid", []),
+        "round_trajectory": quant_result.get("round_trajectory", []),
+    })
+    ctx.emit(
+        node.id, 100,
+        f"Quant models solved ({models_str}) · Equilibrium {quant_result.get('headline_formatted')}",
+    )
+
+
+def handle_v2_agent_sim(ctx: NodeContext, node: WorkflowNode) -> None:
+    """Stage 3 of sim_kind='v2': Pure-Python multi-round bilingual agent simulation."""
+    from . import v2_engine
+
+    world_spec = _v2_artifact(ctx, "v2_world", "00_world.json")
+    quant_result = _v2_artifact(ctx, "v2_quant", "04b_econ_quant.json")
+
+    def _emit_cb(event_type: str, data: Dict[str, Any]) -> None:
+        if event_type == "progress":
+            ctx.emit(node.id, int(data.get("pct") or 10), str(data.get("message") or ""))
+        elif event_type == "round_progress":
+            ctx.emit(node.id, int(data.get("pct") or 50), str(data.get("message") or ""))
+            ctx.emit_event("round_progress", data)
+        else:
+            ctx.emit_event(event_type, data)
+
+    trajectory = v2_engine.run_v2_agent_simulation(
+        run_dir=ctx.run_dir,
+        question=ctx.requirement,
+        scope=ctx.scope or world_spec.get("scope") or "world",
+        world_spec=world_spec,
+        quant_result=quant_result,
+        agent_count=ctx.agent_count,
+        max_rounds=ctx.max_rounds,
+        emit_cb=_emit_cb,
+        cancel_check=ctx.check_cancel,
+    )
+    ctx.artifacts["v2_trajectory"] = trajectory
+    ctx.emit_event("agents_done", {
+        "agent_count": trajectory.get("agent_count", ctx.agent_count),
+        "rounds": trajectory.get("rounds", ctx.max_rounds),
+        "total_actions": trajectory.get("total_actions", 0),
+        "overall_sentiment": trajectory.get("overall_sentiment", [33, 34, 33]),
+    })
+    ctx.emit(
+        node.id, 100,
+        f"Simulation complete · {trajectory.get('agent_count', ctx.agent_count)} agents, "
+        f"{trajectory.get('total_actions', 0)} exchanges",
+    )
+
+
+def handle_v2_verdict_report(ctx: NodeContext, node: WorkflowNode) -> None:
+    """Stage 4 of sim_kind='v2': Generate bilingual V2 verdict (05f_verdict.json),
+    6-section markdown report (05c_report.md), 05b_report.json, and optional PDF."""
+    from . import verdict_extractor
+
+    world_spec = _v2_artifact(ctx, "v2_world", "00_world.json")
+    quant_result = _v2_artifact(ctx, "v2_quant", "04b_econ_quant.json")
+    trajectory = _v2_artifact(ctx, "v2_trajectory", "04c_v2_trajectory.json")
+    actions = verdict_extractor._load_actions_from_dir(ctx.run_dir)
+
+    ctx.emit(node.id, 15, "Synthesizing bilingual 6-section report & verdict...")
+    ctx.check_cancel()
+
+    project_id = ctx.project_id or ctx.run_dir.name
+    verdict = verdict_extractor.generate_v2_verdict_llm(
+        project_dir=ctx.run_dir,
+        project_id=project_id,
+        world_spec=world_spec,
+        quant_result=quant_result,
+        trajectory=trajectory,
+        actions=actions,
+        slots=ctx.slots or {},
+        scope=ctx.scope or world_spec.get("scope") or "world",
+    )
+    ctx.artifacts["v2_verdict"] = verdict
+    ctx.emit(node.id, 75, "Rendering structured Markdown & PDF...")
+
+    md = verdict_extractor.render_v2_report_markdown(verdict, lang="zh")
+    (ctx.run_dir / "05c_report.md").write_text(md, encoding="utf-8")
+    ctx.save("05b_report.json", {
+        "outline": {
+            "title": verdict.get("title", ""),
+            "summary": verdict.get("insight", ""),
+        },
+        "markdown_content": md,
+        "sim_kind": "v2",
+        "version": 2,
+        "models_used": verdict.get("models_used", []),
+        "video_ratio": ctx.video_ratio or "16:9",
+        "sub_lang": ctx.sub_lang or "bi",
+    })
+    ctx.report_markdown = md
+
+    try:
+        from .report_pdf import ensure_report_pdf
+        ensure_report_pdf(ctx.run_dir)
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"{node.id} report pdf pre-generation skipped: {e}")
+
+    ctx.emit_event("report_ready", {
+        "title": verdict.get("title", ""),
+        "summary": verdict.get("insight", ""),
+        "stat": verdict.get("stat", ""),
+        "version": 2,
+    })
+    ctx.emit(node.id, 100, "Bilingual V2 verdict & report ready")
+
+
 HANDLERS: Dict[str, Callable[[NodeContext, WorkflowNode], None]] = {
     "world_building":         handle_world_building,
     "stakeholder_expansion":  handle_stakeholder_expansion,
@@ -3382,6 +3588,10 @@ HANDLERS: Dict[str, Callable[[NodeContext, WorkflowNode], None]] = {
     "life_agents":            handle_life_agents,
     "decision_engine":        handle_decision_engine,
     "decision_report":        handle_decision_report,
+    "v2_world_setup":         handle_v2_world_setup,
+    "v2_quant_models":        handle_v2_quant_models,
+    "v2_agent_sim":           handle_v2_agent_sim,
+    "v2_verdict_report":      handle_v2_verdict_report,
 }
 
 

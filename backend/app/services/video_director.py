@@ -137,7 +137,35 @@ _LAYOUT_ROTATION = [
 ]
 
 
-def _pick_scene_layout(idx: int, sc: Dict[str, Any]) -> Tuple[str, str]:
+_VERT_LAYOUT_ARCHETYPES: Dict[str, str] = {
+    "center_monolith": (
+        "VERTICAL CENTERED MONOLITH (`.s1` & `.s3` MUST be `display:flex; flex-direction:column; align-items:center; justify-content:center; text-align:center;` "
+        "on the 720x1280 portrait canvas with a giant centered headline/number framed by thin horizontal accent rules above/below)."
+    ),
+    "split_50_50": (
+        "TOP/BOTTOM 50/50 DUAL-COLOR SPLIT SCREEN (`.s1` or `.s2` MUST be `display:grid; grid-template-rows:1fr 1fr;` filling the full 720x1280 canvas with TWO "
+        "contrasting solid-color halves stacked vertically — dark top half vs bright accent bottom half — comparing two numbers, options, or before/after)."
+    ),
+    "visual_left_copy_right": (
+        "VISUAL TOP / COPY BOTTOM (Portrait editorial split: place the animated SVG chart, dot matrix, photo frame, or 2.5D prop in the TOP 48% of the canvas, "
+        "and stack the bold headline + concise takeaway cleanly in the BOTTOM 42% above the subtitle safe zone)."
+    ),
+    "bento_grid": (
+        "PORTRAIT BENTO STACK (`display:grid; grid-template-columns:1fr 1fr; grid-template-rows:auto 1fr; gap:16px;` inside safe padding — "
+        "1 full-width hero metric card spanning 2 columns on top + 2 crisp insight/stat cards side-by-side below, popping in sequentially)."
+    ),
+    "top_banner_bottom_stage": (
+        "TOP HEADLINE BANNER + TALL DATA STAGE (Compact kicker + headline across the top 22%, and dedicate the middle 58% full-width "
+        "to a crisp animated SVG bar/line chart or multi-row comparison card — centered horizontally)."
+    ),
+    "editorial_card_center": (
+        "CENTERED FLOATING EDITORIAL CLIPPING (A high-contrast paper/dark card max-width 636px centered dead-middle on a contrasting backdrop, "
+        "slightly rotated `-1.2deg` with crisp drop-shadow, animated highlighter sweep `scaleX(0->1)`, and an angled corner stamp)."
+    ),
+}
+
+
+def _pick_scene_layout(idx: int, sc: Dict[str, Any], *, is_vert: bool = False) -> Tuple[str, str]:
     """Deterministically assign a diverse layout archetype for scene `idx`."""
     stype = str(sc.get("type") or "").lower()
     if stype == "outro":
@@ -154,7 +182,8 @@ def _pick_scene_layout(idx: int, sc: Dict[str, Any]) -> Tuple[str, str]:
         key = "bento_grid" if idx % 2 == 1 else "center_monolith"
     else:
         key = _LAYOUT_ROTATION[idx % len(_LAYOUT_ROTATION)]
-    return key, LAYOUT_ARCHETYPES[key]
+    table = _VERT_LAYOUT_ARCHETYPES if is_vert else LAYOUT_ARCHETYPES
+    return key, table[key]
 
 
 # ────────────────────────────────────────── Per-Scene Director Prompt ──
@@ -238,11 +267,19 @@ def _extract_code_blocks(raw: str, idx: int = 0) -> Tuple[str, str, str]:
     return css_c, html_c, js_c
 
 
-def _builtin_kinetic_scene(idx: int, sc: Dict[str, Any], shot_pairs: List[Tuple[str, str, str]]) -> Tuple[str, str, str]:
+def _builtin_kinetic_scene(
+    idx: int,
+    sc: Dict[str, Any],
+    shot_pairs: List[Tuple[str, str, str]],
+    *,
+    width: int = VIDEO_WIDTH,
+    height: int = VIDEO_HEIGHT,
+) -> Tuple[str, str, str]:
     """
     High-energy huashu-motion style kinetic fallback for a single scene if its
     LLM generation fails QA — ensures zero boring slides even on partial fallback.
     """
+    is_vert = height > width
     p0 = shot_pairs[idx % len(shot_pairs)]
     p1 = shot_pairs[(idx + 1) % len(shot_pairs)]
     chapter = html.escape(str(sc.get("chapter") or f"0{idx + 1}"))
@@ -254,13 +291,27 @@ def _builtin_kinetic_scene(idx: int, sc: Dict[str, Any], shot_pairs: List[Tuple[
     )[:72])
     narr = html.escape(str(sc.get("narration") or "")[:90])
 
-    head_px = 104 if len(headline) <= 6 else (80 if len(headline) <= 12 else 62)
+    if is_vert:
+        head_px = 74 if len(headline) <= 6 else (58 if len(headline) <= 12 else 46)
+        sub_head_px = 46
+        sub_px = 24
+        narr_px = 21
+        pad_css = "116px 44px 250px 44px"
+        max_w = "632px"
+    else:
+        head_px = 104 if len(headline) <= 6 else (80 if len(headline) <= 12 else 62)
+        sub_head_px = 64
+        sub_px = 30
+        narr_px = 24
+        pad_css = "70px 88px 150px 88px"
+        max_w = "980px"
+
     css = f"""
-#sc-{idx} .bk-a {{ position:absolute; inset:0; background:{p0[0]}; color:{p0[1]}; display:flex; flex-direction:column; justify-content:center; padding:70px 88px 136px 88px; }}
-#sc-{idx} .bk-b {{ position:absolute; inset:0; background:{p1[0]}; color:{p1[1]}; display:flex; flex-direction:column; justify-content:center; padding:70px 88px 136px 88px; clip-path:inset(0 100% 0 0); }}
+#sc-{idx} .bk-a {{ position:absolute; inset:0; background:{p0[0]}; color:{p0[1]}; display:flex; flex-direction:column; justify-content:center; padding:{pad_css}; }}
+#sc-{idx} .bk-b {{ position:absolute; inset:0; background:{p1[0]}; color:{p1[1]}; display:flex; flex-direction:column; justify-content:center; padding:{pad_css}; clip-path:inset(0 100% 0 0); }}
 #sc-{idx} .bk-tag {{ font-size:18px; font-weight:800; letter-spacing:0.14em; color:{p0[2]}; margin-bottom:18px; text-transform:uppercase; }}
 #sc-{idx} .bk-big {{ font-size:{head_px}px; font-weight:900; line-height:1.12; letter-spacing:-0.02em; text-wrap:balance; }}
-#sc-{idx} .bk-sub {{ font-size:30px; font-weight:700; line-height:1.45; max-width:980px; margin-top:22px; opacity:0.9; text-wrap:balance; }}
+#sc-{idx} .bk-sub {{ font-size:{sub_px}px; font-weight:700; line-height:1.45; max-width:{max_w}; margin-top:22px; opacity:0.9; text-wrap:balance; }}
 #sc-{idx} .bk-bar {{ width:110px; height:8px; background:{p1[2]}; margin-bottom:24px; }}
 """
     html_s = f"""
@@ -270,8 +321,8 @@ def _builtin_kinetic_scene(idx: int, sc: Dict[str, Any], shot_pairs: List[Tuple[
 </div>
 <div class="shot bk-b">
   <div class="bk-bar"></div>
-  <div class="bk-big" style="font-size:64px">{sub or headline}</div>
-  <div class="bk-sub" style="font-size:24px;opacity:0.78">{narr}</div>
+  <div class="bk-big" style="font-size:{sub_head_px}px">{sub or headline}</div>
+  <div class="bk-sub" style="font-size:{narr_px}px;opacity:0.78">{narr}</div>
 </div>
 """
     js = f"""
@@ -396,7 +447,7 @@ __CSS_VARS__
     left: 0;
     right: 0;
     z-index: 22;
-    padding: 12px 24px 0 24px;
+    padding: __NAV_PAD__;
     pointer-events: none;
   }
   .d-seg-rail {
@@ -427,9 +478,9 @@ __CSS_VARS__
   }
   .d-seg-lbl {
     font-family: "SFMono-Regular", "Inter", "Noto Sans CJK SC", monospace;
-    font-size: 10.5px;
+    font-size: __SEG_FONT__px;
     font-weight: 700;
-    letter-spacing: 0.12em;
+    letter-spacing: 0.10em;
     text-transform: uppercase;
     color: rgba(255, 255, 255, 0.44);
     text-shadow: 0 1px 4px rgba(0, 0, 0, 0.85);
@@ -487,17 +538,20 @@ __CSS_VARS__
     z-index: 25;
     text-align: center;
     pointer-events: none;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+  }
+  .d-caption-text {
     display: -webkit-box;
     -webkit-line-clamp: 2;
     -webkit-box-orient: vertical;
     overflow: hidden;
-  }
-  .d-caption-text {
-    display: inline;
     font-family: "Georgia", "Noto Serif CJK SC", "PingFang SC", "Microsoft YaHei", serif;
     font-size: __CAP_SIZE__px;
     font-weight: 800;
-    line-height: 1.42;
+    line-height: 1.38;
     color: #FFFFFF;
     text-shadow:
       0 2px 14px rgba(0, 0, 0, 0.94),
@@ -509,6 +563,23 @@ __CSS_VARS__
     color: var(--accent);
   }
   .d-caption-text:empty { display: none; }
+  .d-caption-alt {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    font-family: "Inter", "Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei", sans-serif;
+    font-size: __CAP_ALT_SIZE__px;
+    font-weight: 600;
+    line-height: 1.35;
+    color: rgba(241, 245, 249, 0.88);
+    text-shadow:
+      0 2px 12px rgba(0, 0, 0, 0.96),
+      0 1px 3px rgba(0, 0, 0, 0.96);
+    letter-spacing: 0.01em;
+    max-width: 96%;
+  }
+  .d-caption-alt:empty { display: none; }
 </style>
 <style id="director-css">
 __DIRECTOR_CSS__
@@ -533,7 +604,10 @@ __DIRECTOR_HTML__
     <div class="d-vignette"></div>
     <div class="d-grain"></div>
     <div class="d-caption-scrim"></div>
-    <div class="d-caption-bar"><span class="d-caption-text" id="dCaption"></span></div>
+    <div class="d-caption-bar">
+      <div class="d-caption-text" id="dCaption"></div>
+      <div class="d-caption-alt" id="dCaptionAlt"></div>
+    </div>
   </div>
 <script>
 __GSAP_JS__
@@ -545,6 +619,7 @@ const dSegRail = document.getElementById('dSegRail');
 const dBrand = document.getElementById('dBrand');
 const dBrandSub = document.getElementById('dBrandSub');
 const dCaption = document.getElementById('dCaption');
+const dCaptionAlt = document.getElementById('dCaptionAlt');
 const dGlow = document.getElementById('dGlow');
 
 dBrand.textContent = DATA.brand || 'Loka World';
@@ -714,6 +789,37 @@ window.__seek = function(tSec) {
     dCaption.innerHTML = '';
     dCaption.style.opacity = '0';
   }
+
+  if (dCaptionAlt) {
+    const altCaps = sc.captions_alt || [];
+    let altObj = null;
+    for (let i = 0; i < altCaps.length; i++) {
+      if (localT >= altCaps[i].start && localT <= altCaps[i].end + 0.18) {
+        altObj = altCaps[i];
+        break;
+      }
+    }
+    if (!altObj && altCaps.length && localT <= (sc.audio_s || sc.duration_s || 999)) {
+      altObj = altCaps[altCaps.length - 1];
+    }
+    const altText = altObj ? (altObj.text || '') : (DATA.subLang === 'bi' && sc.subtitle_alt && localT <= (sc.audio_s || sc.duration_s || 999) ? sc.subtitle_alt : '');
+    if (altText) {
+      let altAlpha = 1;
+      if (altObj) {
+        const aStart = altObj.start || 0;
+        const aEnd = altObj.end || (aStart + 0.5);
+        const aElapsed = localT - aStart;
+        const aIn = Math.min(1, Math.max(0, aElapsed / 0.16));
+        const aOut = localT > aEnd ? Math.max(0, 1 - (localT - aEnd) / 0.18) : 1;
+        altAlpha = aIn * aOut;
+      }
+      dCaptionAlt.textContent = altText;
+      dCaptionAlt.style.opacity = String(Math.max(0, Math.min(1, altAlpha)).toFixed(3));
+    } else {
+      dCaptionAlt.textContent = '';
+      dCaptionAlt.style.opacity = '0';
+    }
+  }
 };
 
 window.__extractAudioCues = function() {
@@ -817,10 +923,15 @@ def assemble_director_html(
     pal = get_palette(storyboard.get("theme"))
     width, height = get_video_dimensions(storyboard.get("aspect"))
     is_vert = height > width
-    cap_bottom = 155 if is_vert else 54
-    cap_side = 36 if is_vert else 96
-    cap_size = 28 if is_vert else 24
-    cap_scrim_h = 270 if is_vert else 156
+    sub_lang = str(storyboard.get("sub_lang") or "bi").strip().lower()
+    is_bi = sub_lang == "bi"
+    nav_pad = "14px 18px 0 18px" if is_vert else "12px 24px 0 24px"
+    seg_font = "9.5" if is_vert else "10.5"
+    cap_bottom = (132 if is_bi else 155) if is_vert else (38 if is_bi else 54)
+    cap_side = 32 if is_vert else 88
+    cap_size = (26 if is_bi else 28) if is_vert else (22 if is_bi else 24)
+    cap_alt_size = 19 if is_vert else 17
+    cap_scrim_h = (310 if is_bi else 270) if is_vert else (186 if is_bi else 156)
     chart_vars = [f"    --chart-{i}: {c};" for i, c in enumerate(pal["chart_colors"])]
     css_vars = "\n".join([
         f"    --bg: {pal['bg']};",
@@ -887,6 +998,7 @@ def assemble_director_html(
         "brandSub": brand_sub,
         "slogan": storyboard.get("slogan") or "",
         "lang": lang,
+        "subLang": sub_lang,
         "theme": pal["id"],
         "aspect": storyboard.get("aspect") or "16:9",
         "chartColors": pal["chart_colors"],
@@ -907,9 +1019,12 @@ def assemble_director_html(
         .replace("__LANG__", html.escape(lang))
         .replace("__W__", str(width))
         .replace("__H__", str(height))
+        .replace("__NAV_PAD__", nav_pad)
+        .replace("__SEG_FONT__", seg_font)
         .replace("__CAP_BOTTOM__", str(cap_bottom))
         .replace("__CAP_SIDE__", str(cap_side))
         .replace("__CAP_SIZE__", str(cap_size))
+        .replace("__CAP_ALT_SIZE__", str(cap_alt_size))
         .replace("__CAP_SCRIM_H__", str(cap_scrim_h))
         .replace("__CSS_VARS__", css_vars)
         .replace("__DIRECTOR_CSS__", all_css.replace("</style>", ""))
@@ -1144,7 +1259,7 @@ def _generate_one_scene(
     if sc.get("_snapshot_label"):
         compact["snapshot_label"] = sc["_snapshot_label"]
     compact["has_concept"] = bool(sc.get("_concept_uri"))
-    layout_key, layout_spec = _pick_scene_layout(idx, sc)
+    layout_key, layout_spec = _pick_scene_layout(idx, sc, is_vert=(height > width))
 
     user_prompt = (
         f"FILM TITLE: {title}\n"
@@ -1225,7 +1340,7 @@ def generate_director_html(
                 parts[i] = res
             else:
                 gen_errors[i] = err or "generation failed"
-                parts[i] = _builtin_kinetic_scene(i, scenes[i], shot_pairs)
+                parts[i] = _builtin_kinetic_scene(i, scenes[i], shot_pairs, width=width, height=height)
 
     # Step 2: Single-session Playwright QA across all generated scenes + extract GSAP audio cues
     audio_cues: List[Dict[str, Any]] = []
@@ -1262,10 +1377,10 @@ def generate_director_html(
         if err:
             stats["fallbacks"] += 1
             stats["errors"].append(f"sc-{i}: {err[:100]}")
-            final_parts.append(_builtin_kinetic_scene(i, scenes[i], shot_pairs))
+            final_parts.append(_builtin_kinetic_scene(i, scenes[i], shot_pairs, width=width, height=height))
         else:
             stats["passed"] += 1
-            final_parts.append(parts[i] or _builtin_kinetic_scene(i, scenes[i], shot_pairs))
+            final_parts.append(parts[i] or _builtin_kinetic_scene(i, scenes[i], shot_pairs, width=width, height=height))
 
     if stats["passed"] == 0:
         logger.warning(f"video_director: 0/{len(scenes)} bespoke scenes passed QA: {stats['errors']}")

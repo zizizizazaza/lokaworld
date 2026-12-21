@@ -1,0 +1,3870 @@
+// studio_v2.js — Loka World 2.0 3-Scope + 5-Tab Frontend Module
+// Screen 1: 3-Scope (个人 / 项目 A/B/C/D / 世界) Mad-Libs Composer + Real File/URL Extraction
+//           + Recommended Topics + Real Public Plaza & Live Activity Ticker
+// Screen 2: AI Topic-Scoped Sandbox (Institutions & Cohorts) + Pure-Python V2 Simulation Controls
+// Screen 3: 5 Tabs — 帖子推文 (Verdict Poster + X Thread / Xiaohongshu / LinkedIn + 3 Quotes Q&A)
+//           + 文章 (6-Section Structured Editorial Report + Real 5-Point Sensitivity + PDF)
+//           + 视频 (Dedicated Video Studio: 16:9/9:16 + Subtitles + Bonus Quotes + Real MP4)
+//           + 圆桌争议 (Persisted Debate Likes + Real LLM Streaming Q&A + Chat Replay)
+//           + 推演回放 (200-Agent Interactive Canvas Arena)
+
+import './v2.css';
+import {
+  CATS,
+  PRESETS,
+  ORG_PRESETS,
+  SEEDS,
+  CASES,
+  TIERS,
+  AV_COLORS,
+  I18N,
+  SCOPE_COPY,
+  TOPIC_POOL,
+  SCOPE_DEFAULT_CASE,
+  EN_PRESETS,
+  EN_SEEDS,
+  localizeCase,
+} from './v2_data.js';
+import { createV2Arena } from './v2_arena.js';
+import {
+  slotsToQuestion,
+  slotsToHorizon,
+  fetchPlazaCases,
+  fetchPlazaActivity,
+  uploadSeedDocument,
+  extractUrlContent,
+  analyzeV2Scenario,
+  executeV2Simulation,
+  cancelV2Run,
+  reattachActiveV2Run,
+  loadProjectAsV2Case,
+  toggleProjectDebateLike,
+  fetchProjectChat,
+  saveProjectChat,
+  streamAgentFollowUp,
+  getVideoStatus,
+  triggerVideoGeneration,
+  fetchAuthorizedVideoBlobUrl,
+  downloadReportPdf,
+  mintShareLink,
+  publishToPlaza,
+  togglePlazaLike,
+} from './v2_adapter.js';
+import { markdownToHtml } from '../../lib/project_client.js';
+import { isLoggedIn, getUser, getUserDisplay, logout } from '../../lib/auth.js';
+import { openLoginModal } from '../../components/login_modal.js';
+import { getShareToken } from '../../lib/share_mode.js';
+
+function esc(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, m => (
+    { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]
+  ));
+}
+
+function formatBytes(bytes) {
+  if (!bytes && bytes !== 0) return '';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function looksLikeUrl(str) {
+  const s = String(str || '').trim();
+  if (/^https?:\/\/\S+/i.test(s)) return true;
+  if (/^(www\.|x\.com\/|twitter\.com\/|polymarket\.com\/)/i.test(s)) return true;
+  return false;
+}
+
+function normalizeUrlInput(str) {
+  const s = String(str || '').trim();
+  if (/^https?:\/\//i.test(s)) return s;
+  return `https://${s}`;
+}
+
+function computeSensMetric(statStr, pct) {
+  const m = String(statStr || '').match(/([+-]?\$?)([\d,.]+)(.*)/);
+  if (!m) return String(statStr || '');
+  const prefix = m[1];
+  const num = parseFloat(m[2].replace(/,/g, ''));
+  const suffix = m[3];
+  const factor = prefix.includes('-') ? (1 - pct * 0.0062) : (1 + pct * 0.0022);
+  const val = num * factor;
+  const formatted = Number.isInteger(num) && Math.abs(num) >= 100
+    ? Math.round(val).toLocaleString()
+    : (Number.isInteger(num) ? Math.round(val) : val.toFixed(1));
+  return `${prefix}${formatted}${suffix}`;
+}
+
+/**
+ * Interpolate a real 5-point sensitivity curve from report6.sec5_sensitivity.points
+ * (e.g. [{ buffer_pct: 0, value: -31, label: '-31%', note: '...' }, ...]).
+ */
+function interpolateRealSensitivity(points, pct, statFallback) {
+  if (!Array.isArray(points) || !points.length) return null;
+  const parseNumeric = (str) => {
+    const m = String(str || '').replace(/,/g, '').match(/-?\d+(?:\.\d+)?/);
+    return m ? parseFloat(m[0]) : null;
+  };
+  const norm = points
+    .map(p => {
+      const label = p.label || p.formatted || p.val || '';
+      const explicitY = typeof p.value === 'number'
+        ? p.value
+        : (typeof p.metric_value === 'number'
+            ? p.metric_value
+            : (typeof p.metric_num === 'number' ? p.metric_num : parseNumeric(label)));
+      return {
+        x: Number(p.buffer_pct ?? p.pct ?? p.intensity ?? p.x ?? 0),
+        y: explicitY,
+        label,
+        note: p.note || p.summary || p.description || '',
+        unit: p.unit || '',
+      };
+    })
+    .sort((a, b) => a.x - b.x);
+
+  const clamped = Math.max(0, Math.min(100, Number(pct) || 0));
+  // Exact match
+  const exact = norm.find(p => Math.abs(p.x - clamped) < 0.5);
+  if (exact) {
+    return {
+      display: exact.label || (exact.y != null ? `${exact.y > 0 ? '+' : ''}${exact.y}${exact.unit}` : statFallback),
+      note: exact.note,
+    };
+  }
+  // Bracket interpolation
+  let lo = norm[0];
+  let hi = norm[norm.length - 1];
+  for (let i = 0; i < norm.length - 1; i++) {
+    if (clamped >= norm[i].x && clamped <= norm[i + 1].x) {
+      lo = norm[i];
+      hi = norm[i + 1];
+      break;
+    }
+  }
+  const span = (hi.x - lo.x) || 1;
+  const t = Math.max(0, Math.min(1, (clamped - lo.x) / span));
+  let display = t < 0.5 ? lo.label : hi.label;
+  if (lo.y != null && hi.y != null) {
+    const interp = lo.y + (hi.y - lo.y) * t;
+    const refLabel = lo.label || hi.label || statFallback || '';
+    const m = String(refLabel).match(/^([+-]?\$?)([\d,.]+)(.*)$/);
+    if (m) {
+      const hasDollar = m[1].includes('$');
+      const suffix = m[3] || lo.unit || '';
+      const sign = interp > 0 && m[1].includes('+') ? '+' : (interp < 0 ? '-' : '');
+      const absVal = Math.abs(interp);
+      const numStr = absVal >= 100 ? Math.round(absVal).toLocaleString() : absVal.toFixed(1).replace(/\.0$/, '');
+      display = `${sign}${hasDollar ? '$' : ''}${numStr}${suffix}`;
+    } else {
+      display = `${interp > 0 ? '+' : ''}${interp.toFixed(1)}${lo.unit}`;
+    }
+  }
+  const nearest = t < 0.5 ? lo : hi;
+  return { display: display || statFallback, note: nearest.note };
+}
+
+function readUrlProjectAndShare() {
+  try {
+    const u = new URL(window.location.href);
+    const hashM = (window.location.hash || '').match(/project=([^&]+)/);
+    const projectId = (hashM && hashM[1] ? decodeURIComponent(hashM[1]) : null)
+      || (u.searchParams.get('project') || '').trim()
+      || null;
+    const shareToken = (u.searchParams.get('share') || '').trim() || getShareToken() || null;
+    return { projectId, shareToken };
+  } catch {
+    return { projectId: null, shareToken: null };
+  }
+}
+
+export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResearch } = {}) {
+  const root = document.createElement('div');
+  root.className = 'screen loka-v2-root';
+
+  root.innerHTML = `
+    <header class="topbar">
+      <div class="topbar-left">
+        <button type="button" class="brand" data-action="brand-home">
+          <span class="brand-dot"></span>Loka World
+        </button>
+      </div>
+      <div class="topbar-right">
+        <button type="button" class="back-link hidden" data-ref="backLink" data-action="go-home">← 返回广场</button>
+        <div class="lang-switch" aria-label="Language switch">
+          <button type="button" class="lang-btn active" data-ref="langZh" data-action="set-lang" data-lang="zh">中文</button>
+          <span class="lang-sep">/</span>
+          <button type="button" class="lang-btn" data-ref="langEn" data-action="set-lang" data-lang="en">EN</button>
+        </div>
+        <div class="v2-auth-wrap" data-ref="authWrap"></div>
+      </div>
+    </header>
+
+    <!-- ============ SCREEN 1: 3-SCOPE COMPOSER + TOPIC RECS + PLAZA ============ -->
+    <main class="v2-screen" data-ref="screen1">
+      <section class="hero">
+        <h1 class="hero-title">
+          What <span class="accent">if...?
+            <svg class="hero-wave" viewBox="0 0 120 12" fill="none" aria-hidden="true">
+              <path d="M2 8.5C22 3 44 10 66 5C86 1 102 9 118 4" stroke="#d97757" stroke-width="2.5" stroke-linecap="round"/>
+            </svg>
+          </span>
+        </h1>
+
+        <div class="scope-tabs" data-ref="scopeTabs" role="tablist" aria-label="Simulation Scope">
+          <button type="button" class="scope-btn active" data-scope="personal" data-ref="scope-personal">个人</button>
+          <button type="button" class="scope-btn" data-scope="org" data-ref="scope-org">项目</button>
+          <button type="button" class="scope-btn" data-scope="world" data-ref="scope-world">世界</button>
+        </div>
+
+        <div class="composer" data-ref="composer">
+          <div class="madlibs">
+            <div class="madlibs-line" data-ref="mlLine1">
+              <span class="ml-txt" data-ref="mlIf">如果</span>
+              <span class="slot" data-ref="slot-event" data-slot="event">
+                <input class="slot-input" data-ref="in-event" data-slot-input="event" type="text" placeholder="发生什么事件" />
+                <div class="popover hidden" data-ref="pop-event"></div>
+              </span>
+              <span class="ml-txt" data-ref="mlComma">，</span>
+            </div>
+            <div class="madlibs-line" data-ref="mlLine2">
+              <span class="ml-txt" data-ref="mlPredict">预测</span>
+              <span class="slot" data-ref="slot-target" data-slot="target">
+                <input class="slot-input" data-ref="in-target" data-slot-input="target" type="text" placeholder="具体对象或标的" />
+                <div class="popover hidden" data-ref="pop-target"></div>
+              </span>
+              <span class="ml-vs hidden" data-ref="mlVs">VS</span>
+              <span class="ml-txt" data-ref="mlOf">的</span>
+              <span class="slot" data-ref="slot-metric" data-slot="metric">
+                <input class="slot-input" data-ref="in-metric" data-slot-input="metric" type="text" placeholder="核心指标" />
+                <div class="popover hidden" data-ref="pop-metric"></div>
+              </span>
+              <span class="ml-txt" data-ref="mlIn">在</span>
+              <span class="slot" data-ref="slot-horizon" data-slot="horizon">
+                <input class="slot-input" data-ref="in-horizon" data-slot-input="horizon" type="text" placeholder="多久" />
+                <div class="popover hidden" data-ref="pop-horizon"></div>
+              </span>
+              <span class="ml-txt nowrap" data-ref="mlEnd">后会怎样？</span>
+              <span class="ml-txt hidden" data-ref="mlPathBLbl">方案 B</span>
+              <span class="slot hidden" data-ref="slot-pathB" data-slot="pathB">
+                <input class="slot-input" data-ref="in-pathB" data-slot-input="pathB" type="text" placeholder="另一条方案" />
+                <div class="popover hidden" data-ref="pop-pathB"></div>
+              </span>
+              <span class="extra-plans-wrap" data-ref="extraPlansWrap"></span>
+              <button type="button" class="add-plan-btn hidden" data-ref="btnAddPlan" data-action="add-extra-plan">+ 添加方案</button>
+            </div>
+            <div class="madlibs-line hidden" data-ref="mlLine3"></div>
+          </div>
+
+          <!-- Org Scope Project Context Strip (Real PDF/Doc upload + Real URL/X/Polymarket extraction) -->
+          <div class="org-ctx hidden" data-ref="orgCtx">
+            <input type="file" data-ref="orgFileInput" multiple accept=".pdf,.md,.txt,.csv,.xlsx,.xls,.json" class="hidden" />
+            <div class="org-ctx-head">
+              <span class="org-ctx-title" data-ref="orgCtxTitle">项目背景（可选，越具体越准）</span>
+              <div class="org-ctx-actions">
+                <button type="button" class="ctx-btn accent" data-ref="btnOrgUpload" data-action="pick-org-file">↑ 上传文档</button>
+                <button type="button" class="ctx-btn" data-ref="btnOrgNote" data-action="toggle-org-note">+ 贴链接 / 写现状</button>
+                <button type="button" class="ctx-btn" data-ref="btnOrgDemo" data-action="load-demo-org">填入示例背景</button>
+              </div>
+            </div>
+            <div class="org-ctx-chips" data-ref="orgCtxChips"></div>
+            <div class="org-ctx-note-row hidden" data-ref="orgNoteRow">
+              <input class="seed-url-input" data-ref="orgNoteInput" type="text" placeholder="粘贴官网/X/Polymarket 链接，或直接写一句现状（如：3K 粉 · 月预算 $2K）" />
+              <button type="button" class="btn-text" data-ref="btnOrgNoteAdd" data-action="add-org-note">添加</button>
+            </div>
+          </div>
+
+          <!-- Personal & World Scope Reality Seed Drawer (Real PDF/Doc upload + Real URL/X/Polymarket extraction) -->
+          <div class="seed-drawer hidden" data-ref="seedDrawer">
+            <div class="seed-upload-row" data-ref="seedDropZone">
+              <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+                <input type="file" class="hidden" data-ref="seedFileInput" accept=".pdf,.txt,.md,.csv,.xlsx,.xls,.json" />
+                <button type="button" class="seed-file-btn" data-action="pick-seed-file" data-ref="btnUploadDoc">上传 PDF / CSV / XLSX / MD</button>
+                <span class="seed-file-hint" data-ref="seedUploadHint">支持拖拽或点击上传（自动提取文本注入推演）</span>
+              </div>
+            </div>
+            <div class="seed-url-row">
+              <input class="seed-url-input" data-ref="seedUrl" type="text" placeholder="粘贴新闻 URL、X 推文、Polymarket 链接或备注，回车抓取" />
+              <button type="button" class="btn-text" data-ref="btnAttachUrl" data-action="attach-url">挂载</button>
+            </div>
+            <div class="seed-preset-list" data-ref="seedPresetList"></div>
+          </div>
+
+          <div class="composer-foot">
+            <div data-ref="seedArea"></div>
+            <button type="button" class="btn-primary" data-ref="btnEnterSandbox" data-action="enter-sandbox">推演 →</button>
+          </div>
+        </div>
+
+        <!-- Recommended Topics + Shuffle -->
+        <div class="topic-recs" data-ref="topicRecs">
+          <div class="topic-head">
+            <span class="topic-label" data-ref="topicLabel">推荐话题</span>
+            <button type="button" class="topic-refresh" data-ref="btnRefreshTopic" data-action="refresh-topics">换一批</button>
+          </div>
+          <div class="topic-grid" data-ref="topicGrid"></div>
+        </div>
+      </section>
+
+      <section class="plaza">
+        <div class="plaza-head">
+          <div class="plaza-title-row">
+            <h2 data-ref="plazaHeading">热门模拟</h2>
+            <span class="live-ticker" data-ref="liveTicker"><span class="live-dot"></span><span data-ref="liveTickerText"></span></span>
+          </div>
+          <nav class="tabs-underline" data-ref="catTabs" aria-label="案例分类"></nav>
+        </div>
+        <div class="grid-3" data-ref="plazaGrid"></div>
+      </section>
+    </main>
+
+    <!-- ============ SCREEN 2: SANDBOX CONFIRMATION ============ -->
+    <main class="v2-screen hidden" data-ref="screen2">
+      <div class="sandbox">
+        <div>
+          <div class="s2-head">
+            <div class="s2-title-row">
+              <h2 class="s2-title" data-ref="s2Title"></h2>
+              <button type="button" class="btn-text nowrap" data-ref="btnEditPrompt" data-action="go-home">修改命题</button>
+            </div>
+            <p class="s2-seed hidden" data-ref="s2Seed"></p>
+          </div>
+
+          <div class="s2-analyzing hidden" data-ref="s2Analyzing">
+            <span class="v2-spinner"></span>
+            <span data-ref="s2AnalyzingText">AI 正在拆解命题的核心机构与受影响群体…</span>
+          </div>
+
+          <div class="section-kicker" data-ref="kickerInst">核心机构与路径</div>
+          <div class="role-grid" data-ref="instGrid"></div>
+
+          <div class="section-kicker" data-ref="kickerCohort">受影响群体</div>
+          <div class="role-grid" data-ref="cohortGrid"></div>
+
+          <div class="role-detail hidden" data-ref="roleDetail"></div>
+
+          <div class="add-row">
+            <input data-ref="newCohortInput" type="text" placeholder="追加自定义观察群体，例如：商超配送站长" />
+            <button type="button" class="btn-text" data-ref="btnAddCohort" data-action="add-cohort">+ 追加</button>
+          </div>
+        </div>
+
+        <aside class="controls">
+          <div>
+            <div class="ctrl-label">
+              <span data-ref="lblTier">推演精度</span>
+              <span class="beta-badge" data-ref="betaBadge">内测邀请免费</span>
+            </div>
+            <div class="seg" data-ref="segTier">
+              <button type="button" data-tier="fast">快速</button>
+              <button type="button" class="active" data-tier="std">标准</button>
+              <button type="button" data-tier="deep">深度</button>
+            </div>
+            <div class="ctrl-hint num" data-ref="tierHint">100 位智能体 · 6 轮博弈</div>
+          </div>
+
+          <div>
+            <div class="ctrl-label"><span data-ref="lblRatio">出片画幅</span></div>
+            <div class="seg two" data-ref="segRatio">
+              <button type="button" class="active" data-ratio="16:9">16:9 横屏</button>
+              <button type="button" data-ratio="9:16">9:16 竖屏</button>
+            </div>
+          </div>
+
+          <div>
+            <button type="button" class="adv-btn" data-action="toggle-adv">
+              <span data-ref="lblAdv">高级选项</span>
+              <span data-ref="advArrow">▾</span>
+            </button>
+            <div class="adv-panel hidden" data-ref="advPanel">
+              <div>
+                <div class="ctrl-label"><span data-ref="lblSubLang">字幕语言</span></div>
+                <div class="seg" data-ref="segLang">
+                  <button type="button" class="active" data-sublang="bi">双语</button>
+                  <button type="button" data-sublang="zh">中文</button>
+                  <button type="button" data-sublang="en">English</button>
+                </div>
+              </div>
+              <label class="chk-row"><span data-ref="lblIO">Input-Output 投入产出</span><input type="checkbox" checked data-model="IO" /></label>
+              <label class="chk-row"><span data-ref="lblCGE">CGE 一般均衡</span><input type="checkbox" checked data-model="CGE" /></label>
+              <label class="chk-row"><span data-ref="lblMC">Monte Carlo 随机扰动</span><input type="checkbox" data-model="MC" /></label>
+              <label class="chk-row"><span data-ref="lblLedger">完成后发布到公开广场</span><input type="checkbox" checked data-ref="chkPublish" /></label>
+            </div>
+          </div>
+
+          <div class="inline-progress hidden" data-ref="inlineProg">
+            <div class="prog-head">
+              <span class="prog-text" data-ref="progText">准备启动推演…</span>
+              <span class="prog-pct num" data-ref="progPct">0%</span>
+            </div>
+            <div class="prog-track"><div class="prog-fill" data-ref="progFill"></div></div>
+            <button type="button" class="btn-cancel-sim" data-ref="btnCancelRun" data-action="cancel-run">取消推演</button>
+          </div>
+
+          <div class="cost-line num" data-ref="costLine">内测邀请免费 · 预计 约 1 分钟</div>
+          <div class="eta-note" data-ref="etaNote">纯 Python 多智能体推演，刷新页面可自动重连</div>
+          <button type="button" class="btn-primary" data-ref="btnRun" data-action="run-sim" style="width:100%;">开始推演 →</button>
+        </aside>
+      </div>
+    </main>
+
+    <!-- ============ SCREEN 3: 5-TAB RESULT STUDIO ============ -->
+    <main class="v2-screen hidden" data-ref="screen3">
+      <div class="s3-loading hidden" data-ref="s3Loading">
+        <span class="v2-spinner" style="width:22px;height:22px;border-width:2.5px;"></span>
+        <div data-ref="s3LoadingText">正在加载真实推演结果…</div>
+      </div>
+
+      <div class="result" data-ref="resultWrap">
+        <div class="r-head">
+          <h2 class="r-title" data-ref="rTitle"></h2>
+          <div class="r-head-actions">
+            <button type="button" class="btn-outline hidden" data-ref="btnPublishPlaza" data-action="publish-plaza">发布到广场</button>
+            <button type="button" class="btn-text nowrap" data-action="remix-current">Remix ↗</button>
+          </div>
+        </div>
+
+        <nav class="r-tabs" aria-label="结果视图" data-ref="rTabs">
+          <button type="button" class="u-tab active" data-rtab="verdict" data-ref="rtab-verdict">帖子推文</button>
+          <button type="button" class="u-tab" data-rtab="report" data-ref="rtab-report">文章</button>
+          <button type="button" class="u-tab" data-rtab="video" data-ref="rtab-video">视频</button>
+          <button type="button" class="u-tab" data-rtab="debate" data-ref="rtab-debate">圆桌争议</button>
+          <button type="button" class="u-tab" data-rtab="replay" data-ref="rtab-replay">推演回放</button>
+        </nav>
+
+        <!-- Tab 1: Posts (Verdict Poster + X Thread / Xiaohongshu / LinkedIn + 3 Quotes) -->
+        <section data-ref="tab-verdict">
+          <div class="r-grid">
+            <div>
+              <div class="verdict-poster">
+                <div class="vp-eyebrow">
+                  <span data-ref="vpId">LOKA WORLD · #LW-024</span>
+                  <span class="num" data-ref="vpScale">200 Agents · 6 Rounds</span>
+                </div>
+                <div class="vp-stat neg num" data-ref="vpStat">-31%</div>
+                <p class="vp-sub" data-ref="vpSub"></p>
+                <div class="bars" data-ref="vpBars"></div>
+                <div class="vp-foot">
+                  <span data-ref="vpSeed"></span>
+                  <span class="num" data-ref="vpDue"></span>
+                </div>
+              </div>
+              <div class="vp-actions">
+                <button type="button" class="btn-primary" data-ref="btnDownloadPng" data-action="export-png">下载图卡 PNG</button>
+                <button type="button" class="btn-text" data-ref="btnCopyLink" data-action="copy-link">复制分享链接</button>
+              </div>
+            </div>
+
+            <div class="media-col">
+              <div class="copy-head" style="margin-bottom:4px;">
+                <div class="copy-tabs" data-ref="copyTabs">
+                  <button type="button" class="active" data-copy="x" data-ref="ctab-x">X 推文串</button>
+                  <button type="button" data-copy="xhs" data-ref="ctab-xhs">小红书图文</button>
+                  <button type="button" data-copy="linkedin" data-ref="ctab-linkedin">LinkedIn</button>
+                </div>
+                <button type="button" class="copy-btn" data-ref="copyBtn" data-action="copy-text">复制全文</button>
+              </div>
+              <div data-ref="postsContent"></div>
+            </div>
+          </div>
+
+          <h3 class="quotes-h" data-ref="lblSharpQuotes">最尖锐的 3 句争议</h3>
+          <div class="grid-3" data-ref="quotesGrid"></div>
+        </section>
+
+        <!-- Tab 2: Article (6-Section Structured Editorial Report) -->
+        <section class="hidden" data-ref="tab-report">
+          <div class="report-layout">
+            <aside class="report-toc">
+              <div class="toc-label" data-ref="tocLabel">报告目录</div>
+              <div data-ref="tocLinks" style="display:flex;flex-direction:column;gap:2px;"></div>
+              <div class="toc-actions">
+                <button type="button" class="toc-act-btn" data-ref="btnCopyMd" data-action="copy-md">复制 Markdown</button>
+                <button type="button" class="toc-act-btn muted" data-ref="btnPrintPdf" data-action="download-pdf">下载 / 打印 PDF</button>
+              </div>
+            </aside>
+            <article class="report-paper" data-ref="reportPaper"></article>
+          </div>
+        </section>
+
+        <!-- Tab 3: Dedicated Video Studio -->
+        <section class="hidden" data-ref="tab-video">
+          <div class="video-tab-layout">
+            <div class="media-col">
+              <div class="video-controls-bar">
+                <div class="media-head" style="gap:10px;">
+                  <h4 style="margin:0;font-size:14px;font-weight:600;display:inline-flex;align-items:center;gap:8px;">
+                    <span data-ref="lblAutoVideo">自动短视频</span>
+                    <span class="video-status-pill hidden" data-ref="videoStatusPill"></span>
+                  </h4>
+                </div>
+                <div style="display:inline-flex;align-items:center;gap:14px;flex-wrap:wrap;">
+                  <div class="ratio-switch">
+                    <button type="button" class="active" data-ref="vr169" data-vratio="16:9">16:9 横屏</button>
+                    <button type="button" data-ref="vr916" data-vratio="9:16">9:16 竖屏</button>
+                  </div>
+                  <div class="video-sublang-group">
+                    <span data-ref="lblVideoSubLang">字幕</span>
+                    <div class="video-sublang-switch" data-ref="videoSubLangSwitch">
+                      <button type="button" class="active" data-vsublang="bi">双语</button>
+                      <button type="button" data-vsublang="zh">中文</button>
+                      <button type="button" data-vsublang="en">EN</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="video-shell">
+                <div class="video-stage" data-ref="vStage"></div>
+              </div>
+
+              <div class="v-bar" data-ref="vStoryboardBar">
+                <button type="button" class="play-btn" data-ref="playBtn" data-action="toggle-vplay" aria-label="Play">▶</button>
+                <div class="scrubber" data-ref="vScrubber"><div class="scrubber-fill" data-ref="scrubFill"></div></div>
+                <span class="v-time num" data-ref="vTime">00:00 / 00:46</span>
+                <button type="button" class="btn-primary" data-ref="btnDlMp4" data-action="download-mp4" style="padding:6px 14px;font-size:12.5px;">下载 MP4</button>
+              </div>
+
+              <div class="video-gen-bar hidden" data-ref="videoGenBar">
+                <span data-ref="videoGenMsg">当前为分镜预览，可一键渲染真实配音 MP4</span>
+                <button type="button" class="btn-gen-video" data-ref="btnGenVideo" data-action="generate-video">生成真实解说视频 MP4</button>
+              </div>
+            </div>
+
+            <div class="media-col">
+              <div class="copy-head" style="margin-bottom:0;">
+                <h4 style="margin:0;font-size:14px;font-weight:600;" data-ref="lblScriptHead">视频口播稿</h4>
+                <button type="button" class="copy-btn" data-ref="btnCopyScript" data-action="copy-script">复制口播稿</button>
+              </div>
+              <pre class="xhs-card" data-ref="videoScriptBody" style="max-height:180px;overflow-y:auto;"></pre>
+
+              <div style="padding-top:10px;border-top:1px solid var(--line);">
+                <h4 style="margin:0;font-size:13.5px;font-weight:600;" data-ref="lblBonusHead">番外金句备选</h4>
+                <div class="bonus-list" data-ref="bonusList"></div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Tab 4: Interactive Roundtable Debate -->
+        <section class="hidden" data-ref="tab-debate">
+          <div class="debate-layout">
+            <div>
+              <div class="debate-filter-bar" data-ref="debateFilterBar">
+                <button type="button" class="df-tab active" data-df="all" data-ref="df-all">全部发言</button>
+                <button type="button" class="df-tab" data-df="bull" data-ref="df-bull">受益 / 支持</button>
+                <button type="button" class="df-tab" data-df="neutral" data-ref="df-neutral">中立 / 观察</button>
+                <button type="button" class="df-tab" data-df="bear" data-ref="df-bear">受损 / 反对</button>
+              </div>
+              <div class="debate-stream" data-ref="debateList"></div>
+            </div>
+
+            <aside class="debate-side" data-ref="debateSide"></aside>
+          </div>
+        </section>
+
+        <!-- Tab 5: 200-Agent Replay Arena -->
+        <section class="hidden" data-ref="tab-replay">
+          <div class="replay-arena">
+            <div class="arena-card">
+              <div class="arena-head">
+                <span class="arena-phase num" data-ref="arenaPhase">Round 1 / 6</span>
+                <div class="arena-stats num" data-ref="arenaStats">200 Agents</div>
+              </div>
+              <div class="arena-canvas-wrap">
+                <canvas class="arena-canvas" data-ref="arenaCanvas"></canvas>
+                <div class="agent-inspector" data-ref="agentInspector">点击或悬停任意小点，查看 TA 的互动关系</div>
+              </div>
+              <div class="arena-ctrl-bar">
+                <div class="arena-btns">
+                  <button type="button" class="arena-play-btn" data-ref="replayPlayBtn" data-action="arena-play">▶ 播放</button>
+                  <button type="button" class="arena-icon-btn" data-action="arena-reset" title="Restart">↺</button>
+                  <button type="button" class="arena-icon-btn num" data-ref="speedBtn" data-action="arena-speed">1×</button>
+                </div>
+                <div class="arena-scrub-wrap">
+                  <input type="range" class="arena-range" data-ref="arenaScrub" min="0" max="5" step="0.01" value="0" />
+                  <div class="arena-ticks" data-ref="arenaTicks"></div>
+                </div>
+                <div class="arena-metric-readout num" data-ref="arenaReadout">0%</div>
+              </div>
+            </div>
+
+            <aside class="feed-card">
+              <div class="feed-chart-box">
+                <div class="feed-chart-head">
+                  <span class="feed-chart-val num" data-ref="feedBigVal">0%</span>
+                  <span class="feed-chart-lbl" data-ref="feedBigLbl">实时趋势</span>
+                </div>
+                <div data-ref="feedMiniSvg"></div>
+              </div>
+              <div class="feed-list" data-ref="feedList"></div>
+            </aside>
+          </div>
+        </section>
+      </div>
+    </main>
+
+    <div class="toast" data-ref="toast"></div>
+  `;
+
+  // Scoped ref helper
+  const q = (ref) => root.querySelector(`[data-ref="${ref}"]`);
+
+  // Internal state
+  const state = {
+    uiLang: 'zh',
+    screen: 1,
+    scope: 'personal',
+    topicBatchIdx: 0,
+    slots: { ...CASES[1].slots },
+    extraPlans: [],
+    seed: '',
+    seedBadge: '',
+    // Real attached context texts (combined into docText sent to backend)
+    docTexts: [],
+    orgContexts: [],
+    remixedFrom: null,
+    cat: 'all',
+    plazaRealCases: [],
+    plazaActivity: [],
+    active: CASES[1],
+    // Screen 2 dynamic topic analysis
+    analyzingTopic: false,
+    analyzedInsts: null,
+    analyzedCohorts: null,
+    topicAnalysis: null,
+    customCohorts: [],
+    selectedRole: null,
+    tier: 'std',
+    ratio: '16:9',
+    subLang: 'bi',
+    fromRun: false,
+    // Running simulation state
+    isSimRunning: false,
+    activeRunId: null,
+    pollAbort: null,
+    // Screen 3 state
+    rTab: 'verdict',
+    copyTab: 'x',
+    vRatio: '16:9',
+    vScene: 0,
+    vSec: 0,
+    vPlaying: false,
+    vTimer: null,
+    realVideoUrl: null,
+    realVideoBlobUrl: null,
+    realVideoStatus: null,
+    videoPollTimer: null,
+    bonusPicked: {},
+    bonusCustomQuotes: [],
+    debateFilter: 'all',
+    debateLikes: {},
+    debateExtras: [],
+    quoteHistories: {},
+    panelHistory: [],
+    sensValue: 0,
+    likedIds: {},
+    tickerIdx: 0,
+    tickerTimer: null,
+    userMenuOpen: false,
+  };
+
+  function tr(k) {
+    return I18N[state.uiLang][k];
+  }
+
+  function scCopy() {
+    return SCOPE_COPY[state.uiLang];
+  }
+
+  function lc(c) {
+    return localizeCase(c, state.uiLang);
+  }
+
+  function allCases() {
+    return [...state.plazaRealCases, ...CASES];
+  }
+
+  function findCaseById(id) {
+    return allCases().find(c => c.id === id || c.projectId === id);
+  }
+
+  function buildCombinedDocText() {
+    const chunks = [];
+    (state.docTexts || []).forEach(item => {
+      if (item && item.text && item.text.trim()) {
+        const hdr = item.label ? `[${item.source || 'Source'}: ${item.label}]\n` : '';
+        chunks.push(`${hdr}${item.text.trim()}`);
+      }
+    });
+    if (state.scope === 'org') {
+      (state.orgContexts || []).forEach(it => {
+        if (it && it.text && it.text.trim()) {
+          chunks.push(`[${it.source || it.type || 'Context'}: ${it.label}]\n${it.text.trim()}`);
+        } else if (it && it.label) {
+          chunks.push(`[Context] ${it.label}`);
+        }
+      });
+    }
+    return chunks.join('\n\n---\n\n').slice(0, 20000);
+  }
+
+  // Toast
+  let toastTimer = null;
+  function toast(msg) {
+    const el = q('toast');
+    if (!el) return;
+    el.textContent = msg;
+    el.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.remove('show'), 2400);
+  }
+
+  // Instantiate 200-agent arena
+  const arena = createV2Arena({
+    canvas: q('arenaCanvas'),
+    inspector: q('agentInspector'),
+    phase: q('arenaPhase'),
+    stats: q('arenaStats'),
+    playBtn: q('replayPlayBtn'),
+    speedBtn: q('speedBtn'),
+    scrub: q('arenaScrub'),
+    ticks: q('arenaTicks'),
+    readout: q('arenaReadout'),
+    feedBigVal: q('feedBigVal'),
+    feedBigLbl: q('feedBigLbl'),
+    feedMiniSvg: q('feedMiniSvg'),
+    feedList: q('feedList'),
+    tabEl: q('tab-replay'),
+    screenEl: q('screen3'),
+  }, () => state.uiLang);
+
+  /* ================= AUTH TOPBAR (Clean V2: extra links live inside avatar dropdown) ================= */
+  function renderAuthBar() {
+    const wrap = q('authWrap');
+    if (!wrap) return;
+    if (isLoggedIn()) {
+      const disp = getUserDisplay(getUser());
+      wrap.innerHTML = `
+        <button type="button" class="v2-user-pill" data-action="toggle-user-menu" title="${esc(disp.title)}">
+          <span class="v2-user-av">${esc(disp.avatarChar)}</span>
+          <span class="v2-user-name">${esc(disp.label)}</span>
+          <span class="v2-user-caret">▾</span>
+        </button>
+        <div class="v2-user-menu ${state.userMenuOpen ? '' : 'hidden'}" data-ref="userMenu">
+          ${onResearch ? `<button type="button" class="v2-user-menu-item" data-action="nav-research">${esc(tr('navResearch'))}</button>` : ''}
+          ${onDashboard ? `<button type="button" class="v2-user-menu-item" data-action="nav-dashboard">${esc(tr('navMyRuns'))}</button>` : ''}
+          ${onLegacy ? `<button type="button" class="v2-user-menu-item" data-action="nav-legacy">${esc(tr('navClassic'))}</button>` : ''}
+          <button type="button" class="v2-user-menu-item danger" data-action="do-logout">${esc(tr('signOut'))}</button>
+        </div>
+      `;
+    } else {
+      wrap.innerHTML = `<button type="button" class="v2-auth-btn" data-action="open-login">${esc(tr('signIn'))}</button>`;
+    }
+  }
+
+  /* ================= MAD-LIBS 3-SCOPE ENGINE + DOM-MEASURED sizeSlot ================= */
+  function sizeSlot(el) {
+    if (!el) return;
+    const v = el.value || el.placeholder || '';
+    if (!window._slotMeasureEl) {
+      const s = document.createElement('span');
+      s.style.cssText = 'position:fixed;left:-9999px;top:-9999px;visibility:hidden;white-space:pre;pointer-events:none;';
+      document.body.appendChild(s);
+      window._slotMeasureEl = s;
+    }
+    const cs = getComputedStyle(el);
+    const m = window._slotMeasureEl;
+    m.style.fontFamily = cs.fontFamily;
+    m.style.fontSize = cs.fontSize;
+    m.style.fontWeight = cs.fontWeight;
+    m.style.letterSpacing = cs.letterSpacing;
+    m.textContent = v;
+    const measured = Math.ceil(m.getBoundingClientRect().width);
+    if (measured > 0) {
+      el.style.width = `${Math.max(66, Math.min(560, measured + 16))}px`;
+    } else {
+      const w = [...v].reduce((a, ch) => a + (ch.charCodeAt(0) > 127 ? 1.0 : 0.52), 0);
+      el.style.width = `${Math.max(66, Math.min(480, Math.round(w * 17.6) + 12))}px`;
+    }
+  }
+
+  function renderExtraPlans() {
+    const wrap = q('extraPlansWrap');
+    const addBtn = q('btnAddPlan');
+    if (!wrap) return;
+    const sc = scCopy();
+    const isOrg = state.scope === 'org';
+    if (!isOrg) {
+      wrap.innerHTML = '';
+      addBtn?.classList.add('hidden');
+      return;
+    }
+    wrap.innerHTML = (state.extraPlans || []).map((val, i) => {
+      const letter = String.fromCharCode(67 + i);
+      return `
+        <span class="ml-txt">${esc(sc.orPlan)} ${letter}</span>
+        <span class="slot" data-slot="extra-${i}">
+          <input class="slot-input${(val || '').trim() ? '' : ' empty'}" data-ref="in-extra-${i}" data-extra-input="${i}" type="text" value="${esc(val || '')}" placeholder="${esc(sc.planPh)}" />
+          <div class="popover hidden" data-ref="pop-extra-${i}"></div>
+        </span>
+        <button type="button" class="plan-del-btn" data-remove-extra="${i}" title="Remove">×</button>`;
+    }).join('');
+    (state.extraPlans || []).forEach((_, i) => {
+      const el = q(`in-extra-${i}`);
+      if (el) sizeSlot(el);
+    });
+    if (addBtn) {
+      addBtn.textContent = sc.addPlan;
+      addBtn.classList.toggle('hidden', state.extraPlans.length >= 2);
+    }
+  }
+
+  function applyMadlibsLayout(scope) {
+    const l1 = q('mlLine1');
+    const l2 = q('mlLine2');
+    const l3 = q('mlLine3');
+    const mlIf = q('mlIf');
+    const mlComma = q('mlComma');
+    const mlPredict = q('mlPredict');
+    const mlVs = q('mlVs');
+    const mlPathBLbl = q('mlPathBLbl');
+    const mlOf = q('mlOf');
+    const mlIn = q('mlIn');
+    const mlEnd = q('mlEnd');
+    const sEvent = q('slot-event');
+    const sTarget = q('slot-target');
+    const sPathB = q('slot-pathB');
+    const sMetric = q('slot-metric');
+    const sHorizon = q('slot-horizon');
+    const extraWrap = q('extraPlansWrap');
+    const addBtn = q('btnAddPlan');
+    if (!l1 || !l2 || !l3 || !sEvent || !sTarget || !sPathB || !sMetric || !sHorizon) return;
+
+    let mlLine3Lead = q('mlLine3Lead');
+    if (!mlLine3Lead) {
+      mlLine3Lead = document.createElement('span');
+      mlLine3Lead.className = 'ml-txt';
+      mlLine3Lead.dataset.ref = 'mlLine3Lead';
+    }
+
+    const d = I18N[state.uiLang];
+    const setPh = (ref, v) => { const el = q(ref); if (el) el.placeholder = v; };
+    const en = state.uiLang === 'en';
+
+    if (scope === 'org') {
+      l3.classList.remove('hidden');
+      mlVs.classList.remove('hidden');
+      mlPathBLbl.classList.remove('hidden');
+      sPathB.classList.remove('hidden');
+      mlLine3Lead.classList.remove('hidden');
+      if (en) {
+        mlIf.textContent = 'My project goal is';
+        mlComma.textContent = ',';
+        mlPredict.textContent = 'if we run Plan A';
+        mlVs.textContent = 'or';
+        mlPathBLbl.textContent = 'Plan B';
+        mlOf.textContent = ',';
+        mlLine3Lead.textContent = 'predict';
+        mlIn.textContent = 'in';
+        mlEnd.textContent = '?';
+        setPh('in-event', 'project goal');
+        setPh('in-target', 'first path');
+        setPh('in-pathB', 'alternative path');
+        setPh('in-metric', 'key metric');
+        setPh('in-horizon', 'horizon');
+      } else {
+        mlIf.textContent = '我的项目目标是';
+        mlComma.textContent = '，';
+        mlPredict.textContent = '如果用方案 A';
+        mlVs.textContent = '或';
+        mlPathBLbl.textContent = '方案 B';
+        mlOf.textContent = '，';
+        mlLine3Lead.textContent = '预测';
+        mlIn.textContent = '在';
+        mlEnd.textContent = '后会怎样？';
+        setPh('in-event', '项目目标');
+        setPh('in-target', '第一条方案');
+        setPh('in-pathB', '对比方案');
+        setPh('in-metric', '核心指标');
+        setPh('in-horizon', '时间');
+      }
+      l1.replaceChildren(mlIf, sEvent, mlComma);
+      l2.replaceChildren(mlPredict, sTarget, mlVs, mlPathBLbl, sPathB, ...(extraWrap ? [extraWrap] : []), ...(addBtn ? [addBtn] : []), mlOf);
+      l3.replaceChildren(mlLine3Lead, sMetric, mlIn, sHorizon, mlEnd);
+      mlVs.className = 'ml-txt';
+      renderExtraPlans();
+    } else {
+      l3.classList.add('hidden');
+      mlVs.classList.add('hidden');
+      mlPathBLbl.classList.add('hidden');
+      sPathB.classList.add('hidden');
+      mlLine3Lead.classList.add('hidden');
+      mlVs.className = 'ml-vs hidden';
+      mlIf.textContent = d.mlIf;
+      mlComma.textContent = d.mlComma;
+      mlPredict.textContent = d.mlPredict;
+      mlOf.textContent = d.mlOf;
+      mlIn.textContent = d.mlIn;
+      mlEnd.textContent = d.mlEnd;
+      setPh('in-event', d.phEvent);
+      setPh('in-target', d.phTarget);
+      setPh('in-metric', d.phMetric);
+      setPh('in-horizon', d.phHorizon);
+      l1.replaceChildren(mlIf, sEvent, mlComma);
+      l2.replaceChildren(mlPredict, sTarget, mlOf, sMetric, mlIn, sHorizon, mlEnd);
+      l3.replaceChildren(mlVs, mlPathBLbl, sPathB, ...(extraWrap ? [extraWrap] : []), ...(addBtn ? [addBtn] : []), mlLine3Lead);
+      renderExtraPlans();
+    }
+    if (scope === 'org') q('seedDrawer')?.classList.add('hidden');
+  }
+
+  function renderSeedArea() {
+    const box = q('seedArea');
+    if (!box) return;
+    if (state.scope === 'org') {
+      const n = (state.orgContexts || []).length;
+      const msg = n > 0
+        ? (state.uiLang === 'en' ? `${n} context item${n > 1 ? 's' : ''} attached` : `已附加 ${n} 项项目背景`)
+        : (state.uiLang === 'en' ? 'Drop PDF / MD / TXT / CSV above for sharper results' : '支持拖拽 PDF / MD / TXT / CSV 到上方');
+      box.innerHTML = `<span class="seed-hint-muted">${esc(msg)}</span>`;
+      return;
+    }
+    if (state.seed) {
+      const badge = state.seedBadge
+        ? `<span class="ctx-source-badge ${esc(state.seedBadge.toLowerCase())}">${esc(state.seedBadge)}</span>`
+        : '';
+      box.innerHTML = `
+        <div class="seed-active">
+          ${badge}
+          <button type="button" class="seed-action" data-action="toggle-seed-drawer">
+            <span>${esc(tr('anchorPrefix'))}${esc(state.seed)}</span>
+          </button>
+          <button type="button" class="seed-x" data-action="clear-seed" title="Remove">×</button>
+        </div>`;
+    } else {
+      box.innerHTML = `<button type="button" class="seed-action" data-action="toggle-seed-drawer">${esc(tr('addSeed'))}</button>`;
+    }
+  }
+
+  function renderOrgCtx() {
+    const box = q('orgCtx');
+    if (!box) return;
+    const show = state.scope === 'org';
+    box.classList.toggle('hidden', !show);
+    if (!show) return;
+    const sc = scCopy();
+    const setT = (ref, v) => { const el = q(ref); if (el) el.textContent = v; };
+    setT('orgCtxTitle', sc.orgCtxTitle);
+    setT('btnOrgUpload', sc.orgUpload);
+    setT('btnOrgNote', sc.orgNoteBtn);
+    setT('btnOrgDemo', sc.orgDemoBtn);
+    setT('btnOrgNoteAdd', sc.orgNoteAdd);
+    const noteInp = q('orgNoteInput');
+    if (noteInp) noteInp.placeholder = sc.orgNotePh;
+    const chips = q('orgCtxChips');
+    if (chips) {
+      chips.innerHTML = (state.orgContexts || []).map((it, i) => {
+        const srcBadge = it.source
+          ? `<span class="ctx-source-badge ${esc(String(it.source).toLowerCase())}">${esc(it.source)}</span>`
+          : `<span>${it.type === 'file' ? '📄' : '🔗'}</span>`;
+        const meta = it.meta ? `<span class="ctx-chip-meta">${esc(it.meta)}</span>` : '';
+        return `<span class="ctx-chip" title="${esc(it.label)}">${srcBadge}<span class="ctx-chip-txt">${esc(it.label)}</span>${meta}<button type="button" class="ctx-chip-x" data-remove-org-ctx="${i}" aria-label="Remove">×</button></span>`;
+      }).join('');
+    }
+    renderSeedArea();
+  }
+
+  function syncSlots(flash = false) {
+    ['event', 'target', 'pathB', 'metric', 'horizon'].forEach(k => {
+      const el = q(`in-${k}`);
+      if (!el) return;
+      el.value = state.slots[k] || '';
+      el.classList.toggle('empty', !el.value.trim());
+      sizeSlot(el);
+      if (flash) {
+        el.classList.remove('flash');
+        void el.offsetWidth;
+        el.classList.add('flash');
+      }
+    });
+    renderSeedArea();
+  }
+
+  function closePops() {
+    root.querySelectorAll('.popover').forEach(p => p.classList.add('hidden'));
+  }
+
+  function getPresetsForScope(k) {
+    if (state.scope === 'org') return ORG_PRESETS[state.uiLang][k] || [];
+    return (state.uiLang === 'en' ? EN_PRESETS : PRESETS)[k] || [];
+  }
+
+  function openPop(k) {
+    closePops();
+    const pop = q(`pop-${k}`);
+    if (!pop) return;
+    const list = getPresetsForScope(k);
+    const tip = `<div class="pop-tip">${esc(scCopy().popTip)}</div>`;
+    pop.innerHTML = tip + list.map((txt, i) => (
+      `<button type="button" class="pop-opt" data-pop-slot="${k}" data-pop-idx="${i}">${esc(txt)}</button>`
+    )).join('');
+    pop.classList.remove('hidden');
+  }
+
+  function openExtraPlanPop(idx) {
+    closePops();
+    const pop = q(`pop-extra-${idx}`);
+    if (!pop) return;
+    const list = ORG_PRESETS[state.uiLang].extraPlans || [];
+    const tip = `<div class="pop-tip">${esc(scCopy().popTip)}</div>`;
+    pop.innerHTML = tip + list.map((txt, oi) => (
+      `<button type="button" class="pop-opt" data-pop-extra="${idx}" data-pop-extra-opt="${oi}">${esc(txt)}</button>`
+    )).join('');
+    pop.classList.remove('hidden');
+  }
+
+  function setScope(scope) {
+    if (!['personal', 'org', 'world'].includes(scope)) return;
+    state.scope = scope;
+    state.topicBatchIdx = 0;
+    state.extraPlans = [];
+    root.querySelectorAll('[data-ref="scopeTabs"] .scope-btn').forEach(b => {
+      b.classList.toggle('active', b.dataset.scope === scope);
+    });
+    const raw = CASES.find(c => c.id === SCOPE_DEFAULT_CASE[scope]) || CASES[0];
+    const c = lc(raw);
+    state.active = raw;
+    state.slots = { ...c.slots };
+    state.seed = scope === 'personal' ? '' : (c.seed || '');
+    state.seedBadge = '';
+    state.remixedFrom = null;
+    applyMadlibsLayout(scope);
+    renderOrgCtx();
+    syncSlots(true);
+    renderTopicRecs();
+  }
+
+  function renderTopicRecs() {
+    const grid = q('topicGrid');
+    if (!grid) return;
+    const sc = scCopy();
+    const lbl = q('topicLabel');
+    const btn = q('btnRefreshTopic');
+    if (lbl) lbl.textContent = sc.topicLabel;
+    if (btn) btn.textContent = sc.topicRefresh;
+    const pool = (TOPIC_POOL[state.scope] || TOPIC_POOL.personal)[state.uiLang];
+    const batch = pool[state.topicBatchIdx % pool.length];
+    grid.innerHTML = batch.map((it, i) => `
+      <button type="button" class="topic-card" data-pick-topic="${i}">
+        <span class="topic-q">${esc(it.q)}</span>
+        <span class="topic-arrow">↗</span>
+      </button>
+    `).join('');
+  }
+
+  function pickTopic(i) {
+    const pool = (TOPIC_POOL[state.scope] || TOPIC_POOL.personal)[state.uiLang];
+    const item = pool[state.topicBatchIdx % pool.length][i];
+    if (!item) return;
+    const raw = CASES.find(c => c.id === item.caseId) || CASES[0];
+    state.active = raw;
+    state.slots = { ...item.slots };
+    state.extraPlans = [];
+    state.seed = item.seed || '';
+    state.seedBadge = '';
+    state.remixedFrom = null;
+    renderExtraPlans();
+    syncSlots(true);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    toast(scCopy().topicToast);
+  }
+
+  function renderSeedPresets() {
+    const spEl = q('seedPresetList');
+    if (!spEl) return;
+    const list = state.uiLang === 'en' ? EN_SEEDS : SEEDS;
+    spEl.innerHTML = list.map((s, i) => (
+      `<button type="button" class="seed-preset-link" data-pick-seed="${i}">${esc(s.label)}</button>`
+    )).join('');
+  }
+
+  /* ---- Real File Upload & Real URL / X / Polymarket Extraction (Both OrgCtx & Seed Drawer) ---- */
+  async function handleSeedFileUpload(file) {
+    if (!file) return;
+    if (!isLoggedIn()) {
+      openLoginModal();
+      toast(tr('loginRequiredRun'));
+      return;
+    }
+    const hint = q('seedUploadHint');
+    if (hint) hint.textContent = `${tr('uploadingDoc')} (${file.name})`;
+    try {
+      const data = await uploadSeedDocument(file);
+      const label = `${data.filename} (${Math.max(1, Math.round((data.length || 0) / 1000))}k chars)`;
+      state.docTexts.push({ source: 'PDF', label: data.filename, text: data.text || '' });
+      state.seed = label;
+      state.seedBadge = String(data.format || 'DOC').toUpperCase().slice(0, 6);
+      q('seedDrawer')?.classList.add('hidden');
+      renderSeedArea();
+      toast(`${tr('anchorPrefix')}${data.filename}`);
+    } catch (err) {
+      toast(`${tr('uploadFailed')}: ${err.message || err}`);
+    } finally {
+      if (hint) hint.textContent = tr('uploadHint');
+      const fi = q('seedFileInput');
+      if (fi) fi.value = '';
+    }
+  }
+
+  async function handleOrgFilesUpload(fileList) {
+    if (!fileList || !fileList.length) return;
+    if (!isLoggedIn()) {
+      openLoginModal();
+      toast(tr('loginRequiredRun'));
+      return;
+    }
+    const arr = Array.from(fileList);
+    for (const file of arr) {
+      toast(`${tr('uploadingDoc')} (${file.name})`);
+      try {
+        const data = await uploadSeedDocument(file);
+        const charsK = Math.max(1, Math.round((data.length || 0) / 1000));
+        state.orgContexts.push({
+          type: 'file',
+          source: String(data.format || 'PDF').toUpperCase().slice(0, 6),
+          label: data.filename,
+          meta: `${formatBytes(file.size)} · ${charsK}k chars`,
+          text: data.text || '',
+        });
+        renderOrgCtx();
+        toast(scCopy().orgCtxAdded(data.filename));
+      } catch (err) {
+        toast(`${tr('uploadFailed')}: ${err.message || err}`);
+      }
+    }
+  }
+
+  async function handleAttachSeedUrl() {
+    const inp = q('seedUrl');
+    const v = (inp ? inp.value : '').trim();
+    if (!v) return;
+    if (looksLikeUrl(v)) {
+      if (!isLoggedIn()) {
+        openLoginModal();
+        toast(tr('loginRequiredUrl'));
+        return;
+      }
+      const btn = q('btnAttachUrl');
+      if (btn) { btn.disabled = true; btn.textContent = '…'; }
+      toast(tr('extractingUrl'));
+      try {
+        const data = await extractUrlContent(normalizeUrlInput(v));
+        const shortTitle = data.title.length > 48 ? `${data.title.slice(0, 48)}…` : data.title;
+        state.docTexts.push({ source: data.source, label: data.title, text: data.text });
+        state.seed = shortTitle;
+        state.seedBadge = data.source;
+        if (inp) inp.value = '';
+        q('seedDrawer')?.classList.add('hidden');
+        renderSeedArea();
+        toast(`${data.source}: ${shortTitle}`);
+      } catch (err) {
+        toast(`${tr('urlExtractFailed')}: ${err.message || err}`);
+      } finally {
+        if (btn) { btn.disabled = false; btn.textContent = tr('attach'); }
+      }
+      return;
+    }
+    // Plain-text reality note
+    const shortLabel = v.length > 44 ? `${v.slice(0, 44)}…` : v;
+    state.docTexts.push({ source: 'Note', label: shortLabel, text: v });
+    state.seed = shortLabel;
+    state.seedBadge = 'Note';
+    if (inp) inp.value = '';
+    q('seedDrawer')?.classList.add('hidden');
+    renderSeedArea();
+    toast(tr('toastLink'));
+  }
+
+  async function handleAddOrgNoteOrUrl() {
+    const inp = q('orgNoteInput');
+    if (!inp) return;
+    const v = inp.value.trim();
+    if (!v) return;
+
+    if (looksLikeUrl(v)) {
+      if (!isLoggedIn()) {
+        openLoginModal();
+        toast(tr('loginRequiredUrl'));
+        return;
+      }
+      const btn = q('btnOrgNoteAdd');
+      if (btn) { btn.disabled = true; btn.textContent = '…'; }
+      toast(tr('extractingUrl'));
+      try {
+        const data = await extractUrlContent(normalizeUrlInput(v));
+        const shortTitle = data.title.length > 56 ? `${data.title.slice(0, 56)}…` : data.title;
+        const charsK = Math.max(1, Math.round((data.length || 0) / 1000));
+        state.orgContexts.push({
+          type: 'url',
+          source: data.source,
+          label: shortTitle,
+          meta: `${charsK}k chars`,
+          text: data.text,
+        });
+        inp.value = '';
+        q('orgNoteRow')?.classList.add('hidden');
+        renderOrgCtx();
+        toast(`${data.source}: ${shortTitle}`);
+      } catch (err) {
+        toast(`${tr('urlExtractFailed')}: ${err.message || err}`);
+      } finally {
+        if (btn) { btn.disabled = false; btn.textContent = scCopy().orgNoteAdd; }
+      }
+      return;
+    }
+
+    const label = v.length > 60 ? `${v.slice(0, 60)}…` : v;
+    state.orgContexts.push({ type: 'note', source: 'Note', label, meta: '', text: v });
+    inp.value = '';
+    q('orgNoteRow')?.classList.add('hidden');
+    renderOrgCtx();
+    toast(scCopy().orgCtxAdded(label));
+  }
+
+  /* ================= SCREEN NAVIGATION ================= */
+  function stopStoryboardPlay() {
+    state.vPlaying = false;
+    clearInterval(state.vTimer);
+    state.vTimer = null;
+    const b = q('playBtn');
+    if (b) b.textContent = '▶';
+  }
+
+  function stopVideoPoll() {
+    clearTimeout(state.videoPollTimer);
+    state.videoPollTimer = null;
+  }
+
+  function revokeVideoBlob() {
+    if (state.realVideoBlobUrl) {
+      try { URL.revokeObjectURL(state.realVideoBlobUrl); } catch {}
+      state.realVideoBlobUrl = null;
+    }
+  }
+
+  function goScreen(n) {
+    stopStoryboardPlay();
+    stopVideoPoll();
+    arena.stop();
+    arena.stopLoop();
+    state.screen = n;
+    [1, 2, 3].forEach(i => q(`screen${i}`)?.classList.toggle('hidden', i !== n));
+    q('backLink')?.classList.toggle('hidden', n === 1);
+    if (n === 2) renderSandbox();
+    if (n === 3) renderResult();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  /* ================= SCREEN 1: PLAZA + REAL ACTIVITY TICKER ================= */
+  function renderCatTabs() {
+    const el = q('catTabs');
+    if (!el) return;
+    el.innerHTML = CATS.map(c => (
+      `<button type="button" class="u-tab ${state.cat === c.id ? 'active' : ''}" data-cat="${c.id}">${esc(tr('cats')[c.id])}</button>`
+    )).join('');
+  }
+
+  function renderPlaza() {
+    const grid = q('plazaGrid');
+    if (!grid) return;
+    const list = allCases().filter(c => state.cat === 'all' || (c.cats || []).includes(state.cat));
+    const scopeLabels = scCopy().tabs;
+    grid.innerHTML = list.map(raw => {
+      const c = lc(raw);
+      const liked = !!state.likedIds[c.id];
+      const likeCount = (Number(c.likes) || 0) + (liked ? 1 : 0);
+      const isNeg = c.tone === 'neg';
+      const cmp = c.compare || { left: c.stat, right: '', pct: 60 };
+      const scopeTag = c.scope && scopeLabels[c.scope] ? scopeLabels[c.scope] : '';
+      const metaLeft = c._isReal
+        ? `${esc(c.author || '@loka_user')} · ${esc(c.views || '1')} ${esc(tr('views'))}${c.remixes ? ` · ${c.remixes} Remix` : ''}`
+        : `${esc(c.views || '1')} ${esc(tr('views'))}`;
+      return `
+      <article class="card" data-open-case="${esc(c.id)}">
+        ${c._isReal ? `
+          <div class="card-top-meta">
+            <span class="card-badge-live"><span class="live-dot"></span>${esc(tr('liveBadge'))}</span>
+            <span class="card-badges-right">
+              ${scopeTag ? `<span class="card-badge-scope">${esc(scopeTag)}</span>` : ''}
+              ${c.videoReady ? `<span class="card-badge-video">▶ ${esc(tr('videoReadyBadge'))}</span>` : ''}
+              <span class="dur num">${c.agents || 100} Agents</span>
+            </span>
+          </div>` : ''}
+        <h3 class="card-q">${esc(c.title)}</h3>
+        <div class="card-verdict-row">
+          <span class="stat-hero ${esc(c.tone || 'blue')} num">${esc(c.stat)}</span>
+          <span class="dur num">▶ ${esc(c.duration || '0:45')}</span>
+        </div>
+        <div class="tension-wrap">
+          <div class="tension-labels">
+            <span class="left-lbl ${isNeg ? 'neg' : ''}">${esc(cmp.left)}</span>
+            <span>${esc(cmp.right)}</span>
+          </div>
+          <div class="tension-bar">
+            <div class="tension-fill ${isNeg ? 'neg' : ''}" style="width:${Math.max(10, Math.min(90, Number(cmp.pct) || 55))}%"></div>
+            <div class="tension-fill rest" style="width:${100 - Math.max(10, Math.min(90, Number(cmp.pct) || 55))}%"></div>
+          </div>
+        </div>
+        <div class="card-foot">
+          <span class="crowd-text num">${metaLeft}</span>
+          <div class="card-ops">
+            <button type="button" class="like-btn ${liked ? 'liked' : ''} num" data-like-case="${esc(c.id)}">▲ ${likeCount}</button>
+            <button type="button" class="remix-link" data-remix-case="${esc(c.id)}">Remix ↗</button>
+          </div>
+        </div>
+      </article>`;
+    }).join('');
+  }
+
+  function currentTickerList() {
+    if (Array.isArray(state.plazaActivity) && state.plazaActivity.length) {
+      return state.plazaActivity.map(it => (state.uiLang === 'en' ? (it.en || it.zh) : (it.zh || it.en))).filter(Boolean);
+    }
+    return tr('ticker');
+  }
+
+  function startTicker() {
+    clearInterval(state.tickerTimer);
+    const el = q('liveTicker');
+    const txt = q('liveTickerText');
+    if (!el || !txt) return;
+    const list = currentTickerList();
+    txt.textContent = list[state.tickerIdx % list.length] || '';
+    state.tickerTimer = setInterval(() => {
+      el.classList.add('fade');
+      setTimeout(() => {
+        const curList = currentTickerList();
+        if (curList.length) {
+          state.tickerIdx = (state.tickerIdx + 1) % curList.length;
+          txt.textContent = curList[state.tickerIdx];
+        }
+        el.classList.remove('fade');
+      }, 320);
+    }, 4200);
+  }
+
+  function stopTicker() {
+    clearInterval(state.tickerTimer);
+    state.tickerTimer = null;
+  }
+
+  function hydratePersistedChatMessages(messages, caseObj) {
+    if (!Array.isArray(messages) || !messages.length) return;
+    const extras = [];
+    for (let i = 0; i < messages.length; i++) {
+      const m = messages[i];
+      if (!m || m.role !== 'user') continue;
+      const next = messages[i + 1];
+      if (!next || next.role !== 'assistant') continue;
+      const qTxt = String(m.content || '').trim();
+      const aTxt = String(next.content || '').trim();
+      if (!qTxt || !aTxt) continue;
+      const target = m.target || next.target || (state.uiLang === 'en' ? 'Roundtable Panel' : '圆桌联席回应');
+      extras.push({
+        key: `saved-chat-${i}`,
+        name: target,
+        role: state.uiLang === 'en' ? 'Saved Q&A' : '历史追问记录',
+        round: state.uiLang === 'en' ? 'Saved' : '已存档',
+        stance: 'neutral',
+        color: '#2563eb',
+        isNew: false,
+        ref: { name: state.uiLang === 'en' ? 'Moderator' : '主持人追问', text: qTxt.slice(0, 80) },
+        text: aTxt,
+        likes: Number(caseObj?.debateLikesMap?.[`saved-chat-${i}`]) || 0,
+      });
+      state.panelHistory.push({ role: 'user', content: qTxt }, { role: 'assistant', content: aTxt });
+      i++;
+    }
+    if (extras.length) {
+      state.debateExtras = extras;
+    }
+  }
+
+  async function openCase(id) {
+    const raw = findCaseById(id);
+    if (!raw) return;
+    if (raw._isReal && raw.projectId) {
+      await openRealProject(raw.projectId, raw.shareToken || null);
+      return;
+    }
+    const c = lc(raw);
+    state.active = raw;
+    state.slots = { ...c.slots };
+    state.seed = c.seed;
+    state.seedBadge = '';
+    state.docTexts = [];
+    state.fromRun = false;
+    state.rTab = 'verdict';
+    state.vScene = 0;
+    state.vSec = 0;
+    state.debateFilter = 'all';
+    state.debateExtras = [];
+    state.quoteHistories = {};
+    state.panelHistory = [];
+    state.bonusPicked = {};
+    state.bonusCustomQuotes = [];
+    state.sensValue = 0;
+    state.realVideoUrl = null;
+    state.realVideoStatus = null;
+    revokeVideoBlob();
+    if (state.uiLang === 'en') state.copyTab = 'x';
+    goScreen(3);
+  }
+
+  async function openRealProject(projectId, shareToken = null) {
+    if (!projectId) return;
+    state.rTab = 'verdict';
+    state.vScene = 0;
+    state.vSec = 0;
+    state.debateFilter = 'all';
+    state.debateExtras = [];
+    state.quoteHistories = {};
+    state.panelHistory = [];
+    state.bonusPicked = {};
+    state.bonusCustomQuotes = [];
+    state.sensValue = 0;
+    state.realVideoUrl = null;
+    state.realVideoStatus = null;
+    revokeVideoBlob();
+
+    state.screen = 3;
+    [1, 2, 3].forEach(i => q(`screen${i}`)?.classList.toggle('hidden', i !== 3));
+    q('backLink')?.classList.remove('hidden');
+    q('s3Loading')?.classList.remove('hidden');
+    const lt = q('s3LoadingText');
+    if (lt) lt.textContent = tr('loadingProject');
+    q('resultWrap')?.classList.add('hidden');
+
+    try {
+      const caseObj = await loadProjectAsV2Case(projectId, shareToken);
+      state.active = caseObj;
+      state.slots = { ...caseObj.slots };
+      state.seed = caseObj.seed;
+      state.fromRun = false;
+
+      // Hydrate persisted chat history from bundle or GET /api/project/<id>/chat
+      let chatMsgs = Array.isArray(caseObj.chatMessages) ? caseObj.chatMessages : [];
+      if (!chatMsgs.length) {
+        chatMsgs = await fetchProjectChat(projectId, caseObj.shareToken || shareToken);
+      }
+      hydratePersistedChatMessages(chatMsgs, caseObj);
+
+      q('s3Loading')?.classList.add('hidden');
+      q('resultWrap')?.classList.remove('hidden');
+      renderResult();
+      checkRealVideoStatus(caseObj);
+    } catch (err) {
+      q('s3Loading')?.classList.add('hidden');
+      q('resultWrap')?.classList.remove('hidden');
+      toast(err.message || 'Failed to load simulation');
+      goScreen(1);
+    }
+  }
+
+  function remixCase(id, { bufferPct = null } = {}) {
+    const raw = findCaseById(id) || state.active;
+    if (!raw) return;
+    const c = lc(raw);
+    const targetScope = (raw.scope && ['personal', 'org', 'world'].includes(raw.scope))
+      ? raw.scope
+      : ((raw.cats && raw.cats.includes('org')) || (c.slots && c.slots.pathB)
+          ? 'org'
+          : (raw.cats && raw.cats.includes('world') ? 'world' : 'personal'));
+
+    state.scope = targetScope;
+    state.extraPlans = Array.isArray(c.slots?.extraPlans) ? [...c.slots.extraPlans] : [];
+    root.querySelectorAll('[data-ref="scopeTabs"] .scope-btn').forEach(b => {
+      b.classList.toggle('active', b.dataset.scope === targetScope);
+    });
+    applyMadlibsLayout(targetScope);
+    renderOrgCtx();
+    renderTopicRecs();
+
+    state.active = raw;
+    state.slots = { ...c.slots };
+    if (bufferPct != null && bufferPct > 0) {
+      const suffix = state.uiLang === 'en'
+        ? ` (with ${bufferPct}% policy buffer)`
+        : `（叠加 ${bufferPct}% 外部缓冲干预）`;
+      if (state.slots.event && !state.slots.event.includes(`${bufferPct}%`)) {
+        state.slots.event = `${state.slots.event}${suffix}`;
+      }
+    }
+    state.seed = c.seed || '';
+    state.seedBadge = '';
+    state.docTexts = [];
+    state.remixedFrom = raw._isReal && raw.projectId ? raw.projectId : null;
+    syncSlots(true);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    toast(tr('toastRemix'));
+  }
+
+  /* ================= SCREEN 2: SANDBOX CONFIRMATION ================= */
+  async function enterSandbox() {
+    const req = state.scope === 'org'
+      ? ['event', 'target', 'pathB', 'metric', 'horizon']
+      : ['event', 'target', 'metric', 'horizon'];
+    const miss = req.find(k => !(state.slots[k] || '').trim());
+    if (miss) {
+      const comp = q('composer');
+      if (comp) {
+        comp.classList.remove('shake');
+        void comp.offsetWidth;
+        comp.classList.add('shake');
+      }
+      q(`in-${miss}`)?.focus();
+      toast(tr('toastFill'));
+      return;
+    }
+
+    const matched = CASES.find(c => c.slots.event === state.slots.event || lc(c).slots.event === state.slots.event);
+    state.active = matched || CASES.find(c => c.id === SCOPE_DEFAULT_CASE[state.scope]) || CASES[0];
+    state.customCohorts = [];
+    state.selectedRole = null;
+    state.analyzedInsts = null;
+    state.analyzedCohorts = null;
+    state.topicAnalysis = null;
+    goScreen(2);
+
+    if (isLoggedIn()) {
+      const question = slotsToQuestion(state.slots, state.uiLang, state.scope, state.extraPlans);
+      state.analyzingTopic = true;
+      renderSandbox();
+      try {
+        const res = await analyzeV2Scenario(question);
+        if (state.screen === 2) {
+          state.analyzedInsts = res.inst && res.inst.length ? res.inst : null;
+          state.analyzedCohorts = res.cohorts && res.cohorts.length ? res.cohorts : null;
+          state.topicAnalysis = res.rawAnalysis || null;
+        }
+      } catch (err) {
+        console.warn('[v2] analyzeV2Scenario skipped:', err);
+      } finally {
+        state.analyzingTopic = false;
+        if (state.screen === 2) renderSandbox();
+      }
+    }
+  }
+
+  function currentSandboxRoles() {
+    const c = lc(state.active);
+    const extraPlansValid = (state.scope === 'org' && Array.isArray(state.extraPlans))
+      ? state.extraPlans.map((v, i) => ({ letter: String.fromCharCode(67 + i), val: String(v || '').trim() })).filter(x => x.val)
+      : [];
+    const extraInsts = extraPlansValid.map(x => ({
+      name: state.uiLang === 'en' ? `Plan ${x.letter}: ${x.val}` : `方案 ${x.letter}：${x.val}`,
+      w: state.uiLang === 'en' ? 'Custom' : '自定义',
+      d: state.uiLang === 'en' ? 'Added option evaluated alongside Plans A & B' : '已纳入多路径对照推演的自定义候选方案',
+      p: state.uiLang === 'en'
+        ? [['Option', `Plan ${x.letter}`], ['Metric', state.slots.metric], ['Status', 'Ready']]
+        : [['路径', `方案 ${x.letter}`], ['核心指标', state.slots.metric], ['状态', '待对比推演']],
+    }));
+    const insts = [...(state.analyzedInsts || c.insts || []), ...extraInsts];
+    const baseCohorts = state.analyzedCohorts || c.cohorts || [];
+    return {
+      insts,
+      cohorts: [...baseCohorts, ...state.customCohorts],
+    };
+  }
+
+  function renderSandbox() {
+    const titleEl = q('s2Title');
+    if (titleEl) {
+      titleEl.textContent = slotsToQuestion(state.slots, state.uiLang, state.scope, state.extraPlans);
+    }
+
+    const [k1, k2] = scCopy().kickers[state.scope] || scCopy().kickers.world;
+    const el1 = q('kickerInst');
+    const el2 = q('kickerCohort');
+    if (el1) el1.textContent = k1;
+    if (el2) el2.textContent = k2;
+
+    const sEl = q('s2Seed');
+    if (sEl) {
+      const orgCtxSummary = (state.scope === 'org' && state.orgContexts && state.orgContexts.length)
+        ? state.orgContexts.map(x => x.label).join(' · ')
+        : '';
+      if (orgCtxSummary) {
+        sEl.textContent = `${state.uiLang === 'en' ? 'Project context: ' : '项目背景：'}${orgCtxSummary}`;
+        sEl.classList.remove('hidden');
+      } else if (state.seed) {
+        sEl.textContent = `${tr('anchorPrefix')}${state.seed}`;
+        sEl.classList.remove('hidden');
+      } else {
+        sEl.classList.add('hidden');
+      }
+    }
+
+    const anEl = q('s2Analyzing');
+    if (anEl) {
+      anEl.classList.toggle('hidden', !state.analyzingTopic);
+      const txt = q('s2AnalyzingText');
+      if (txt) txt.textContent = tr('analyzingTopic');
+    }
+
+    const { insts, cohorts } = currentSandboxRoles();
+
+    const instGrid = q('instGrid');
+    if (instGrid) {
+      instGrid.innerHTML = insts.map((x, i) => `
+        <button type="button" class="role-card ${state.selectedRole === `i-${i}` ? 'selected' : ''}" data-role="i-${i}">
+          <div class="role-top"><span class="role-name">${esc(x.name)}</span><span class="role-weight num">${esc(x.w)}</span></div>
+          <div class="role-desc">${esc(x.d)}</div>
+        </button>
+      `).join('');
+    }
+
+    const cohortGrid = q('cohortGrid');
+    if (cohortGrid) {
+      cohortGrid.innerHTML = cohorts.map((x, i) => `
+        <button type="button" class="role-card ${state.selectedRole === `c-${i}` ? 'selected' : ''}" data-role="c-${i}">
+          <div class="role-top"><span class="role-name">${esc(x.name)}</span><span class="role-weight num">${esc(x.w)}</span></div>
+          <div class="role-desc">${esc(x.d)}</div>
+        </button>
+      `).join('');
+    }
+
+    const detail = q('roleDetail');
+    if (detail) {
+      if (!state.selectedRole) {
+        detail.classList.add('hidden');
+      } else {
+        const [t, idxStr] = state.selectedRole.split('-');
+        const idx = parseInt(idxStr, 10);
+        const obj = t === 'i' ? insts[idx] : cohorts[idx];
+        if (obj && Array.isArray(obj.p) && obj.p.length) {
+          detail.innerHTML = obj.p.map(([k, v]) => `<div><span>${esc(k)}</span><strong>${esc(v)}</strong></div>`).join('');
+          detail.classList.remove('hidden');
+        } else {
+          detail.classList.add('hidden');
+        }
+      }
+    }
+
+    const th = q('tierHint');
+    if (th) th.textContent = tr('tierHints')[state.tier];
+    updateCostLine();
+    syncSimRunUi();
+  }
+
+  function updateCostLine() {
+    const t = TIERS[state.tier] || TIERS.std;
+    const cl = q('costLine');
+    if (cl) {
+      cl.textContent = tr('estCost')(state.uiLang === 'en' ? t.eta : t.etaZh);
+    }
+    const en = q('etaNote');
+    if (en) en.textContent = tr('etaNote');
+  }
+
+  function syncSimRunUi(pct = null, text = null) {
+    const prog = q('inlineProg');
+    const fill = q('progFill');
+    const pctEl = q('progPct');
+    const txtEl = q('progText');
+    const btn = q('btnRun');
+    if (prog) prog.classList.toggle('hidden', !state.isSimRunning);
+    if (btn) {
+      btn.disabled = state.isSimRunning;
+      btn.textContent = tr('runBtn');
+    }
+    if (pct != null && fill) fill.style.width = `${Math.max(0, Math.min(100, pct))}%`;
+    if (pct != null && pctEl) pctEl.textContent = `${Math.round(pct)}%`;
+    if (text != null && txtEl) txtEl.textContent = text;
+  }
+
+  async function runRealSimulation() {
+    if (state.isSimRunning) return;
+    if (!isLoggedIn()) {
+      openLoginModal();
+      toast(tr('loginRequiredRun'));
+      return;
+    }
+
+    const extraPlansClean = (state.scope === 'org' ? state.extraPlans : [])
+      .map(v => String(v || '').trim())
+      .filter(Boolean);
+    const question = slotsToQuestion(state.slots, state.uiLang, state.scope, extraPlansClean);
+    const timeHorizon = slotsToHorizon(state.slots);
+    const models = [...root.querySelectorAll('[data-ref="advPanel"] input[data-model]:checked')]
+      .map(el => el.dataset.model);
+    const publishPublic = Boolean(q('chkPublish')?.checked);
+    const { cohorts } = currentSandboxRoles();
+    const axes = cohorts.map(c => `${c.name}: ${c.d}`);
+    const combinedDocText = buildCombinedDocText();
+    const cleanSlots = { ...state.slots };
+    if (state.scope === 'org') {
+      cleanSlots.planA = cleanSlots.target || '';
+      cleanSlots.planB = cleanSlots.pathB || '';
+      if (extraPlansClean.length) cleanSlots.extraPlans = extraPlansClean;
+    } else {
+      delete cleanSlots.pathB;
+      delete cleanSlots.planA;
+      delete cleanSlots.planB;
+      delete cleanSlots.extraPlans;
+    }
+    const seedLabel = state.scope === 'org' && state.orgContexts.length
+      ? state.orgContexts.map(x => x.label).join(' · ')
+      : state.seed;
+    const targetCategory = state.cat !== 'all' ? state.cat : state.scope;
+
+    state.isSimRunning = true;
+    state.activeRunId = null;
+    if (state.pollAbort) state.pollAbort.abort();
+    state.pollAbort = new AbortController();
+    syncSimRunUi(4, state.uiLang === 'en' ? 'Preparing V2 simulation…' : '正在启动纯 Python 推演…');
+
+    try {
+      const caseObj = await executeV2Simulation(
+        {
+          question,
+          scope: state.scope,
+          timeHorizon,
+          tier: state.tier,
+          models: models.length ? models : ['IO', 'CGE'],
+          topicAnalysis: state.topicAnalysis,
+          axes,
+          docText: combinedDocText,
+          publishPublic,
+          category: targetCategory,
+          slots: cleanSlots,
+          seed: seedLabel,
+          videoRatio: state.ratio,
+          subLang: state.subLang,
+          remixedFrom: state.remixedFrom,
+        },
+        {
+          signal: state.pollAbort.signal,
+          onRunStarted: (runId) => {
+            state.activeRunId = runId;
+          },
+          onProgress: (pct, stageText, runId) => {
+            if (runId) state.activeRunId = runId;
+            syncSimRunUi(pct, stageText);
+          },
+        },
+      );
+
+      state.isSimRunning = false;
+      state.activeRunId = null;
+      state.remixedFrom = null;
+      syncSimRunUi(100, 'Done');
+      state.active = caseObj;
+      state.fromRun = true;
+      state.vRatio = state.ratio;
+      state.rTab = 'verdict';
+      state.vScene = 0;
+      state.vSec = 0;
+      state.debateFilter = 'all';
+      state.debateExtras = [];
+      state.quoteHistories = {};
+      state.panelHistory = [];
+      state.bonusPicked = {};
+      state.bonusCustomQuotes = [];
+      state.sensValue = 0;
+      state.realVideoUrl = null;
+      state.realVideoStatus = null;
+      revokeVideoBlob();
+
+      if (caseObj.published) {
+        state.plazaRealCases = [caseObj, ...state.plazaRealCases.filter(x => x.projectId !== caseObj.projectId)];
+      }
+      goScreen(3);
+      checkRealVideoStatus(caseObj);
+    } catch (err) {
+      state.isSimRunning = false;
+      state.activeRunId = null;
+      syncSimRunUi(0, '');
+      if (err.message === 'aborted') return;
+      if (err.cancelled) {
+        toast(tr('toastCancelled'));
+      } else if (err.code === 'concurrent_run_blocked' && err.activeRunId) {
+        toast(state.uiLang === 'en'
+          ? 'A simulation is already running — reconnecting…'
+          : '已有运行中的推演，正在自动重连…');
+        reattachRunIfAny();
+      } else if (err.status === 403) {
+        toast(state.uiLang === 'en' ? 'Invite code required to run simulations' : '启动推演需要内测邀请码');
+      } else {
+        toast(err.message || 'Simulation failed');
+      }
+    }
+  }
+
+  async function handleCancelRun() {
+    if (!state.activeRunId) {
+      if (state.pollAbort) state.pollAbort.abort();
+      state.isSimRunning = false;
+      syncSimRunUi(0, '');
+      return;
+    }
+    const btn = q('btnCancelRun');
+    if (btn) btn.textContent = tr('cancellingRun');
+    try {
+      await cancelV2Run(state.activeRunId);
+      toast(tr('toastCancelled'));
+    } catch (err) {
+      toast(err.message || 'Could not cancel run');
+    } finally {
+      if (btn) btn.textContent = tr('cancelRun');
+    }
+  }
+
+  async function reattachRunIfAny() {
+    if (state.isSimRunning || !isLoggedIn()) return;
+    if (state.pollAbort) state.pollAbort.abort();
+    state.pollAbort = new AbortController();
+
+    const attached = await reattachActiveV2Run({
+      signal: state.pollAbort.signal,
+      onProgress: (pct, stageText, runId) => {
+        state.activeRunId = runId;
+        state.isSimRunning = true;
+        if (state.screen === 2) syncSimRunUi(pct, stageText);
+      },
+    });
+    if (!attached) return;
+
+    if (attached.status === 'completed' && attached.projectId) {
+      if (state.screen !== 3) {
+        openRealProject(attached.projectId);
+      }
+      return;
+    }
+
+    if (attached.promise) {
+      state.isSimRunning = true;
+      state.activeRunId = attached.runId;
+      if (state.screen === 1) goScreen(2);
+      else renderSandbox();
+
+      attached.promise.then((caseObj) => {
+        state.isSimRunning = false;
+        state.activeRunId = null;
+        syncSimRunUi(100, '');
+        state.active = caseObj;
+        state.fromRun = true;
+        goScreen(3);
+        checkRealVideoStatus(caseObj);
+      }).catch((err) => {
+        state.isSimRunning = false;
+        state.activeRunId = null;
+        syncSimRunUi(0, '');
+        if (err.message !== 'aborted' && !err.cancelled) {
+          toast(err.message || 'Simulation failed');
+        }
+      });
+    }
+  }
+
+  /* ================= SCREEN 3: 5-TAB RESULT STUDIO ================= */
+  function renderResult() {
+    const c = lc(state.active);
+    if (!c) return;
+    const agents = state.fromRun ? (TIERS[state.tier]?.agents || c.agents) : (c.agents || 100);
+    const rounds = state.fromRun ? (TIERS[state.tier]?.rounds || c.rounds) : (c.rounds || 6);
+
+    const rTitle = q('rTitle');
+    if (rTitle) rTitle.textContent = c.title;
+
+    const pubBtn = q('btnPublishPlaza');
+    if (pubBtn) {
+      if (c._isReal && c.projectId && !getShareToken()) {
+        pubBtn.classList.remove('hidden');
+        pubBtn.classList.toggle('published', Boolean(c.published));
+        pubBtn.textContent = c.published ? tr('publishedPlaza') : tr('publishPlaza');
+      } else {
+        pubBtn.classList.add('hidden');
+      }
+    }
+
+    const vpId = q('vpId');
+    if (vpId) vpId.textContent = `LOKA WORLD · #${c.id}`;
+    const vpScale = q('vpScale');
+    if (vpScale) vpScale.textContent = `${agents} Agents · ${rounds} Rounds`;
+    const stat = q('vpStat');
+    if (stat) {
+      stat.textContent = c.stat;
+      stat.className = `vp-stat ${c.tone || 'blue'} num`;
+    }
+    const vpSub = q('vpSub');
+    if (vpSub) vpSub.textContent = c.insight;
+    const vpBars = q('vpBars');
+    if (vpBars) {
+      vpBars.innerHTML = (c.bars || []).map(b => `
+        <div>
+          <div class="bar-head"><span>${esc(b.label)}</span><strong class="num">${esc(b.val)}</strong></div>
+          <div class="bar-track"><div class="bar-fill ${esc(b.tone || 'blue')}" style="width:${Math.max(4, Math.min(100, Number(b.pct) || 50))}%"></div></div>
+        </div>
+      `).join('');
+    }
+    const vpSeed = q('vpSeed');
+    if (vpSeed) vpSeed.textContent = c.seed || '';
+    const vpDue = q('vpDue');
+    if (vpDue) vpDue.textContent = `${tr('duePrefix')} ${c.due || ''}`;
+
+    renderPostsContent();
+    renderQuotes();
+    renderReport();
+    renderVideoTab();
+    renderDebate();
+    switchRTab(state.rTab);
+  }
+
+  function switchRTab(t) {
+    if (t !== 'replay') {
+      arena.stop();
+      arena.stopLoop();
+    }
+    if (t !== 'video') {
+      stopStoryboardPlay();
+    }
+    state.rTab = t;
+    root.querySelectorAll('[data-ref="rTabs"] .u-tab').forEach(b => {
+      b.classList.toggle('active', b.dataset.rtab === t);
+    });
+    ['verdict', 'report', 'video', 'debate', 'replay'].forEach(k => {
+      q(`tab-${k}`)?.classList.toggle('hidden', k !== t);
+    });
+    if (t === 'video') {
+      renderVideoTab();
+    }
+    if (t === 'replay') {
+      requestAnimationFrame(() => arena.loadCase(state.active, { autoStartLoop: true }));
+    }
+  }
+
+  /* ---- Tab 1: Posts (X Thread / Xiaohongshu / LinkedIn) ---- */
+  function currentPostCopyText() {
+    const c = lc(state.active);
+    if (!c || !c.copy) return '';
+    return c.copy[state.copyTab] || c.copy.x || '';
+  }
+
+  function renderPostsContent() {
+    const box = q('postsContent');
+    if (!box) return;
+    const c = lc(state.active);
+    const sc = scCopy();
+    if (!c) return;
+    root.querySelectorAll('[data-ref="copyTabs"] button').forEach(b => {
+      b.classList.toggle('active', b.dataset.copy === state.copyTab);
+    });
+    const rawText = currentPostCopyText();
+    if (state.copyTab === 'x') {
+      const blocks = String(rawText).split(/\n\n+/).map(s => s.trim()).filter(Boolean);
+      const tweets = blocks.length >= 3
+        ? [blocks[0], blocks.slice(1, -1).join('\n\n'), blocks[blocks.length - 1]]
+        : (blocks.length ? blocks : [rawText]);
+      box.innerHTML = `<div class="thread-list">${tweets.map((tw, i) => `
+        <article class="thread-item">
+          <div class="thread-meta"><strong>${esc(sc.threadHandle)}</strong><span class="num">${esc(sc.tweetLbl(i + 1, tweets.length))}</span></div>
+          <p class="thread-text">${esc(tw)}</p>
+        </article>
+      `).join('')}</div>`;
+    } else {
+      box.innerHTML = `<pre class="xhs-card">${esc(rawText)}</pre>`;
+    }
+    const btn = q('copyBtn');
+    if (btn) btn.textContent = tr('copyText');
+  }
+
+  /* ---- Tab 3: Dedicated Video Studio ---- */
+  function setVideoRatio(r) {
+    state.vRatio = r;
+    q('vr169')?.classList.toggle('active', r === '16:9');
+    q('vr916')?.classList.toggle('active', r === '9:16');
+    q('vStage')?.classList.toggle('vertical', r === '9:16');
+  }
+
+  function syncVideoSubLangButtons() {
+    root.querySelectorAll('[data-ref="videoSubLangSwitch"] button').forEach(b => {
+      b.classList.toggle('active', b.dataset.vsublang === state.subLang);
+    });
+  }
+
+  function getBonusQuotePool(c) {
+    const items = [];
+    (c.quotes || []).forEach((quo, i) => {
+      items.push({
+        key: `${c.id}-q-${i}`,
+        name: quo.name,
+        role: quo.role,
+        text: quo.text,
+      });
+    });
+    // Include any follow-up answers the user explicitly added to bonus reel
+    (state.bonusCustomQuotes || []).forEach((bq) => {
+      items.push(bq);
+    });
+    // Also surface up to 2 sharpest roundtable quotes not already in quotes
+    const existingNames = new Set(items.map(x => x.name));
+    (c.debates || []).forEach((d, idx) => {
+      if (items.length < 5 && d.text && !existingNames.has(d.n)) {
+        existingNames.add(d.n);
+        items.push({
+          key: `${c.id}-d-${idx}`,
+          name: d.n,
+          role: d.role || d.r || 'Roundtable',
+          text: d.text,
+        });
+      }
+    });
+    return items;
+  }
+
+  function getSelectedBonusQuotes() {
+    const c = lc(state.active);
+    if (!c) return [];
+    const pool = getBonusQuotePool(c);
+    return pool
+      .filter(it => state.bonusPicked[it.key])
+      .map(it => ({ name: it.name, role: it.role, text: it.text }));
+  }
+
+  function renderVideoTab() {
+    const c = lc(state.active);
+    if (!c) return;
+    const sc = scCopy();
+
+    const sh = q('lblScriptHead');
+    const cs = q('btnCopyScript');
+    const bh = q('lblBonusHead');
+    const sb = q('videoScriptBody');
+    const bl = q('bonusList');
+    const dlBtn = q('btnDlMp4');
+    if (sh) sh.textContent = sc.scriptHead;
+    if (cs) cs.textContent = sc.copyScript;
+    if (bh) bh.textContent = sc.bonusHead;
+    if (dlBtn) dlBtn.textContent = state.uiLang === 'en' ? 'Download MP4' : '下载 MP4';
+
+    if (sb) {
+      sb.textContent = (c.copy && c.copy.script)
+        ? c.copy.script
+        : (c.scenes || []).map((s, i) => `[0${i + 1}] ${s.t}. ${s.c}`).join('\n');
+    }
+
+    if (bl) {
+      const pool = getBonusQuotePool(c);
+      bl.innerHTML = pool.map(it => {
+        const picked = !!state.bonusPicked[it.key];
+        return `
+          <div class="bonus-card ${picked ? 'picked' : ''}">
+            <div class="bonus-text">${esc(it.text)}</div>
+            <div class="bonus-foot">
+              <span>${esc(it.name)}${it.role ? ` · ${esc(it.role)}` : ''}</span>
+              <button type="button" class="copy-btn" data-toggle-bonus="${esc(it.key)}">${esc(picked ? sc.bonusPicked : sc.bonusPick)}</button>
+            </div>
+          </div>`;
+      }).join('');
+    }
+
+    setVideoRatio(state.vRatio);
+    syncVideoSubLangButtons();
+    renderVideoArea();
+  }
+
+  function renderVideoArea() {
+    const c = lc(state.active);
+    const stage = q('vStage');
+    const bar = q('vStoryboardBar');
+    const genBar = q('videoGenBar');
+    const genMsg = q('videoGenMsg');
+    const genBtn = q('btnGenVideo');
+    const pill = q('videoStatusPill');
+    if (!stage || !c) return;
+
+    const hasRealMp4 = Boolean(c._isReal && state.realVideoUrl);
+    if (hasRealMp4) {
+      stopStoryboardPlay();
+      stage.classList.add('has-video');
+      stage.innerHTML = `<video class="v2-real-video" controls playsinline src="${esc(state.realVideoUrl)}"></video>`;
+      bar?.classList.add('hidden');
+      if (pill) {
+        pill.textContent = tr('videoReady');
+        pill.className = 'video-status-pill ready';
+        pill.classList.remove('hidden');
+      }
+      // Still allow owner to re-render with new aspect / subLang / bonus quotes
+      if (c._isReal && c.projectId && !getShareToken() && isLoggedIn()) {
+        genBar?.classList.remove('hidden');
+        const selCount = getSelectedBonusQuotes().length;
+        if (genMsg) {
+          genMsg.textContent = state.uiLang === 'en'
+            ? `MP4 ready (${state.vRatio} · ${state.subLang.toUpperCase()}${selCount ? ` · +${selCount} bonus` : ''})`
+            : `MP4 已就绪（${state.vRatio} · 字幕 ${state.subLang.toUpperCase()}${selCount ? ` · +${selCount} 番外` : ''}）`;
+        }
+        if (genBtn) {
+          genBtn.disabled = false;
+          genBtn.textContent = tr('regenRealVideo');
+        }
+      } else {
+        genBar?.classList.add('hidden');
+      }
+      return;
+    }
+
+    // Storyboard preview mode
+    stage.classList.remove('has-video');
+    bar?.classList.remove('hidden');
+    const scenes = Array.isArray(c.scenes) && c.scenes.length
+      ? c.scenes
+      : [{ t: c.title, s: c.insight, c: c.stat }];
+    const idx = Math.min(scenes.length - 1, Math.max(0, state.vScene));
+    const sc = scenes[idx];
+    const totalSec = Number(c.sec) || 45;
+    stage.innerHTML = `
+      <div class="vs-top">
+        <span>LOKA WORLD · #${esc(c.id)}</span>
+        <span class="num">${idx + 1} / ${scenes.length}</span>
+      </div>
+      <div>
+        <h5 class="vs-title">${esc(sc.t)}</h5>
+        <p class="vs-sub">${esc(sc.s)}</p>
+      </div>
+      <div class="vs-cap">${esc(sc.c)}</div>
+    `;
+    const scrubFill = q('scrubFill');
+    if (scrubFill) scrubFill.style.width = `${Math.min(100, Math.round((state.vSec / totalSec) * 100))}%`;
+    const fmt = s => {
+      const m = Math.floor(s / 60);
+      const sec = Math.round(s % 60);
+      return `${String(m).padStart(2, '0')}:${String(sec).padStart(2, '0')}`;
+    };
+    const vTime = q('vTime');
+    if (vTime) vTime.textContent = `${fmt(state.vSec)} / ${fmt(totalSec)}`;
+
+    if (c._isReal && c.projectId && !getShareToken()) {
+      genBar?.classList.remove('hidden');
+      const st = state.realVideoStatus;
+      const isRendering = st && (st.status === 'running' || st.status === 'queued' || st.status === 'rendering');
+      if (isRendering) {
+        const pct = typeof st.progress === 'number' ? `${Math.round(st.progress)}%` : '';
+        if (genMsg) genMsg.textContent = `${tr('videoRendering')} ${st.stage || ''} ${pct}`.trim();
+        if (genBtn) {
+          genBtn.disabled = true;
+          genBtn.textContent = tr('videoRendering');
+        }
+        if (pill) {
+          pill.textContent = `${tr('videoRendering')} ${pct}`.trim();
+          pill.className = 'video-status-pill';
+          pill.classList.remove('hidden');
+        }
+      } else {
+        if (genMsg) genMsg.textContent = tr('videoStoryboardHint');
+        if (genBtn) {
+          genBtn.disabled = false;
+          genBtn.textContent = tr('genRealVideo');
+        }
+        pill?.classList.add('hidden');
+      }
+    } else {
+      genBar?.classList.add('hidden');
+      pill?.classList.add('hidden');
+    }
+  }
+
+  async function checkRealVideoStatus(caseObj) {
+    if (!caseObj || !caseObj._isReal || !caseObj.projectId) return;
+    stopVideoPoll();
+    try {
+      const st = await getVideoStatus(caseObj.projectId, caseObj.shareToken || null);
+      if (state.active !== caseObj || state.screen !== 3) return;
+      state.realVideoStatus = st;
+      if (st && (st.status === 'ready' || st.status === 'completed' || st.available)) {
+        try {
+          const url = await fetchAuthorizedVideoBlobUrl(caseObj.projectId, caseObj.shareToken || null);
+          if (state.active !== caseObj) {
+            if (url.startsWith('blob:')) URL.revokeObjectURL(url);
+            return;
+          }
+          revokeVideoBlob();
+          if (url.startsWith('blob:')) state.realVideoBlobUrl = url;
+          state.realVideoUrl = url;
+          caseObj.videoReady = true;
+        } catch (e) {
+          console.warn('[v2] video blob fetch failed:', e);
+        }
+        renderVideoArea();
+        return;
+      }
+      renderVideoArea();
+      if (st && (st.status === 'running' || st.status === 'queued' || st.status === 'rendering')) {
+        state.videoPollTimer = setTimeout(() => checkRealVideoStatus(caseObj), 3000);
+      }
+    } catch {
+      renderVideoArea();
+    }
+  }
+
+  async function handleGenerateVideo() {
+    const c = state.active;
+    if (!c || !c._isReal || !c.projectId) return;
+    if (!isLoggedIn()) {
+      openLoginModal();
+      return;
+    }
+    const force = Boolean(state.realVideoUrl);
+    revokeVideoBlob();
+    state.realVideoUrl = null;
+    state.realVideoStatus = { status: 'running', stage: 'Script & TTS…', progress: 5 };
+    renderVideoArea();
+    try {
+      const st = await triggerVideoGeneration(c.projectId, {
+        aspect: state.vRatio,
+        subLang: state.subLang,
+        bonusQuotes: getSelectedBonusQuotes(),
+        force,
+      });
+      state.realVideoStatus = st || { status: 'running', progress: 10 };
+      renderVideoArea();
+      state.videoPollTimer = setTimeout(() => checkRealVideoStatus(c), 2500);
+    } catch (err) {
+      state.realVideoStatus = null;
+      renderVideoArea();
+      toast(err.message || 'Video generation failed');
+    }
+  }
+
+  function toggleStoryboardPlay() {
+    if (state.vPlaying) {
+      stopStoryboardPlay();
+      return;
+    }
+    const c = lc(state.active);
+    const totalSec = Number(c.sec) || 45;
+    if (state.vSec >= totalSec - 1) {
+      state.vSec = 0;
+      state.vScene = 0;
+    }
+    state.vPlaying = true;
+    const b = q('playBtn');
+    if (b) b.textContent = '❚❚';
+    state.vTimer = setInterval(() => {
+      state.vSec += 1;
+      if (state.vSec >= totalSec) {
+        state.vSec = totalSec;
+        renderVideoArea();
+        stopStoryboardPlay();
+        return;
+      }
+      const nScenes = Math.max(1, (c.scenes || []).length);
+      state.vScene = Math.min(nScenes - 1, Math.floor((state.vSec / totalSec) * nScenes));
+      renderVideoArea();
+    }, 420);
+  }
+
+  /* ---- PNG Poster Export (1080x640 Canvas) ---- */
+  function exportPng() {
+    const c = lc(state.active);
+    if (!c) return;
+    const cv = document.createElement('canvas');
+    cv.width = 1080;
+    cv.height = 640;
+    const ctx = cv.getContext('2d');
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, 1080, 640);
+    ctx.strokeStyle = 'rgba(20,20,19,0.08)';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(24, 24, 1032, 592);
+
+    ctx.fillStyle = '#a8a29e';
+    ctx.font = '600 20px "Plus Jakarta Sans", -apple-system, sans-serif';
+    ctx.fillText(`LOKA WORLD · #${c.id}`, 72, 86);
+    ctx.textAlign = 'right';
+    ctx.fillText(`${c.agents || 100} Agents · ${c.rounds || 6} Rounds`, 1008, 86);
+    ctx.textAlign = 'left';
+
+    ctx.fillStyle = c.tone === 'neg' ? '#dc2626' : '#1d4ed8';
+    ctx.font = 'bold 88px "Familjen Grotesk", -apple-system, sans-serif';
+    ctx.fillText(String(c.stat || ''), 72, 198);
+
+    ctx.fillStyle = '#141413';
+    ctx.font = 'bold 26px "Plus Jakarta Sans", -apple-system, sans-serif';
+    const titleStr = String(c.title || '');
+    ctx.fillText(titleStr.length > 44 ? `${titleStr.slice(0, 44)}…` : titleStr, 72, 258, 936);
+
+    ctx.fillStyle = '#57534e';
+    ctx.font = '20px "Plus Jakarta Sans", -apple-system, sans-serif';
+    const insStr = String(c.insight || '');
+    ctx.fillText(insStr.length > 68 ? `${insStr.slice(0, 68)}…` : insStr, 72, 302, 936);
+
+    (c.bars || []).slice(0, 4).forEach((b, i) => {
+      const y = 376 + i * 52;
+      ctx.fillStyle = '#141413';
+      ctx.font = '500 19px "Plus Jakarta Sans", -apple-system, sans-serif';
+      const lbl = String(b.label || '');
+      ctx.fillText(lbl.length > 16 ? `${lbl.slice(0, 15)}…` : lbl, 72, y, 250);
+      ctx.fillStyle = '#f0f0ed';
+      ctx.fillRect(340, y - 14, 520, 12);
+      ctx.fillStyle = b.tone === 'neg' ? '#dc2626' : (b.tone === 'blue' ? '#2563eb' : '#a8a29e');
+      ctx.fillRect(340, y - 14, Math.round(Math.max(4, Math.min(100, Number(b.pct) || 50)) * 5.2), 12);
+      ctx.fillStyle = '#141413';
+      ctx.font = 'bold 19px "Plus Jakarta Sans", -apple-system, sans-serif';
+      ctx.fillText(String(b.val || ''), 884, y, 124);
+    });
+
+    ctx.fillStyle = '#a8a29e';
+    ctx.font = '16px "Plus Jakarta Sans", -apple-system, sans-serif';
+    ctx.fillText(`${c.seed || 'Loka World'}`, 72, 590, 620);
+    ctx.textAlign = 'right';
+    ctx.fillText('world.loka.global', 1008, 590);
+
+    const a = document.createElement('a');
+    a.download = `loka-${c.id}.png`;
+    a.href = cv.toDataURL('image/png');
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    toast(`loka-${c.id}.png`);
+  }
+
+  async function handleCopyShareLink() {
+    const c = state.active;
+    if (!c) return;
+    if (c._isReal && c.projectId) {
+      try {
+        if (c.shareToken) {
+          const url = `${window.location.origin}/?share=${encodeURIComponent(c.shareToken)}#studio?project=${encodeURIComponent(c.projectId)}`;
+          await navigator.clipboard.writeText(url);
+          toast(tr('toastCopiedLink'));
+          return;
+        }
+        if (isLoggedIn()) {
+          const data = await mintShareLink(c.projectId);
+          c.shareToken = data.token;
+          const url = data.url || `${window.location.origin}/?share=${encodeURIComponent(data.token)}#studio?project=${encodeURIComponent(c.projectId)}`;
+          await navigator.clipboard.writeText(url);
+          toast(tr('toastCopiedLink'));
+          return;
+        }
+      } catch (err) {
+        toast(err.message || 'Share link failed');
+        return;
+      }
+    }
+    const fallbackUrl = `${window.location.origin}${window.location.pathname}#v2?case=${encodeURIComponent(c.id)}`;
+    try { await navigator.clipboard.writeText(fallbackUrl); } catch {}
+    toast(tr('toastCopiedLink'));
+  }
+
+  async function handlePublishToPlaza() {
+    const c = state.active;
+    if (!c || !c._isReal || !c.projectId || c.published) return;
+    if (!isLoggedIn()) {
+      openLoginModal();
+      return;
+    }
+    try {
+      const pubData = await publishToPlaza(c.projectId, {
+        is_public: true,
+        category: (c.cats && c.cats[0]) || c.scope || 'world',
+        scope: c.scope || state.scope,
+        slots: c.slots,
+        seed: c.seed,
+      });
+      c.published = true;
+      if (pubData && pubData.share_token && !c.shareToken) {
+        c.shareToken = pubData.share_token;
+      }
+      state.plazaRealCases = [c, ...state.plazaRealCases.filter(x => x.projectId !== c.projectId)];
+      renderResult();
+      toast(tr('toastPublished'));
+    } catch (err) {
+      toast(err.message || 'Publish failed');
+    }
+  }
+
+  /* ---- Quotes with Real LLM Streaming Follow-Up + Persisted /chat + Bonus Reel Hook ---- */
+  function renderQuotes() {
+    const c = lc(state.active);
+    const grid = q('quotesGrid');
+    if (!grid || !c) return;
+    grid.innerHTML = (c.quotes || []).map((quo, i) => `
+      <article class="q-card">
+        <div class="q-author"><strong>${esc(quo.name)}</strong>${esc(quo.role)}</div>
+        <p class="q-text">${esc(quo.text)}</p>
+        <button type="button" class="q-ask-btn" data-toggle-fu="${i}">${esc(tr('askBtn'))}</button>
+        <div class="fu-area hidden" data-ref="fu-${i}">
+          <div class="fu-chips">
+            ${(quo.chips || []).map(ch => `<button type="button" class="fu-chip" data-ask-fu="${i}" data-fu-preset="${esc(ch)}">${esc(ch)}</button>`).join('')}
+          </div>
+          <div class="fu-row">
+            <input data-ref="fui-${i}" data-fu-input="${i}" type="text" placeholder="${esc(tr('askPh'))}" />
+            <button type="button" class="copy-btn" data-ask-fu="${i}">${esc(tr('askGo'))}</button>
+          </div>
+          <div class="fu-reply hidden" data-ref="fur-${i}"></div>
+        </div>
+      </article>
+    `).join('');
+  }
+
+  async function askQuoteFollowUp(i, presetText) {
+    const c = lc(state.active);
+    const quo = (c.quotes || [])[i];
+    if (!quo) return;
+    const inp = q(`fui-${i}`);
+    const qTxt = String(presetText || (inp ? inp.value : '') || '').trim();
+    if (!qTxt) return;
+    if (inp) inp.value = '';
+    const out = q(`fur-${i}`);
+    if (!out) return;
+    out.classList.remove('hidden');
+    out.classList.add('streaming');
+    out.textContent = tr('thinking');
+
+    let finalAnswer = '';
+    if (isLoggedIn()) {
+      try {
+        if (!state.quoteHistories[i]) state.quoteHistories[i] = [];
+        finalAnswer = await streamAgentFollowUp(
+          state.active,
+          {
+            agentName: quo.name,
+            agentRole: quo.role,
+            question: qTxt,
+            history: state.quoteHistories[i],
+          },
+          (acc) => {
+            out.textContent = acc;
+          },
+        );
+        if (state.active._isReal && state.active.projectId && finalAnswer) {
+          saveProjectChat(state.active.projectId, {
+            question: `@${quo.name} ${qTxt}`,
+            answer: finalAnswer,
+            target: quo.name,
+            kind: 'quote_followup',
+          });
+        }
+      } catch (err) {
+        console.warn('[v2] streamAgentFollowUp fallback:', err);
+      }
+    }
+
+    if (!finalAnswer) {
+      finalAnswer = quo.reply || (state.uiLang === 'en' ? 'Sign in to ask live LLM follow-up questions.' : '登录后即可向角色发起实时 AI 追问。');
+    }
+
+    out.classList.remove('streaming');
+    const bonusKey = `fu-${c.id}-${i}-${Date.now()}`;
+    out.innerHTML = `${esc(finalAnswer)} <button type="button" class="copy-btn" style="margin-left:6px;" data-add-custom-bonus="${esc(bonusKey)}" data-bonus-name="${esc(quo.name)}" data-bonus-role="${esc(quo.role)}" data-bonus-text="${esc(finalAnswer)}">${esc(tr('addBonus'))}</button>`;
+  }
+
+  /* ---- Tab 4: Interactive Roundtable Debate (Persisted Likes + Persisted LLM Q&A) ---- */
+  function buildDebateMessages(c) {
+    const base = [];
+    const qMap = {};
+    (c.quotes || []).forEach((quo, idx) => { qMap[quo.name] = { ...quo, idx }; });
+    const likesMap = (c._isReal && c.debateLikesMap) ? c.debateLikesMap : null;
+
+    (c.debates || []).forEach((d, idx) => {
+      let stance = d.stance || '';
+      if (!['bull', 'bear', 'neutral'].includes(stance)) {
+        stance = idx === 0 ? 'bull' : (idx === 1 ? 'bear' : (idx === (c.debates || []).length - 1 ? 'neutral' : (idx % 2 === 0 ? 'bear' : 'bull')));
+      }
+      const qInfo = qMap[d.n];
+      const msgKey = d.key || `${c.id}-d-${idx}`;
+      // For real projects: strictly use real persisted debate_likes (0 if unliked, ZERO fake counts!)
+      const baseLikes = c._isReal
+        ? Number((likesMap && likesMap[msgKey] != null) ? likesMap[msgKey] : 0)
+        : (typeof d.likes === 'number' ? d.likes : (18 + ((idx * 13) % 41) + Math.round((Number(c.likes) || 0) / 12)));
+
+      const resolvedRef = d.ref && d.ref.name
+        ? {
+            name: d.ref.name,
+            text: d.ref.text || (base.find(b => b.name === d.ref.name)?.text?.slice(0, 26) || ''),
+          }
+        : (idx > 0 ? { name: base[idx - 1].name, text: base[idx - 1].text.slice(0, 26) + (base[idx - 1].text.length > 26 ? '…' : '') } : null);
+
+      base.push({
+        key: msgKey,
+        name: d.n,
+        role: d.role || (qInfo ? qInfo.role : (state.uiLang === 'en'
+          ? (idx === 0 ? 'Platform / Strategy' : (idx === 1 ? 'Affected Cohort' : 'Industry Analyst'))
+          : (idx === 0 ? '平台 / 策略方' : (idx === 1 ? '受影响方' : '行业观察员')))),
+        round: d.r || `R${idx + 1}`,
+        stance,
+        color: AV_COLORS[idx % AV_COLORS.length],
+        ref: resolvedRef,
+        text: d.text,
+        likes: baseLikes,
+      });
+    });
+
+    (c.quotes || []).forEach((quo, idx) => {
+      if (!(c.debates || []).some(d => d.n === quo.name)) {
+        const msgKey = `${c.id}-q-${idx}`;
+        const baseLikes = c._isReal
+          ? Number((likesMap && likesMap[msgKey] != null) ? likesMap[msgKey] : 0)
+          : (27 + idx * 11);
+        base.push({
+          key: msgKey,
+          name: quo.name,
+          role: quo.role,
+          round: `R${Math.min(6, idx + 4)}`,
+          stance: quo.stance || (idx === 0 ? 'bear' : (idx === 1 ? 'bull' : 'neutral')),
+          color: AV_COLORS[(idx + 3) % AV_COLORS.length],
+          ref: base.length ? { name: base[base.length - 1].name, text: base[base.length - 1].text.slice(0, 26) + '…' } : null,
+          text: String(quo.text || '').replace(/^[“"]|[”"]$/g, ''),
+          likes: baseLikes,
+        });
+      }
+    });
+    return [...base, ...state.debateExtras];
+  }
+
+  function renderDebateList() {
+    const c = lc(state.active);
+    const sl = tr('stanceLbl');
+    const all = buildDebateMessages(c);
+    const shown = all.filter(m => state.debateFilter === 'all' || m.stance === state.debateFilter);
+    const box = q('debateList');
+    if (!box) return;
+    if (!shown.length) {
+      box.innerHTML = `<div style="padding:36px 0;color:var(--ink-3);font-size:13.5px;">${state.uiLang === 'en' ? 'No comments under this stance.' : '该立场下暂无发言，切换上方分类查看完整交锋。'}</div>`;
+      return;
+    }
+    box.innerHTML = shown.map(m => {
+      const liked = !!state.debateLikes[m.key];
+      const initial = (m.name || 'A')[0];
+      const count = m.likes + (liked ? 1 : 0);
+      return `
+      <article class="d-msg" data-dkey="${esc(m.key)}">
+        <div class="d-av" style="background:${m.color}">${esc(initial)}</div>
+        <div class="d-body">
+          <div class="d-head">
+            <strong>${esc(m.name)}</strong>
+            <span>${esc(m.role)}</span>
+            <span class="d-stance ${m.stance}">${esc(sl[m.stance] || m.stance)}</span>
+            <span class="d-round num">${esc(m.round)}</span>
+            ${m.isNew ? `<span class="d-new-mark">${esc(tr('justNow'))}</span>` : ''}
+          </div>
+          ${m.ref ? `<div class="d-quote-ref">${esc(tr('replyTo'))} @${esc(m.ref.name)}${m.ref.text ? `: "${esc(m.ref.text)}"` : ''}</div>` : ''}
+          <p class="d-text" data-dtext="${esc(m.key)}">${esc(m.text)}</p>
+          <div class="d-actions">
+            <button type="button" class="d-act ${liked ? 'active' : ''} num" data-debate-like="${esc(m.key)}">${esc(tr('resonate'))} ${count}</button>
+            <button type="button" class="d-act" data-debate-ask="${esc(m.name)}">${esc(tr('askHim'))}</button>
+          </div>
+        </div>
+      </article>`;
+    }).join('');
+  }
+
+  function renderDebate() {
+    const c = lc(state.active);
+    const [b, n, r] = Array.isArray(c.sent) && c.sent.length === 3 ? c.sent : [40, 25, 35];
+    root.querySelectorAll('[data-ref="debateFilterBar"] .df-tab').forEach(btn => {
+      btn.classList.toggle('active', btn.dataset.df === state.debateFilter);
+    });
+    renderDebateList();
+    const side = q('debateSide');
+    if (!side) return;
+    const pivot = (c.replay && c.replay[3]) || (c.replay && c.replay[c.replay.length - 1]) || { r: 'R4', d: c.insight };
+    const cmp = c.compare || { left: c.stat, right: '' };
+    side.innerHTML = `
+      <div>
+        <h4 class="side-title">${esc(tr('sentTitle'))}</h4>
+        <div class="sent-stats" style="margin-top:12px;">
+          <div><div class="sent-stat-val blue num">${b}%</div><div class="sent-stat-lbl">${esc(tr('sentBull'))}</div></div>
+          <div><div class="sent-stat-val muted num">${n}%</div><div class="sent-stat-lbl">${esc(tr('sentNeutral'))}</div></div>
+          <div><div class="sent-stat-val red num">${r}%</div><div class="sent-stat-lbl">${esc(tr('sentBear'))}</div></div>
+        </div>
+        <div class="sent-bar">
+          <div style="width:${b}%;background:var(--blue)"></div>
+          <div style="width:${n}%;background:#d6d3d1"></div>
+          <div style="width:${r}%;background:var(--red)"></div>
+        </div>
+      </div>
+      <div class="clash-list">
+        <h4 class="side-title">${esc(tr('clashTitle'))}</h4>
+        <div class="clash-item"><strong>${esc(cmp.left)} vs ${esc(cmp.right)}</strong>${esc(c.insight)}</div>
+        <div class="clash-item"><strong>${esc(tr('pivotLbl'))} · ${esc(pivot.r)}</strong>${esc(pivot.d)}</div>
+      </div>
+      <div class="mod-ask">
+        <h4 class="side-title">${esc(tr('modAskTitle'))}</h4>
+        <button type="button" class="mod-chip" data-mod-preset="${esc(tr('modQ1'))}">${esc(tr('modQ1'))}</button>
+        <button type="button" class="mod-chip" data-mod-preset="${esc(tr('modQ2'))}">${esc(tr('modQ2'))}</button>
+        <textarea class="mod-input" data-ref="modAskInput" placeholder="${esc(tr('modPh'))}"></textarea>
+        <button type="button" class="btn-primary" style="width:100%;padding:8px 16px;" data-action="submit-mod">${esc(tr('modSend'))}</button>
+      </div>
+    `;
+  }
+
+  async function submitModQuestion(presetText) {
+    const c = lc(state.active);
+    const inp = q('modAskInput');
+    const qTxt = String(presetText || (inp ? inp.value : '') || '').trim();
+    if (!qTxt) return;
+    if (inp) inp.value = '';
+
+    const mentionM = qTxt.match(/^@([^\s]+)\s*(.*)$/);
+    let targetName = 'Roundtable';
+    let targetRole = state.uiLang === 'en' ? 'Multi-Agent Panel' : '圆桌多方代表';
+    if (mentionM) {
+      const mName = mentionM[1];
+      const found = (c.quotes || []).find(quo => quo.name.toLowerCase() === mName.toLowerCase());
+      targetName = found ? found.name : mName;
+      targetRole = found ? found.role : (state.uiLang === 'en' ? 'Participant' : '参与角色');
+    }
+
+    state.debateFilter = 'all';
+    root.querySelectorAll('[data-ref="debateFilterBar"] .df-tab').forEach(b => {
+      b.classList.toggle('active', b.dataset.df === 'all');
+    });
+
+    const ts = Date.now();
+    if (isLoggedIn()) {
+      const msgKey = `live-${ts}`;
+      const displayName = targetName === 'Roundtable'
+        ? (state.uiLang === 'en' ? 'Roundtable Panel' : '圆桌联席回应')
+        : targetName;
+      const liveMsg = {
+        key: msgKey,
+        name: displayName,
+        role: targetRole,
+        round: state.uiLang === 'en' ? 'Live' : '现场',
+        stance: 'neutral',
+        color: '#2563eb',
+        isNew: true,
+        ref: { name: state.uiLang === 'en' ? 'Moderator' : '主持人追问', text: qTxt },
+        text: tr('thinking'),
+        likes: 0,
+      };
+      state.debateExtras.push(liveMsg);
+      renderDebateList();
+      q('debateList')?.lastElementChild?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+
+      try {
+        const answer = await streamAgentFollowUp(
+          state.active,
+          {
+            agentName: targetName,
+            agentRole: targetRole,
+            question: qTxt,
+            history: state.panelHistory,
+          },
+          (acc) => {
+            liveMsg.text = acc;
+            const pEl = root.querySelector(`[data-dtext="${msgKey}"]`);
+            if (pEl) pEl.textContent = acc;
+          },
+        );
+        liveMsg.text = answer;
+        const pEl = root.querySelector(`[data-dtext="${msgKey}"]`);
+        if (pEl) pEl.textContent = answer;
+        if (state.active._isReal && state.active.projectId && answer) {
+          saveProjectChat(state.active.projectId, {
+            question: qTxt,
+            answer,
+            target: displayName,
+            kind: 'roundtable',
+          });
+        }
+        toast(tr('modToast'));
+        return;
+      } catch (err) {
+        console.warn('[v2] roundtable stream fallback:', err);
+        state.debateExtras.pop();
+      }
+    }
+
+    // Showcase / logged-out fallback
+    const qBull = (c.quotes && c.quotes[1]) || (c.quotes && c.quotes[0]);
+    const qBear = (c.quotes && c.quotes[0]);
+    if (qBear) {
+      state.debateExtras.push({
+        key: `ex-${ts}-1`,
+        name: qBear.name,
+        role: qBear.role,
+        round: state.uiLang === 'en' ? 'Live' : '现场',
+        stance: 'bear',
+        color: '#dc2626',
+        isNew: true,
+        ref: { name: state.uiLang === 'en' ? 'Moderator' : '主持人追问', text: qTxt },
+        text: String(qBear.reply || qBear.text).replace(/^[“"]|[”"]$/g, ''),
+        likes: 0,
+      });
+    }
+    if (qBull && qBull !== qBear) {
+      state.debateExtras.push({
+        key: `ex-${ts}-2`,
+        name: qBull.name,
+        role: qBull.role,
+        round: state.uiLang === 'en' ? 'Live' : '现场',
+        stance: 'bull',
+        color: '#2563eb',
+        isNew: true,
+        ref: { name: qBear.name, text: `${String(qBear.reply || qBear.text).slice(0, 24)}…` },
+        text: String(qBull.reply || qBull.text).replace(/^[“"]|[”"]$/g, ''),
+        likes: 0,
+      });
+    }
+    renderDebateList();
+    toast(tr('modToast'));
+    q('debateList')?.lastElementChild?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
+
+  /* ---- Tab 2: Article (Exact 6-Section Editorial Report for BOTH Real V2 & Showcase) ---- */
+  function updateSens(val) {
+    state.sensValue = Number(val) || 0;
+    const c = lc(state.active);
+    const pEl = q('sensPct');
+    const vEl = q('sensVal');
+    const nEl = q('sensNote');
+    const rBtn = q('btnSensRemix');
+    if (!pEl || !vEl || !nEl || !c) return;
+    pEl.textContent = `${state.sensValue}%`;
+
+    const realPts = c.report6?.sec5_sensitivity?.points || c.report6?.sensitivity?.points || null;
+    const realInterp = interpolateRealSensitivity(realPts, state.sensValue, c.stat);
+
+    if (realInterp) {
+      vEl.textContent = realInterp.display;
+      nEl.textContent = realInterp.note || (state.uiLang === 'en'
+        ? `Model-computed outcome at ${state.sensValue}% buffer intensity.`
+        : `量化模型在 ${state.sensValue}% 外部缓冲强度下的均衡预测结果。`);
+    } else {
+      vEl.textContent = computeSensMetric(c.stat, state.sensValue);
+      if (state.uiLang === 'en') {
+        nEl.textContent = state.sensValue === 0
+          ? `Baseline (no buffer): holds the original verdict (${c.stat}). ${c.insight}`
+          : state.sensValue < 45
+            ? `Mild hedge (${state.sensValue}%): slows shock slope slightly, though structural pressure persists.`
+            : state.sensValue < 80
+              ? `Strong offset (${state.sensValue}%): crosses threshold and pushes the Round-4 break into gradual absorption.`
+              : `Max backstop (${state.sensValue}%): repairs headline metric sharply, trading off fiscal or efficiency drag.`;
+      } else {
+        nEl.textContent = state.sensValue === 0
+          ? `无外部干预基准情景：维持原始推演裁决「${c.stat}」，${c.insight}`
+          : state.sensValue < 45
+            ? `轻度缓冲（${state.sensValue}% 强度）：冲击斜率明显放缓，核心受损方获得短暂喘息窗口，但结构性趋势未逆转。`
+            : state.sensValue < 80
+              ? `强力对冲（${state.sensValue}% 强度）：越过临界阈值，原定第 4 轮崩溃节点被推迟，系统转向渐进吸收。`
+              : `极端护盘（${state.sensValue}% 强度）：短期指标显著修复，但可能引入财政或效率扭曲的次生代价。`;
+      }
+    }
+
+    if (rBtn) {
+      rBtn.textContent = tr('sensRemixBtn')(state.sensValue);
+      rBtn.classList.toggle('hidden', state.sensValue <= 0);
+    }
+  }
+
+  function formatOrgTargetDisplay(c) {
+    if (c.slots && c.slots.pathB) {
+      const extrasSrc = (Array.isArray(c.slots.extraPlans) && c.slots.extraPlans.length)
+        ? c.slots.extraPlans
+        : (state.scope === 'org' ? state.extraPlans : []);
+      const extras = (extrasSrc || [])
+        .map((v, i) => ({ l: String.fromCharCode(67 + i), v: String(v || '').trim() }))
+        .filter(x => x.v);
+      return state.uiLang === 'en'
+        ? [`Plan A "${c.slots.target}"`, `Plan B "${c.slots.pathB}"`, ...extras.map(x => `Plan ${x.l} "${x.v}"`)].join(' / ')
+        : [`方案 A「${c.slots.target}」`, `方案 B「${c.slots.pathB}」`, ...extras.map(x => `方案 ${x.l}「${x.v}」`)].join(' / ');
+    }
+    return c.slots?.target || '';
+  }
+
+  function renderEconQuantBadge(eq) {
+    if (!eq || typeof eq !== 'object') return '';
+    const models = Array.isArray(eq.models_used)
+      ? eq.models_used
+      : (Array.isArray(eq.models) ? eq.models : (Array.isArray(eq.enabled_models) ? eq.enabled_models : []));
+    const modelTags = models.map(m => String(m).toUpperCase()).join(' · ') || 'IO · CGE · MC';
+    const pieces = [];
+    const ioMult = eq.io?.leontief_multiplier ?? eq.multiplier;
+    if (ioMult != null) pieces.push(`IO ×${Number(ioMult).toFixed(2)}`);
+    const cgeShift = eq.cge?.headline_price_shift_pct ?? eq.cge_delta;
+    if (cgeShift != null) {
+      const cgeStr = typeof cgeShift === 'number' ? `${cgeShift >= 0 ? '+' : ''}${cgeShift.toFixed(1)}%` : String(cgeShift);
+      pieces.push(`CGE ${cgeStr}`);
+    }
+    const mcP10 = eq.mc?.p10 ?? eq.mc_p10;
+    const mcP90 = eq.mc?.p90 ?? eq.mc_p90;
+    if (mcP10 != null && mcP90 != null) {
+      const fmtMc = v => (typeof v === 'number' ? `${v >= 0 ? '+' : ''}${v.toFixed(1)}%` : String(v));
+      pieces.push(`MC P10–P90: ${fmtMc(mcP10)} ~ ${fmtMc(mcP90)}`);
+    }
+    if (eq.summary && !pieces.length) pieces.push(String(eq.summary).slice(0, 88));
+    const lbl = state.uiLang === 'en' ? 'Quant Models' : '量化引擎';
+    return `
+      <div class="econ-quant-badge num">
+        <strong>${esc(lbl)}: ${esc(modelTags)}</strong>
+        ${pieces.length ? `<span>${esc(pieces.join(' · '))}</span>` : ''}
+      </div>`;
+  }
+
+  function renderReport() {
+    const c = lc(state.active);
+    const paper = q('reportPaper');
+    const tocWrap = q('tocLinks');
+    if (!paper || !tocWrap || !c) return;
+
+    const agents = state.fromRun ? (TIERS[state.tier]?.agents || c.agents) : (c.agents || 100);
+    const rounds = state.fromRun ? (TIERS[state.tier]?.rounds || c.rounds) : (c.rounds || 6);
+    const replayList = Array.isArray(c.replay) && c.replay.length ? c.replay : [{ r: 'R1', v: c.stat, d: c.insight }];
+    const r4 = replayList[Math.min(3, replayList.length - 1)] || replayList[0];
+    const [sb, , sr] = Array.isArray(c.sent) && c.sent.length === 3 ? c.sent : [40, 24, 36];
+    const ss = tr('sensScale');
+
+    // Legacy fallback ONLY if real project has rawMarkdown/rawReport AND lacks report6 completely
+    const r6 = c.report6 && typeof c.report6 === 'object' ? c.report6 : null;
+    const isLegacyRawOnly = Boolean(
+      c._isReal && !r6 && ((c.rawReport && Array.isArray(c.rawReport.sections) && c.rawReport.sections.length) || c.rawMarkdown),
+    );
+    if (isLegacyRawOnly) {
+      const sections = (c.rawReport && Array.isArray(c.rawReport.sections) && c.rawReport.sections.length)
+        ? c.rawReport.sections
+        : [{ num: '01', title: state.uiLang === 'en' ? 'Full Analysis' : '完整推演分析', body: markdownToHtml(c.rawMarkdown) }];
+
+      const tocItems = [
+        { id: 'rp-summary', label: state.uiLang === 'en' ? '00 Executive Verdict' : '00 核心裁决摘要' },
+        ...sections.map((s, idx) => ({
+          id: `rp-real-${idx}`,
+          label: `${String(s.num || idx + 1).padStart(2, '0')} ${s.title}`,
+        })),
+        { id: 'rp-sens', label: state.uiLang === 'en' ? 'Sensitivity Test' : '敏感性测试' },
+      ];
+
+      tocWrap.innerHTML = tocItems.map((it, idx) => (
+        `<button type="button" class="toc-link ${idx === 0 ? 'active' : ''}" data-toc-target="${esc(it.id)}">${esc(it.label)}</button>`
+      )).join('');
+
+      paper.innerHTML = `
+        <div class="rp-eyebrow">
+          <span>LOKA RESEARCH · #${esc(c.id)}</span>
+          <span class="num">${agents} Agents · ${rounds} Rounds · ${esc(tr('duePrefix'))} ${esc(c.due)}</span>
+        </div>
+        <section class="rp-sec" data-rp-sec="rp-summary">
+          <h3><small>00</small> ${esc(state.uiLang === 'en' ? 'Executive Verdict' : '核心裁决摘要')}</h3>
+          <p class="rp-lead">${esc(c.insight)}</p>
+          <div class="rp-kpis">
+            <div><div class="rp-kpi-lbl">${esc(tr('kpiVerdict'))}</div><div class="rp-kpi-val ${esc(c.tone || 'blue')} num">${esc(c.stat)}</div></div>
+            <div><div class="rp-kpi-lbl">${esc(tr('kpiPivot'))}</div><div class="rp-kpi-val blue num">${esc(r4.r)} · ${esc(r4.v)}</div></div>
+            <div><div class="rp-kpi-lbl">${esc(tr('kpiSent'))}</div><div class="rp-kpi-val num">${sb}% / ${sr}%</div></div>
+          </div>
+        </section>
+        ${sections.map((s, idx) => `
+          <section class="rp-sec" data-rp-sec="rp-real-${idx}">
+            <h3><small>${esc(String(s.num || idx + 1).padStart(2, '0'))}</small> ${esc(s.title)}</h3>
+            <div class="rp-markdown-body">${s.body || ''}</div>
+          </section>
+        `).join('')}
+        <section class="rp-sec" data-rp-sec="rp-sens">
+          <h3><small>∞</small> ${esc(tr('secH')[4])}</h3>
+          <div class="sens-wrap">
+            <div class="sens-top">
+              <span class="sens-label">${esc(tr('sensTitle'))}</span>
+              <span class="sens-pct num" data-ref="sensPct">${state.sensValue}%</span>
+            </div>
+            <input type="range" class="sens-slider" data-ref="sensSlider" min="0" max="100" step="5" value="${state.sensValue}" />
+            <div class="sens-scale"><span>${esc(ss[0])}</span><span>${esc(ss[1])}</span><span>${esc(ss[2])}</span></div>
+            <div class="sens-result">
+              <div class="sens-val ${esc(c.tone || 'blue')} num" data-ref="sensVal">${esc(computeSensMetric(c.stat, state.sensValue))}</div>
+              <div class="sens-note" data-ref="sensNote"></div>
+            </div>
+            <div class="sens-actions">
+              <button type="button" class="btn-outline hidden" data-ref="btnSensRemix" data-action="remix-sensitivity"></button>
+            </div>
+          </div>
+          <div style="margin-top:20px;">
+            <button type="button" class="btn-primary" data-action="remix-current">${esc(tr('remixFromReport'))}</button>
+          </div>
+        </section>
+      `;
+      updateSens(state.sensValue);
+      return;
+    }
+
+    // Exact 6-Section Structured Editorial Report (BOTH real V2 report6 AND curated showcase cases!)
+    const cl = tr('chainLabels');
+    const sh = tr('secH');
+    const th = tr('tblH');
+    const tocList = tr('toc');
+    tocWrap.innerHTML = tocList.map((lbl, i) => (
+      `<button type="button" class="toc-link ${i === 0 ? 'active' : ''}" data-toc-target="rp-${i + 1}">${esc(lbl)}</button>`
+    )).join('');
+
+    const rep = Array.isArray(c.report) && c.report.length >= 4
+      ? c.report
+      : [
+          { t: '1', b: c.insight },
+          { t: '2', b: '' },
+          { t: '3', b: c.insight },
+          { t: '4', b: '' },
+        ];
+
+    // Section 01: Executive Summary & Assumptions
+    const sec1Lead = r6?.sec1_summary?.lead || r6?.sec1_summary?.text
+      || `${rep[0].b} ${rep[1].b}`.trim() || c.insight;
+    const rawAssump = r6?.sec1_summary?.assumptions;
+    let sec1Assumptions;
+    if (Array.isArray(rawAssump) && rawAssump.length) {
+      sec1Assumptions = rawAssump;
+    } else if (rawAssump && typeof rawAssump === 'object') {
+      sec1Assumptions = [
+        [tr('aEvent'), rawAssump.event || c.slots?.event || c.title],
+        [tr('aTarget'), rawAssump.target || formatOrgTargetDisplay(c)],
+        [tr('aMetric'), rawAssump.metric || c.slots?.metric || (c.bars?.[0]?.label || '')],
+        [tr('aHorizon'), `${rawAssump.horizon || c.slots?.horizon || ''} (${tr('duePrefix')} ${c.due})`],
+      ];
+    } else {
+      sec1Assumptions = [
+        [tr('aEvent'), c.slots?.event || c.title],
+        [tr('aTarget'), formatOrgTargetDisplay(c)],
+        [tr('aMetric'), c.slots?.metric || (c.bars?.[0]?.label || '')],
+        [tr('aHorizon'), `${c.slots?.horizon || ''} (${tr('duePrefix')} ${c.due})`],
+        ...(state.scope === 'org' && state.orgContexts.length
+          ? [[state.uiLang === 'en' ? 'Project Context' : '项目背景', state.orgContexts.map(x => x.label).join(' · ')]]
+          : []),
+      ];
+    }
+
+    // Section 02: Key Metric Shifts + IO/CGE/MC quant methodology badge
+    const sec2Lead = r6?.sec2_metrics?.lead || r6?.sec2_metrics?.summary || c.insight;
+    const sec2Bars = (Array.isArray(r6?.sec2_metrics?.bars) && r6.sec2_metrics.bars.length)
+      ? r6.sec2_metrics.bars
+      : (c.bars || []);
+
+    // Section 03: Second-Order Causal Chain (4-step .causal-flow)
+    const sec3Lead = r6?.sec3_causal?.lead || r6?.sec3_causal?.summary || rep[2].b || c.insight;
+    const rawSteps = Array.isArray(r6?.sec3_causal?.steps) && r6.sec3_causal.steps.length
+      ? r6.sec3_causal.steps
+      : (Array.isArray(r6?.sec3_causal) && r6.sec3_causal.length ? r6.sec3_causal : null);
+    const chain = rawSteps
+      ? rawSteps.slice(0, 4).map((st, idx) => ({
+          k: st.k || st.stage || st.step || cl[idx] || `0${idx + 1}`,
+          t: st.t || st.title || st.metric || '',
+          d: st.d || st.desc || st.detail || '',
+          cls: st.cls || (idx === 2 ? 'peak' : (idx === 3 ? 'final' : '')),
+        }))
+      : [
+          { k: cl[0], t: (c.slots?.event || '').slice(0, state.uiLang === 'en' ? 18 : 14), d: replayList[0]?.d || '', cls: '' },
+          { k: cl[1], t: tr('directEnd'), d: replayList[1]?.d || replayList[0]?.d || '', cls: '' },
+          { k: cl[2], t: `${r4.r} · ${r4.v}`, d: r4.d || '', cls: 'peak' },
+          { k: cl[3], t: c.stat, d: replayList[replayList.length - 1]?.d || '', cls: 'final' },
+        ];
+
+    // Section 04: Stakeholder Differentiation Matrix (.rp-table)
+    const rawMatrix = Array.isArray(r6?.sec4_matrix?.rows) && r6.sec4_matrix.rows.length
+      ? r6.sec4_matrix.rows
+      : (Array.isArray(r6?.sec4_matrix) && r6.sec4_matrix.length ? r6.sec4_matrix : null);
+    const matrixRows = rawMatrix
+      ? rawMatrix.map(row => ({
+          name: row.name || row.stakeholder || '',
+          w: row.w || row.weight || row.role || '',
+          d: row.d || row.behavior || row.impact || '',
+          meta: row.constraints || row.params || (Array.isArray(row.p) ? row.p.map(([k, v]) => `${k}: ${v}`).join(' · ') : ''),
+        }))
+      : [...(c.insts || []), ...(c.cohorts || [])].map(en => ({
+          name: en.name,
+          w: en.w,
+          d: en.d,
+          meta: state.uiLang === 'en'
+            ? (Array.isArray(en.p) && en.p.length && c._isReal ? en.p.map(([k, v]) => `${k}: ${v}`).join(' · ') : `Calibrated to ${c.seed}`)
+            : (en.p || []).map(([k, v]) => `${k}: ${v}`).join(' · '),
+        }));
+
+    // Section 05: Sensitivity Test
+    const sec5Lead = r6?.sec5_sensitivity?.lead || r6?.sec5_sensitivity?.summary || rep[3].b || '';
+    const sensSliderLabel = r6?.sec5_sensitivity?.axis_label || tr('sensTitle');
+
+    // Section 06: Verification & Source Ledger
+    const sec6 = r6?.sec6_resolution || r6?.sec6_verification || null;
+    const sec6Rows = Array.isArray(sec6?.rows) && sec6.rows.length
+      ? sec6.rows
+      : [
+          [tr('resSeed'), sec6?.seed || c.seed],
+          [tr('resId'), `#${c.id}${tr('resIdNote')}`],
+          [tr('resDate'), sec6?.due || sec6?.resolve_date || c.due],
+          [tr('resMethod'), sec6?.method || tr('resMethodDesc')],
+        ];
+
+    paper.innerHTML = `
+      <div class="rp-eyebrow">
+        <span>LOKA RESEARCH · #${esc(c.id)}</span>
+        <span class="num">${agents} Agents · ${rounds} Rounds · ${esc(tr('duePrefix'))} ${esc(c.due)}</span>
+      </div>
+
+      <section class="rp-sec" data-rp-sec="rp-1">
+        <h3><small>01</small> ${esc(sh[0])}</h3>
+        <p class="rp-lead">${esc(sec1Lead)}</p>
+        <div class="rp-kpis">
+          <div><div class="rp-kpi-lbl">${esc(tr('kpiVerdict'))}</div><div class="rp-kpi-val ${esc(c.tone || 'blue')} num">${esc(c.stat)}</div></div>
+          <div><div class="rp-kpi-lbl">${esc(tr('kpiPivot'))}</div><div class="rp-kpi-val blue num">${esc(r4.r)} · ${esc(r4.v)}</div></div>
+          <div><div class="rp-kpi-lbl">${esc(tr('kpiSent'))}</div><div class="rp-kpi-val num">${sb}% / ${sr}%</div></div>
+        </div>
+        <table class="rp-assumptions">
+          ${sec1Assumptions.map(([k, v]) => `<tr><td>${esc(k)}</td><td>${esc(v)}</td></tr>`).join('')}
+        </table>
+      </section>
+
+      <section class="rp-sec" data-rp-sec="rp-2">
+        <h3><small>02</small> ${esc(sh[1])}</h3>
+        ${renderEconQuantBadge(c.econQuant)}
+        <p class="rp-lead" style="font-size:14px;color:var(--ink-2);">${esc(sec2Lead)}</p>
+        <div class="bars">
+          ${sec2Bars.map(b => `<div><div class="bar-head"><span>${esc(b.label)}</span><strong class="num">${esc(b.val)}</strong></div><div class="bar-track"><div class="bar-fill ${esc(b.tone || 'blue')}" style="width:${Math.max(4, Math.min(100, Number(b.pct) || 50))}%"></div></div></div>`).join('')}
+        </div>
+      </section>
+
+      <section class="rp-sec" data-rp-sec="rp-3">
+        <h3><small>03</small> ${esc(sh[2])}</h3>
+        <p class="rp-lead" style="font-size:14px;color:var(--ink-2);">${esc(sec3Lead)}</p>
+        <div class="causal-flow">
+          ${chain.map(st => `<div class="causal-step ${esc(st.cls)}"><div class="cs-num">${esc(st.k)}</div><div class="cs-title num">${esc(st.t)}</div><div class="cs-desc">${esc(st.d)}</div></div>`).join('')}
+        </div>
+      </section>
+
+      <section class="rp-sec" data-rp-sec="rp-4">
+        <h3><small>04</small> ${esc(sh[3])}</h3>
+        <table class="rp-table">
+          <thead><tr><th>${esc(th[0])}</th><th>${esc(th[1])}</th><th>${esc(th[2])}</th><th>${esc(th[3])}</th></tr></thead>
+          <tbody>
+            ${matrixRows.map(en => `<tr><td>${esc(en.name)}</td><td class="wt num">${esc(en.w)}</td><td>${esc(en.d)}</td><td>${esc(en.meta)}</td></tr>`).join('')}
+          </tbody>
+        </table>
+      </section>
+
+      <section class="rp-sec" data-rp-sec="rp-5">
+        <h3><small>05</small> ${esc(sh[4])}</h3>
+        <p class="rp-lead" style="font-size:14px;color:var(--ink-2);">${esc(sec5Lead)}</p>
+        <div class="sens-wrap">
+          <div class="sens-top"><span class="sens-label">${esc(sensSliderLabel)}</span><span class="sens-pct num" data-ref="sensPct">${state.sensValue}%</span></div>
+          <input type="range" class="sens-slider" data-ref="sensSlider" min="0" max="100" step="5" value="${state.sensValue}" />
+          <div class="sens-scale"><span>${esc(ss[0])}</span><span>${esc(ss[1])}</span><span>${esc(ss[2])}</span></div>
+          <div class="sens-result"><div class="sens-val ${esc(c.tone || 'blue')} num" data-ref="sensVal">${esc(c.stat)}</div><div class="sens-note" data-ref="sensNote"></div></div>
+          <div class="sens-actions">
+            <button type="button" class="btn-outline hidden" data-ref="btnSensRemix" data-action="remix-sensitivity"></button>
+          </div>
+        </div>
+      </section>
+
+      <section class="rp-sec" data-rp-sec="rp-6">
+        <h3><small>06</small> ${esc(sh[5])}</h3>
+        <table class="rp-assumptions" style="margin-bottom:18px;">
+          ${sec6Rows.map(([k, v]) => `<tr><td>${esc(k)}</td><td>${esc(v)}</td></tr>`).join('')}
+        </table>
+        <button type="button" class="btn-primary" data-action="remix-current">${esc(tr('remixFromReport'))}</button>
+      </section>
+    `;
+    updateSens(state.sensValue);
+  }
+
+  async function handleCopyReportMd() {
+    const c = lc(state.active);
+    if (!c) return;
+    const sh = tr('secH');
+    const r6 = c.report6 || null;
+    const md = (c._isReal && !r6 && c.rawMarkdown) ? c.rawMarkdown : [
+      `# ${c.title}`,
+      `> ID: #${c.id} | ${c.agents} Agents · ${c.rounds} Rounds | ${tr('duePrefix')}: ${c.due}`,
+      `> ${tr('resSeed')}: ${c.seed}`,
+      '',
+      `## 01 ${sh[0]}`,
+      `${c.stat} — ${r6?.sec1_summary?.lead || c.insight}`,
+      '',
+      `## 02 ${sh[1]}`,
+      ...(c.bars || []).map(b => `- ${b.label}: **${b.val}**`),
+      '',
+      `## 03 ${sh[2]}`,
+      r6?.sec3_causal?.lead || (c.report?.[2]?.b || c.insight),
+      '',
+      `## 04 ${sh[3]}`,
+      ...[...(c.insts || []), ...(c.cohorts || [])].map(en => `- **${en.name}** (${en.w}): ${en.d}`),
+      '',
+      `## 05 ${sh[4]}`,
+      r6?.sec5_sensitivity?.lead || (c.report?.[3]?.b || ''),
+      '',
+      `## 06 ${sh[5]}`,
+      `- ${tr('resSeed')}: ${c.seed}`,
+      `- ${tr('resDate')}: ${c.due}`,
+    ].join('\n');
+    try { await navigator.clipboard.writeText(md); } catch {}
+    toast(tr('toastMd'));
+  }
+
+  async function handleDownloadPdf() {
+    const c = state.active;
+    if (c && c._isReal && c.projectId) {
+      try {
+        await downloadReportPdf(c.projectId, c.shareToken || null, `loka-${c.id}.pdf`);
+        return;
+      } catch (err) {
+        console.warn('[v2] real PDF download failed, falling back to print:', err);
+      }
+    }
+    window.print();
+  }
+
+  /* ================= BILINGUAL i18n SYNC ================= */
+  function applyStaticI18n() {
+    const d = I18N[state.uiLang];
+    const sc = scCopy();
+    const setT = (ref, v) => { const el = q(ref); if (el) el.textContent = v; };
+    const setPh = (ref, v) => { const el = q(ref); if (el) el.placeholder = v; };
+
+    setT('backLink', d.back);
+    setT('scope-personal', sc.tabs.personal);
+    setT('scope-org', sc.tabs.org);
+    setT('scope-world', sc.tabs.world);
+    applyMadlibsLayout(state.scope);
+    renderOrgCtx();
+    renderTopicRecs();
+
+    setT('btnUploadDoc', d.uploadDoc);
+    setT('seedUploadHint', d.uploadHint);
+    setPh('seedUrl', d.seedUrlPh);
+    setT('btnAttachUrl', d.attach);
+    setT('btnEnterSandbox', d.simulate);
+    setT('plazaHeading', d.plazaHeading);
+    renderSeedPresets();
+
+    setT('btnEditPrompt', d.editPrompt);
+    const [k1, k2] = sc.kickers[state.scope] || sc.kickers.world;
+    setT('kickerInst', k1);
+    setT('kickerCohort', k2);
+    setT('s2AnalyzingText', d.analyzingTopic);
+    setPh('newCohortInput', d.newCohortPh);
+    setT('btnAddCohort', d.addCohort);
+    setT('lblTier', d.tierLbl);
+    setT('betaBadge', d.betaFree);
+    root.querySelectorAll('[data-ref="segTier"] button').forEach((b, i) => {
+      if (d.tiers[i]) b.textContent = d.tiers[i];
+    });
+    setT('lblRatio', d.ratioLbl);
+    const rBtns = root.querySelectorAll('[data-ref="segRatio"] button');
+    if (rBtns[0]) rBtns[0].textContent = d.r169;
+    if (rBtns[1]) rBtns[1].textContent = d.r916;
+    setT('vr169', d.r169);
+    setT('vr916', d.r916);
+    setT('lblAdv', d.advLbl);
+    setT('lblSubLang', d.subLang);
+    setT('lblVideoSubLang', d.subLang);
+    const lBtns = root.querySelectorAll('[data-ref="segLang"] button');
+    if (lBtns[0]) lBtns[0].textContent = d.bi;
+    if (lBtns[1]) lBtns[1].textContent = d.zh;
+    const vlBtns = root.querySelectorAll('[data-ref="videoSubLangSwitch"] button');
+    if (vlBtns[0]) vlBtns[0].textContent = d.bi;
+    if (vlBtns[1]) vlBtns[1].textContent = d.zh;
+    setT('lblIO', d.io);
+    setT('lblCGE', d.cge);
+    setT('lblMC', d.mc);
+    setT('lblLedger', d.ledgerChk);
+    setT('btnRun', d.runBtn);
+    setT('btnCancelRun', d.cancelRun);
+
+    setT('rtab-verdict', d.rtabs.verdict);
+    setT('rtab-report', d.rtabs.report);
+    setT('rtab-video', d.rtabs.video);
+    setT('rtab-debate', d.rtabs.debate);
+    setT('rtab-replay', d.rtabs.replay);
+    setT('btnDownloadPng', d.dlPng);
+    setT('btnCopyLink', d.copyLink);
+    setT('lblAutoVideo', d.autoVideo);
+    setT('ctab-x', d.ctabX);
+    setT('ctab-xhs', d.ctabXhs);
+    setT('ctab-linkedin', d.ctabLinkedin);
+    setT('copyBtn', d.copyText);
+    setT('lblSharpQuotes', d.sharpQuotes);
+    setT('df-all', d.dfAll);
+    setT('df-bull', d.dfBull);
+    setT('df-neutral', d.dfNeutral);
+    setT('df-bear', d.dfBear);
+    setT('tocLabel', d.tocLabel);
+    setT('btnCopyMd', d.copyMd);
+    setT('btnPrintPdf', d.printPdf);
+    const tList = currentTickerList();
+    setT('liveTickerText', tList[state.tickerIdx % tList.length] || '');
+    renderAuthBar();
+  }
+
+  function setUiLang(lang) {
+    if (lang !== 'zh' && lang !== 'en') return;
+    const prev = state.uiLang;
+    const prevCase = localizeCase(state.active, prev);
+    state.uiLang = lang;
+    q('langZh')?.classList.toggle('active', lang === 'zh');
+    q('langEn')?.classList.toggle('active', lang === 'en');
+    const nextCase = lc(state.active);
+    if (prevCase && nextCase && state.slots.event === prevCase.slots.event) {
+      state.slots = { ...nextCase.slots };
+    }
+    if (prevCase && nextCase && state.seed === prevCase.seed) {
+      state.seed = nextCase.seed;
+    }
+    if (lang === 'en' && state.copyTab === 'xhs') state.copyTab = 'x';
+    applyStaticI18n();
+    syncSlots(false);
+    renderCatTabs();
+    renderPlaza();
+    if (state.screen === 2) renderSandbox();
+    if (state.screen === 3) {
+      renderResult();
+      if (state.rTab === 'replay') arena.loadCase(state.active, { autoStartLoop: true });
+    }
+  }
+
+  /* ================= DELEGATED EVENT LISTENERS ================= */
+  root.addEventListener('click', (e) => {
+    const t = e.target;
+
+    if (state.userMenuOpen && !t.closest('[data-ref="authWrap"]')) {
+      state.userMenuOpen = false;
+      renderAuthBar();
+    }
+    if (!t.closest('.slot') && !t.closest('.add-plan-btn')) {
+      closePops();
+    }
+
+    // 1. Scope tab switching
+    const scopeBtn = t.closest('[data-scope]');
+    if (scopeBtn) {
+      setScope(scopeBtn.dataset.scope);
+      return;
+    }
+
+    // 2. Remove extra plan C/D
+    const rmExtra = t.closest('[data-remove-extra]');
+    if (rmExtra) {
+      const idx = parseInt(rmExtra.dataset.removeExtra, 10);
+      if (!Number.isNaN(idx)) {
+        state.extraPlans.splice(idx, 1);
+        renderExtraPlans();
+      }
+      return;
+    }
+
+    // 3. Remove Org Context chip
+    const rmOrgCtx = t.closest('[data-remove-org-ctx]');
+    if (rmOrgCtx) {
+      const idx = parseInt(rmOrgCtx.dataset.removeOrgCtx, 10);
+      if (!Number.isNaN(idx)) {
+        state.orgContexts.splice(idx, 1);
+        renderOrgCtx();
+      }
+      return;
+    }
+
+    // 4. Pick recommended topic
+    const topicBtn = t.closest('[data-pick-topic]');
+    if (topicBtn) {
+      pickTopic(parseInt(topicBtn.dataset.pickTopic, 10));
+      return;
+    }
+
+    // 5. Named actions
+    const actEl = t.closest('[data-action]');
+    if (actEl) {
+      const act = actEl.dataset.action;
+      if (act === 'brand-home') {
+        if (state.screen > 1) { goScreen(1); }
+        else if (onHome) { onHome(); }
+        return;
+      }
+      if (act === 'go-home') { goScreen(1); return; }
+      if (act === 'nav-research') { state.userMenuOpen = false; onResearch && onResearch(); return; }
+      if (act === 'nav-dashboard') { state.userMenuOpen = false; onDashboard && onDashboard(); return; }
+      if (act === 'nav-legacy') { state.userMenuOpen = false; onLegacy && onLegacy(); return; }
+      if (act === 'open-login') { openLoginModal(); return; }
+      if (act === 'toggle-user-menu') {
+        state.userMenuOpen = !state.userMenuOpen;
+        renderAuthBar();
+        return;
+      }
+      if (act === 'do-logout') {
+        state.userMenuOpen = false;
+        logout();
+        renderAuthBar();
+        return;
+      }
+      if (act === 'add-extra-plan') {
+        if (state.scope !== 'org' || state.extraPlans.length >= 2) return;
+        state.extraPlans.push('');
+        const idx = state.extraPlans.length - 1;
+        renderExtraPlans();
+        const inp = q(`in-extra-${idx}`);
+        if (inp) {
+          inp.focus();
+          openExtraPlanPop(idx);
+        }
+        return;
+      }
+      if (act === 'pick-org-file') { q('orgFileInput')?.click(); return; }
+      if (act === 'toggle-org-note') {
+        const row = q('orgNoteRow');
+        if (row) {
+          row.classList.toggle('hidden');
+          if (!row.classList.contains('hidden')) q('orgNoteInput')?.focus();
+        }
+        return;
+      }
+      if (act === 'add-org-note') { handleAddOrgNoteOrUrl(); return; }
+      if (act === 'load-demo-org') {
+        const sc = scCopy();
+        const existing = new Set(state.orgContexts.map(x => x.label));
+        sc.orgDemoItems.forEach(it => {
+          if (!existing.has(it.label)) state.orgContexts.push({ ...it });
+        });
+        renderOrgCtx();
+        toast(sc.orgDemoToast);
+        return;
+      }
+      if (act === 'toggle-seed-drawer') { q('seedDrawer')?.classList.toggle('hidden'); return; }
+      if (act === 'clear-seed') {
+        state.seed = '';
+        state.seedBadge = '';
+        state.docTexts = [];
+        renderSeedArea();
+        return;
+      }
+      if (act === 'pick-seed-file') { q('seedFileInput')?.click(); return; }
+      if (act === 'attach-url') { handleAttachSeedUrl(); return; }
+      if (act === 'refresh-topics') {
+        state.topicBatchIdx = (state.topicBatchIdx + 1) % 2;
+        renderTopicRecs();
+        return;
+      }
+      if (act === 'enter-sandbox') { enterSandbox(); return; }
+      if (act === 'add-cohort') {
+        const inp = q('newCohortInput');
+        const v = (inp ? inp.value : '').trim();
+        if (!v) return;
+        state.customCohorts.push({
+          name: v,
+          w: state.uiLang === 'en' ? 'Custom' : '新增',
+          d: state.uiLang === 'en' ? 'Tracked independently in simulation' : '独立追踪此群体变化',
+          p: [[state.uiLang === 'en' ? 'Source' : '来源', state.uiLang === 'en' ? 'Custom' : '自定义'], [state.uiLang === 'en' ? 'Metric' : '指标', state.slots.metric]],
+        });
+        if (inp) inp.value = '';
+        const { cohorts } = currentSandboxRoles();
+        state.selectedRole = `c-${cohorts.length - 1}`;
+        renderSandbox();
+        return;
+      }
+      if (act === 'toggle-adv') {
+        const hidden = q('advPanel')?.classList.toggle('hidden');
+        const arrow = q('advArrow');
+        if (arrow) arrow.textContent = hidden ? '▾' : '▴';
+        return;
+      }
+      if (act === 'run-sim') { runRealSimulation(); return; }
+      if (act === 'cancel-run') { handleCancelRun(); return; }
+      if (act === 'remix-current') {
+        const id = state.active.id;
+        goScreen(1);
+        setTimeout(() => remixCase(id), 140);
+        return;
+      }
+      if (act === 'remix-sensitivity') {
+        const id = state.active.id;
+        const pct = state.sensValue;
+        goScreen(1);
+        setTimeout(() => remixCase(id, { bufferPct: pct }), 140);
+        return;
+      }
+      if (act === 'publish-plaza') { handlePublishToPlaza(); return; }
+      if (act === 'export-png') { exportPng(); return; }
+      if (act === 'copy-link') { handleCopyShareLink(); return; }
+      if (act === 'toggle-vplay') { toggleStoryboardPlay(); return; }
+      if (act === 'generate-video') { handleGenerateVideo(); return; }
+      if (act === 'download-mp4') {
+        if (state.realVideoUrl) {
+          const a = document.createElement('a');
+          a.href = state.realVideoUrl;
+          a.download = `loka-${state.active.id}.mp4`;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+        } else if (state.active._isReal && state.active.projectId) {
+          handleGenerateVideo();
+        } else {
+          toast(tr('videoStoryboardHint'));
+        }
+        return;
+      }
+      if (act === 'copy-text') {
+        const txt = currentPostCopyText();
+        navigator.clipboard?.writeText(txt).catch(() => {});
+        const btn = q('copyBtn');
+        if (btn) btn.textContent = tr('copied');
+        toast(tr('toastCopy'));
+        return;
+      }
+      if (act === 'copy-script') {
+        const c = lc(state.active);
+        const txt = (c && c.copy && c.copy.script)
+          ? c.copy.script
+          : ((c && c.scenes) || []).map((s, i) => `[0${i + 1}] ${s.t}. ${s.c}`).join('\n');
+        navigator.clipboard?.writeText(txt).catch(() => {});
+        toast(tr('toastCopy'));
+        return;
+      }
+      if (act === 'submit-mod') { submitModQuestion(); return; }
+      if (act === 'copy-md') { handleCopyReportMd(); return; }
+      if (act === 'download-pdf') { handleDownloadPdf(); return; }
+      if (act === 'arena-play') { arena.togglePlay(); return; }
+      if (act === 'arena-reset') { arena.reset(); return; }
+      if (act === 'arena-speed') { arena.toggleSpeed(); return; }
+      if (act === 'set-lang') { setUiLang(actEl.dataset.lang); return; }
+    }
+
+    // 6. Seed preset pick
+    const seedBtn = t.closest('[data-pick-seed]');
+    if (seedBtn) {
+      const idx = parseInt(seedBtn.dataset.pickSeed, 10);
+      const list = state.uiLang === 'en' ? EN_SEEDS : SEEDS;
+      const s = list[idx];
+      if (s) {
+        if (s.slots.pathB && state.scope !== 'org') {
+          state.scope = 'org';
+          root.querySelectorAll('[data-ref="scopeTabs"] .scope-btn').forEach(b => b.classList.toggle('active', b.dataset.scope === 'org'));
+          applyMadlibsLayout('org');
+          renderOrgCtx();
+          renderTopicRecs();
+        }
+        state.seed = s.label;
+        state.seedBadge = '';
+        state.docTexts = [];
+        state.slots = { ...s.slots };
+        q('seedDrawer')?.classList.add('hidden');
+        syncSlots(true);
+        toast(tr('toastSeed'));
+      }
+      return;
+    }
+
+    // 7. Plaza category tab
+    const catBtn = t.closest('[data-cat]');
+    if (catBtn) {
+      state.cat = catBtn.dataset.cat;
+      renderCatTabs();
+      renderPlaza();
+      return;
+    }
+
+    // 8. Plaza like / remix / open card
+    const likeBtn = t.closest('[data-like-case]');
+    if (likeBtn) {
+      e.stopPropagation();
+      const id = likeBtn.dataset.likeCase;
+      const next = !state.likedIds[id];
+      state.likedIds[id] = next;
+      renderPlaza();
+      const target = findCaseById(id);
+      if (target && target._isReal && target.projectId) {
+        togglePlazaLike(target.projectId, next ? 1 : -1).catch(() => {});
+      }
+      return;
+    }
+    const remixBtn = t.closest('[data-remix-case]');
+    if (remixBtn) {
+      e.stopPropagation();
+      remixCase(remixBtn.dataset.remixCase);
+      return;
+    }
+    const cardEl = t.closest('[data-open-case]');
+    if (cardEl) {
+      openCase(cardEl.dataset.openCase);
+      return;
+    }
+
+    // 9. Screen 2 role select & segmented controls
+    const roleBtn = t.closest('[data-role]');
+    if (roleBtn) {
+      state.selectedRole = state.selectedRole === roleBtn.dataset.role ? null : roleBtn.dataset.role;
+      renderSandbox();
+      return;
+    }
+    const tierBtn = t.closest('[data-tier]');
+    if (tierBtn) {
+      state.tier = tierBtn.dataset.tier;
+      root.querySelectorAll('[data-ref="segTier"] button').forEach(b => b.classList.toggle('active', b.dataset.tier === state.tier));
+      const th = q('tierHint');
+      if (th) th.textContent = tr('tierHints')[state.tier];
+      updateCostLine();
+      return;
+    }
+    const ratioBtn = t.closest('[data-ratio]');
+    if (ratioBtn) {
+      state.ratio = ratioBtn.dataset.ratio;
+      root.querySelectorAll('[data-ref="segRatio"] button').forEach(b => b.classList.toggle('active', b.dataset.ratio === state.ratio));
+      return;
+    }
+    const subBtn = t.closest('[data-sublang]');
+    if (subBtn) {
+      state.subLang = subBtn.dataset.sublang;
+      root.querySelectorAll('[data-ref="segLang"] button').forEach(b => b.classList.toggle('active', b.dataset.sublang === state.subLang));
+      syncVideoSubLangButtons();
+      return;
+    }
+
+    // 10. Screen 3 tabs, video ratio, video subLang, bonus quotes, scrubber, copy tabs
+    const rtabBtn = t.closest('[data-rtab]');
+    if (rtabBtn) {
+      switchRTab(rtabBtn.dataset.rtab);
+      return;
+    }
+    const vrBtn = t.closest('[data-vratio]');
+    if (vrBtn) {
+      setVideoRatio(vrBtn.dataset.vratio);
+      renderVideoArea();
+      return;
+    }
+    const vSubBtn = t.closest('[data-vsublang]');
+    if (vSubBtn) {
+      state.subLang = vSubBtn.dataset.vsublang;
+      syncVideoSubLangButtons();
+      renderVideoArea();
+      return;
+    }
+    const toggleBonusBtn = t.closest('[data-toggle-bonus]');
+    if (toggleBonusBtn) {
+      const key = toggleBonusBtn.dataset.toggleBonus;
+      state.bonusPicked[key] = !state.bonusPicked[key];
+      renderVideoTab();
+      if (state.bonusPicked[key]) toast(tr('toastBonus'));
+      return;
+    }
+    const addCustomBonusBtn = t.closest('[data-add-custom-bonus]');
+    if (addCustomBonusBtn) {
+      const key = addCustomBonusBtn.dataset.addCustomBonus;
+      if (!state.bonusPicked[key]) {
+        state.bonusCustomQuotes.push({
+          key,
+          name: addCustomBonusBtn.dataset.bonusName || 'Agent',
+          role: addCustomBonusBtn.dataset.bonusRole || '',
+          text: addCustomBonusBtn.dataset.bonusText || '',
+        });
+        state.bonusPicked[key] = true;
+        addCustomBonusBtn.textContent = tr('bonusAdded');
+        renderVideoTab();
+        toast(tr('toastBonus'));
+      }
+      return;
+    }
+    const scrubber = t.closest('[data-ref="vScrubber"]');
+    if (scrubber) {
+      const rect = scrubber.getBoundingClientRect();
+      const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / (rect.width || 1)));
+      const c = lc(state.active);
+      const totalSec = Number(c.sec) || 45;
+      const nScenes = Math.max(1, (c.scenes || []).length);
+      state.vSec = Math.round(ratio * totalSec);
+      state.vScene = Math.min(nScenes - 1, Math.floor(ratio * nScenes));
+      renderVideoArea();
+      return;
+    }
+    const copyTabBtn = t.closest('[data-copy]');
+    if (copyTabBtn) {
+      state.copyTab = copyTabBtn.dataset.copy;
+      renderPostsContent();
+      return;
+    }
+
+    // 11. Quote follow-ups
+    const toggleFuBtn = t.closest('[data-toggle-fu]');
+    if (toggleFuBtn) {
+      q(`fu-${toggleFuBtn.dataset.toggleFu}`)?.classList.toggle('hidden');
+      return;
+    }
+    const askFuBtn = t.closest('[data-ask-fu]');
+    if (askFuBtn) {
+      const idx = parseInt(askFuBtn.dataset.askFu, 10);
+      askQuoteFollowUp(idx, askFuBtn.dataset.fuPreset || null);
+      return;
+    }
+
+    // 12. Debate filter, persisted likes, follow-up, moderator presets
+    const dfBtn = t.closest('[data-df]');
+    if (dfBtn) {
+      state.debateFilter = dfBtn.dataset.df;
+      root.querySelectorAll('[data-ref="debateFilterBar"] .df-tab').forEach(b => b.classList.toggle('active', b.dataset.df === state.debateFilter));
+      renderDebateList();
+      return;
+    }
+    const dlBtn = t.closest('[data-debate-like]');
+    if (dlBtn) {
+      const key = dlBtn.dataset.debateLike;
+      const next = !state.debateLikes[key];
+      state.debateLikes[key] = next;
+      renderDebateList();
+      if (state.active && state.active._isReal && state.active.projectId) {
+        toggleProjectDebateLike(state.active.projectId, key, next ? 1 : -1, state.active.shareToken || null)
+          .then((res) => {
+            if (!res) return;
+            const serverCount = typeof res.count === 'number'
+              ? res.count
+              : (typeof res.likes === 'number' ? res.likes : null);
+            if (serverCount != null) {
+              if (!state.active.debateLikesMap) state.active.debateLikesMap = {};
+              state.active.debateLikesMap[key] = Math.max(0, serverCount - (state.debateLikes[key] ? 1 : 0));
+              renderDebateList();
+            }
+          })
+          .catch(() => {});
+      }
+      return;
+    }
+    const daBtn = t.closest('[data-debate-ask]');
+    if (daBtn) {
+      const inp = q('modAskInput');
+      if (inp) {
+        inp.value = `@${daBtn.dataset.debateAsk} `;
+        inp.focus();
+        inp.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+      return;
+    }
+    const modPresetBtn = t.closest('[data-mod-preset]');
+    if (modPresetBtn) {
+      submitModQuestion(modPresetBtn.dataset.modPreset);
+      return;
+    }
+
+    // 13. Report TOC jump
+    const tocBtn = t.closest('[data-toc-target]');
+    if (tocBtn) {
+      const targetId = tocBtn.dataset.tocTarget;
+      const secEl = root.querySelector(`[data-rp-sec="${targetId}"]`);
+      if (secEl) secEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      root.querySelectorAll('[data-ref="tocLinks"] .toc-link').forEach(b => {
+        b.classList.toggle('active', b.dataset.tocTarget === targetId);
+      });
+    }
+  });
+
+  // Popover option mousedown (prevent blur before click)
+  root.addEventListener('mousedown', (e) => {
+    const opt = e.target.closest('[data-pop-slot]');
+    if (opt) {
+      e.preventDefault();
+      const k = opt.dataset.popSlot;
+      const idx = parseInt(opt.dataset.popIdx, 10);
+      const list = getPresetsForScope(k);
+      if (list && list[idx] != null) {
+        state.slots[k] = list[idx];
+        closePops();
+        syncSlots(false);
+      }
+      return;
+    }
+    const exOpt = e.target.closest('[data-pop-extra]');
+    if (exOpt) {
+      e.preventDefault();
+      const idx = parseInt(exOpt.dataset.popExtra, 10);
+      const oi = parseInt(exOpt.dataset.popExtraOpt, 10);
+      const list = ORG_PRESETS[state.uiLang].extraPlans || [];
+      if (!Number.isNaN(idx) && list[oi] != null) {
+        state.extraPlans[idx] = list[oi];
+        closePops();
+        renderExtraPlans();
+      }
+    }
+  });
+
+  // Focusin for Mad-Libs & Extra Plan popovers
+  root.addEventListener('focusin', (e) => {
+    const slotInp = e.target.closest('[data-slot-input]');
+    if (slotInp) {
+      openPop(slotInp.dataset.slotInput);
+      return;
+    }
+    const exInp = e.target.closest('[data-extra-input]');
+    if (exInp) {
+      openExtraPlanPop(parseInt(exInp.dataset.extraInput, 10));
+    }
+  });
+
+  // Input events (Mad-Libs slots, extra plans, sensitivity slider, arena scrubber)
+  root.addEventListener('input', (e) => {
+    const t = e.target;
+    if (t.matches('[data-slot-input]')) {
+      const k = t.dataset.slotInput;
+      state.slots[k] = t.value;
+      t.classList.toggle('empty', !t.value.trim());
+      sizeSlot(t);
+      return;
+    }
+    if (t.matches('[data-extra-input]')) {
+      const idx = parseInt(t.dataset.extraInput, 10);
+      if (!Number.isNaN(idx)) {
+        state.extraPlans[idx] = t.value;
+        t.classList.toggle('empty', !t.value.trim());
+        sizeSlot(t);
+      }
+      return;
+    }
+    if (t.matches('[data-ref="sensSlider"]')) {
+      updateSens(t.value);
+      return;
+    }
+    if (t.matches('[data-ref="arenaScrub"]')) {
+      arena.scrub(t.value);
+    }
+  });
+
+  // Real File upload change + drag & drop (Seed Drawer + Org Project Context)
+  const seedFileInput = q('seedFileInput');
+  if (seedFileInput) {
+    seedFileInput.addEventListener('change', () => {
+      const file = seedFileInput.files && seedFileInput.files[0];
+      if (file) handleSeedFileUpload(file);
+    });
+  }
+  const dropZone = q('seedDropZone');
+  if (dropZone) {
+    dropZone.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      dropZone.classList.add('dragover');
+    });
+    dropZone.addEventListener('dragleave', () => dropZone.classList.remove('dragover'));
+    dropZone.addEventListener('drop', (e) => {
+      e.preventDefault();
+      dropZone.classList.remove('dragover');
+      const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+      if (file) handleSeedFileUpload(file);
+    });
+  }
+
+  const orgFileInput = q('orgFileInput');
+  if (orgFileInput) {
+    orgFileInput.addEventListener('change', () => {
+      if (orgFileInput.files && orgFileInput.files.length) {
+        handleOrgFilesUpload(orgFileInput.files);
+        orgFileInput.value = '';
+      }
+    });
+  }
+  const orgCtxZone = q('orgCtx');
+  if (orgCtxZone) {
+    orgCtxZone.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      orgCtxZone.classList.add('dragover');
+    });
+    orgCtxZone.addEventListener('dragleave', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      orgCtxZone.classList.remove('dragover');
+    });
+    orgCtxZone.addEventListener('drop', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      orgCtxZone.classList.remove('dragover');
+      if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) {
+        handleOrgFilesUpload(e.dataTransfer.files);
+      }
+    });
+  }
+
+  // Enter key shortcuts
+  root.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter') return;
+    const t = e.target;
+    if (t.matches('[data-ref="seedUrl"]')) {
+      e.preventDefault();
+      handleAttachSeedUrl();
+      return;
+    }
+    if (t.matches('[data-ref="orgNoteInput"]')) {
+      e.preventDefault();
+      handleAddOrgNoteOrUrl();
+      return;
+    }
+    if (t.matches('[data-ref="newCohortInput"]')) {
+      e.preventDefault();
+      root.querySelector('[data-action="add-cohort"]')?.click();
+      return;
+    }
+    if (t.matches('[data-fu-input]')) {
+      e.preventDefault();
+      askQuoteFollowUp(parseInt(t.dataset.fuInput, 10), null);
+      return;
+    }
+    if (t.matches('[data-ref="modAskInput"]') && !e.shiftKey) {
+      e.preventDefault();
+      submitModQuestion();
+    }
+  });
+
+  // React to auth changes from login_modal / logout
+  const onAuthChanged = () => {
+    renderAuthBar();
+    if (isLoggedIn() && root.classList.contains('active')) {
+      reattachRunIfAny();
+    }
+  };
+  window.addEventListener('loka:auth-changed', onAuthChanged);
+
+  /* ================= LIFECYCLE HOOKS FOR main.js ================= */
+  root._onActivate = async () => {
+    applyStaticI18n();
+    syncSlots(false);
+    renderCatTabs();
+    renderPlaza();
+    startTicker();
+
+    // Load live Plaza runs & live Activity asynchronously without blocking initial paint
+    fetchPlazaCases().then((items) => {
+      if (Array.isArray(items) && items.length) {
+        state.plazaRealCases = items;
+        renderPlaza();
+      }
+    }).catch(() => {});
+
+    fetchPlazaActivity().then((items) => {
+      if (Array.isArray(items) && items.length) {
+        state.plazaActivity = items;
+        state.tickerIdx = 0;
+        startTicker();
+      }
+    }).catch(() => {});
+
+    // Check URL for direct ?project= or ?share= deep link
+    const { projectId, shareToken } = readUrlProjectAndShare();
+    if (projectId) {
+      await openRealProject(projectId, shareToken);
+      return;
+    }
+
+    // Check for in-flight active run to resume polling seamlessly
+    reattachRunIfAny();
+  };
+
+  root._onDeactivate = () => {
+    stopStoryboardPlay();
+    stopVideoPoll();
+    stopTicker();
+    arena.stop();
+    arena.stopLoop();
+    if (state.pollAbort) {
+      state.pollAbort.abort();
+      state.pollAbort = null;
+    }
+    state.isSimRunning = false;
+  };
+
+  root._openProject = (projectId, shareToken = null) => openRealProject(projectId, shareToken);
+
+  // Initial static render with clean Personal scope default
+  setScope('personal');
+  applyStaticI18n();
+  syncSlots(false);
+  renderCatTabs();
+  renderPlaza();
+
+  return root;
+}

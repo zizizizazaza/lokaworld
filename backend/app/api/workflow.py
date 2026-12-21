@@ -26,7 +26,7 @@ from pydantic import ValidationError
 from . import workflow_bp
 from ..config import Config
 from ..models.workflow import WorkflowDAG
-from ..services.workflow_planner import plan_workflow, plan_personal_dag, refine_workflow
+from ..services.workflow_planner import plan_workflow, plan_personal_dag, plan_v2_dag, refine_workflow
 from ..services.workflow_executor import (
     _LIVE_STATUSES,
     start_run,
@@ -190,14 +190,17 @@ def workflow_plan():
             return jsonify({"success": False,
                             "error": f"invalid mode: {mode}"}), 400
 
-        # 经济模拟 / 个人决策 — the user's explicit choice in the UI. A personal
-        # run gets a fixed 4-node DAG and never touches the economic planner.
+        # 经济模拟 / 个人决策 / Loka World 2.0 (v2) — the user's explicit choice
+        # in the UI. Personal and V2 runs get fixed pure-Python DAGs and never
+        # touch the economic Manager Agent planner.
         sim_kind = str(body.get("sim_kind") or "economic").lower().strip()
-        if sim_kind not in ("economic", "personal"):
+        if sim_kind not in ("economic", "personal", "v2"):
             return jsonify({"success": False,
                             "error": f"invalid sim_kind: {sim_kind}"}), 400
         if sim_kind == "personal":
             return _plan_personal(question, mode, body)
+        if sim_kind == "v2":
+            return _plan_v2(question, mode, body)
 
         agent_count = int(body.get("agent_count") or 2000)
         max_rounds = int(body.get("max_rounds") or 40)
@@ -368,6 +371,96 @@ def _plan_personal(question: str, mode: str, body: dict):
     return jsonify({"success": True, "data": data})
 
 
+def _plan_v2(question: str, mode: str, body: dict):
+    """/plan for sim_kind == "v2" (Loka World 2.0 pure-Python 4-node DAG).
+    Preserves the exact same eager-reservation and concurrency contract."""
+    from ..services.horizon_utils import normalize_horizon
+
+    try:
+        agent_count = max(10, min(500, int(body.get("agent_count") or 100)))
+    except (TypeError, ValueError):
+        agent_count = 100
+    try:
+        max_rounds = max(2, min(24, int(body.get("max_rounds") or 6)))
+    except (TypeError, ValueError):
+        max_rounds = 6
+
+    raw_horizon = body.get("time_horizon") or "12w"
+    time_horizon = normalize_horizon(raw_horizon, strict=True)
+    if not time_horizon:
+        return jsonify({
+            "success": False,
+            "error": f"invalid time_horizon: {raw_horizon} (expected e.g. 4w, 12w, 6m, 52w, 3y)",
+        }), 400
+
+    raw_models = body.get("economic_models") or []
+    if not isinstance(raw_models, list):
+        raw_models = []
+    _ALLOWED_MODELS = {"io", "cge", "mc", "dsge", "var"}
+    economic_models = [
+        str(m).lower()[:8] for m in raw_models
+        if str(m).lower() in _ALLOWED_MODELS
+    ]
+
+    scope = str(body.get("scope") or "world").lower().strip()
+    if scope not in ("personal", "org", "world"):
+        scope = "world"
+
+    raw_slots = body.get("slots")
+    slots = raw_slots if isinstance(raw_slots, dict) else None
+    seed_label = str(body.get("seed_label") or "").strip()[:200]
+
+    doc_text = body.get("doc_text") or ""
+    if not isinstance(doc_text, str):
+        doc_text = ""
+    doc_text = doc_text.strip()[:20000] or None
+
+    raw_ta = body.get("topic_analysis")
+    topic_analysis = raw_ta if isinstance(raw_ta, dict) and raw_ta else None
+
+    video_ratio = str(body.get("video_ratio") or "16:9").strip()
+    if video_ratio not in ("16:9", "9:16", "1:1"):
+        video_ratio = "16:9"
+    sub_lang = str(body.get("sub_lang") or "bi").strip().lower()
+    if sub_lang not in ("bi", "zh", "en"):
+        sub_lang = "bi"
+
+    reserved_run_id = None
+    if bool(body.get("eager_run")) and g.user_id:
+        blocked = _concurrent_run_block(g.user_id)
+        if blocked is not None:
+            return blocked
+        reserved_run_id = reserve_run(g.user_id, question)
+    try:
+        dag = plan_v2_dag(
+            question=question,
+            mode=mode,
+            agent_count=agent_count,
+            max_rounds=max_rounds,
+            time_horizon=time_horizon,
+            economic_models=economic_models,
+            scope=scope,
+            slots=slots,
+            seed_label=seed_label,
+            doc_text=doc_text,
+            topic_analysis=topic_analysis,
+            video_ratio=video_ratio,
+            sub_lang=sub_lang,
+        )
+    except Exception:
+        if reserved_run_id:
+            discard_reserved_run(reserved_run_id)
+        raise
+
+    with _CACHE_LOCK:
+        _DAG_CACHE[dag.workflow_id] = dag
+    _persist_dag(dag)
+    data = dag.to_public_dict()
+    if reserved_run_id:
+        data["run_id"] = reserved_run_id
+    return jsonify({"success": True, "data": data})
+
+
 @workflow_bp.route("/analyze-personal", methods=["POST"])
 @login_required
 def workflow_analyze_personal():
@@ -442,12 +535,12 @@ def workflow_refine():
                 "error": "workflow not found — re-plan or POST full DAG",
             }), 404
 
-        if getattr(dag, "sim_kind", "economic") == "personal":
+        if getattr(dag, "sim_kind", "economic") in ("personal", "v2"):
             # refine re-plans with the economic Manager Agent prompt, which
-            # would turn a personal DAG back into a macro simulation.
+            # would turn a fixed personal/v2 DAG back into a macro simulation.
             return jsonify({
                 "success": False,
-                "error": "personal-decision workflows have a fixed plan and cannot be refined",
+                "error": f"{dag.sim_kind} workflows have a fixed plan and cannot be refined",
             }), 400
 
         new_dag, diff = refine_workflow(dag, instruction)

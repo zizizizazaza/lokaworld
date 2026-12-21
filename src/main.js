@@ -20,6 +20,7 @@ import { createGoldBenchmark } from './screens/gold-benchmark.js';
 import { createWto2019Benchmark } from './screens/wto2019-benchmark.js';
 import { createMetalsBenchmark } from './screens/metals-benchmark.js';
 import { createStudio } from './screens/studio.js';
+import { createStudioV2 } from './screens/v2/studio_v2.js';
 import { createAdminDashboard } from './screens/admin.js';
 import { createArena } from './screens/arena.js';
 import { isLoggedIn, isLoginConfigured, syncProfileToBackend, completeOAuthRedirect, notifyLoggedIn } from './lib/auth.js';
@@ -280,12 +281,12 @@ if ('scrollRestoration' in history) {
 // screens therefore APPEND — inserting one in the middle silently renumbers
 // every screen after it. Nav ordering is a separate concern (button order in
 // the landing markup), so a page can appear mid-nav while living last here.
-const SCREEN_HASHES = ['', '#scenario', '', '#agents', '#report', '#login', '#dashboard', '#case', '#benchmark', '#studio', '#admin', '#engine-benchmark', '#rif-benchmark', '#luxury-benchmark', '#trade-benchmark', '#sep-benchmark', '#gold-benchmark', '#wto2019-benchmark', '#metals-benchmark', '#population', '#arena'];
+const SCREEN_HASHES = ['', '#scenario', '', '#agents', '#report', '#login', '#dashboard', '#case', '#benchmark', '#studio', '#admin', '#engine-benchmark', '#rif-benchmark', '#luxury-benchmark', '#trade-benchmark', '#sep-benchmark', '#gold-benchmark', '#wto2019-benchmark', '#metals-benchmark', '#population', '#arena', '#studio-legacy'];
 
 // Only these screens are allowed to carry a ?project= in their hash. Any
 // other destination gets a bare hash — this is what stops a stale
 // #agents?project=X or #report?project=X from riding along to Home/Scenario.
-const PROJECT_SCREENS = new Set([3, 4, 9]); // 3=Simulation, 4=Report, 9=Studio (read-only real graph/report)
+const PROJECT_SCREENS = new Set([3, 4, 9, 21]); // 3=Simulation, 4=Report, 9=Loka World 2.0 Studio, 21=Classic Studio
 
 // Screens that ship their own top nav and must NOT get the app's .flow-nav on
 // top of it. The benchmark pages render a fixed .aa-nav at z-index 100 over the
@@ -297,6 +298,7 @@ const NO_NAVBAR_SCREENS = new Set([
   0,  // landing            — own marketing nav
   5,  // login              — own minimal header
   8,  // benchmark hub      — own .lw-nav
+  9,  // Loka World 2.0 studio — own minimal .topbar
   10, // admin
   11, // engine-benchmark   — own .aa-nav
   12, // rif-benchmark      — own .aa-nav
@@ -414,7 +416,7 @@ function goToScreen(index, opts = {}) {
   // Skip only when the variable AND the DOM agree. Otherwise fall through and
   // repair, which is idempotent — the loop below leaves exactly one .active.
   const target = screens[index];
-  if (index === currentScreen && target && target.classList.contains('active')
+  if (index === currentScreen && !opts.project && target && target.classList.contains('active')
       && document.querySelectorAll('.screen.active').length === 1) {
     return;
   }
@@ -428,7 +430,7 @@ function goToScreen(index, opts = {}) {
   // the screen that variable does NOT name, and it would be left visible —
   // stacking two screens and giving the page a scrollable region of dead space
   // below the real content.
-  screens.forEach((s, i) => { if (s && i !== index) s.classList.remove('active'); });
+  screens.forEach((s) => { if (s && s !== target) s.classList.remove('active'); });
 
   // Brand back-link: hide on Home, show on every other screen.
   // (Step-pill highlight is updated further below, in one place.)
@@ -884,7 +886,16 @@ function init() {
     onHome:  () => goToScreen(0),
     onStart: () => goToScreen(9),
   });
-  // Index 9: studio — the new two-pane (chat + workbench) session prototype.
+  // Index 9: Loka World 2.0 (#studio — reached from Landing's "Start Simulation"
+  // and from #studio?project=<id> / ?share=<tok> links).
+  // Index 21: classic two-pane Studio workbench (#studio-legacy, preserved for comparison).
+  const studioV2 = createStudioV2({
+    onHome:      () => goToScreen(0),
+    onDashboard: () => goToScreen(6),
+    onAdmin:     () => goToScreen(10),
+    onLegacy:    () => goToScreen(21),
+    onResearch:  () => { window.location.assign('/research'); },
+  });
   const studio = createStudio(() => goToScreen(0), () => goToScreen(6));
   // Index 10: admin — read-only analytics console (Datta-style skin). Its
   // own sidebar/header chrome, so the flow-nav is hidden on this screen.
@@ -958,7 +969,7 @@ function init() {
   // Reachable only by the #arena hash for now; not linked from any nav.
   const arena = createArena({ onHome: () => goToScreen(0) });
 
-  screens.push(landing, input, plan, agents, report, login, dashboard, caseDetail, benchmark, studio, admin, engineBenchmark, rifBenchmark, luxuryBenchmark, tradeBenchmark, sepBenchmark, goldBenchmark, wto2019Benchmark, metalsBenchmark, population, arena);
+  screens.push(landing, input, plan, agents, report, login, dashboard, caseDetail, benchmark, studioV2, admin, engineBenchmark, rifBenchmark, luxuryBenchmark, tradeBenchmark, sepBenchmark, goldBenchmark, wto2019Benchmark, metalsBenchmark, population, arena, studio);
 
   // ── Case detail page ──────────────────────────────────────────────────
   // A use-case card opens its case-study detail page (intro + how the
@@ -1186,7 +1197,7 @@ function init() {
       // so currentScreen is reset — the origin survives in sessionStorage).
       let origin = '';
       try { origin = sessionStorage.getItem('loka:login-origin') || ''; sessionStorage.removeItem('loka:login-origin'); } catch (_) {}
-      const cameFromStudio = currentScreen === 9 || origin.startsWith('#studio');
+      const cameFromStudio = currentScreen === 9 || currentScreen === 21 || origin.startsWith('#studio');
       if (!cameFromStudio) goToScreen(6); // dashboard
     } else {
       goToScreen(0); // logged out → marketing home
@@ -1464,18 +1475,11 @@ function init() {
   navbar.style.transform = 'translateY(-100%)';
   navbar.style.transition = 'transform 0.3s ease';
   app.appendChild(navbar);
-  screens.forEach(screen => app.appendChild(screen));
+  new Set(screens).forEach(screen => { if (screen) app.appendChild(screen); });
 
-  // Initial routing — always start at the landing page when there's no
-  // explicit URL hash. Dashboard is reachable via the user-menu button
-  // in the navbar (when logged in) or by direct hash `#dashboard`.
-  // Login is never auto-shown; only on CTA click or token expiry.
-  //
-  // The hash-routing block above (if window.location.hash) will
-  // override this for deep links like #dashboard / #report?project=...
-  // — we just park on landing as the default.
-  // Share-link viewers land directly on Report — don't briefly flash
-  // the landing splash on top of that route.
+  // Initial routing — start at the original marketing Landing page (index 0)
+  // on bare `/`. Clicking "Start Simulation" routes to #studio (index 9,
+  // Loka World 2.0). Share links and deep links override above.
   if (!shareActive) {
     landing.classList.add('active');
     currentScreen = 0;
