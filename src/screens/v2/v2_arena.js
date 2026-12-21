@@ -185,8 +185,10 @@ export function createV2Arena(els, getUiLang = () => 'zh') {
       ? c.replayAgents
       : (c.v2Replay && Array.isArray(c.v2Replay.agents) && c.v2Replay.agents.length ? c.v2Replay.agents : null);
 
-    // Visual target: up to 200 dots so the arena always feels alive, using real agent metadata when provided.
-    const count = realAgents ? Math.min(200, Math.max(realAgents.length, 60)) : 200;
+    const configuredCount = Number(c.agents) > 0 ? Math.min(200, Math.max(10, Math.round(Number(c.agents)))) : 0;
+    const count = realAgents
+      ? Math.min(200, realAgents.length)
+      : (configuredCount || 200);
     const sent = Array.isArray(c.sent) && c.sent.length === 3 ? c.sent : [34, 33, 33];
     const [bullPct, neutPct, bearPct] = sent;
     const agents = [];
@@ -628,10 +630,17 @@ export function createV2Arena(els, getUiLang = () => 'zh') {
       els.scrub.value = arena.progress.toFixed(2);
     }
     if (els.ticks) {
-      const pivotIdx = Math.min(list.length - 1, Math.floor(list.length / 2));
-      els.ticks.innerHTML = list.map((it, i) => (
-        `<button type="button" data-arena-round="${i}" class="${i === rIdx ? 'active' : ''} ${i === pivotIdx ? 'pivot' : ''}">${esc(it.r)}</button>`
-      )).join('');
+      const existing = els.ticks.querySelectorAll('button[data-arena-round]');
+      if (existing.length !== list.length) {
+        const pivotIdx = Math.min(list.length - 1, Math.floor(list.length / 2));
+        els.ticks.innerHTML = list.map((it, i) => (
+          `<button type="button" data-arena-round="${i}" class="${i === rIdx ? 'active' : ''} ${i === pivotIdx ? 'pivot' : ''}">${esc(it.r)}</button>`
+        )).join('');
+      } else {
+        existing.forEach((btn, i) => {
+          btn.classList.toggle('active', i === rIdx);
+        });
+      }
     }
 
     if (els.feedBigVal) {

@@ -1373,9 +1373,17 @@ export async function streamAgentFollowUp(caseObj, { agentName, agentRole, quest
   const reportMarkdown = (caseObj && caseObj.rawMarkdown) ? caseObj.rawMarkdown : fallbackContext;
 
   const isPanel = !agentName || agentName === 'Roundtable';
-  const system = isPanel
-    ? `You are moderating the multi-agent roundtable for "${reportTitle}". Answer concisely (2-4 crisp sentences) by synthesizing the key opposing stakeholder perspectives grounded strictly in the simulation report. Reply in the same language as the user's question.`
-    : `You are role-playing as "${agentName}" (${agentRole || 'Simulation Participant'}) inside the Loka World simulation "${reportTitle}". Speak in first person, stay true to your stakeholder incentives and the simulation's findings, and keep your answer sharp and concrete (2-4 sentences). Reply in the same language as the user's question.`;
+  const isZhQuestion = /[\u4e00-\u9fff]/.test(String(question || ''));
+  let system;
+  if (isZhQuestion) {
+    system = isPanel
+      ? `你是 Loka World 推演「${reportTitle}」的圆桌主持人。请严格基于本次推演报告与角色博弈事实，综合各方核心分歧给出 2–4 句精炼、直击要害的回答。必须全程严格使用简体中文作答，禁止输出英文段落。`
+      : `你正在 Loka World 推演「${reportTitle}」中扮演「${agentName}」（${agentRole || '推演参与方'}）。请用第一人称、贴合自身利益立场与本次推演数据，给出 2–4 句犀利具体的回应。必须全程严格使用简体中文作答，禁止输出英文段落。`;
+  } else {
+    system = isPanel
+      ? `You are moderating the multi-agent roundtable for "${reportTitle}". Answer concisely (2-4 crisp sentences) by synthesizing the key opposing stakeholder perspectives grounded strictly in the simulation report. You MUST reply in English.`
+      : `You are role-playing as "${agentName}" (${agentRole || 'Simulation Participant'}) inside the Loka World simulation "${reportTitle}". Speak in first person, stay true to your stakeholder incentives and the simulation's findings, and keep your answer sharp and concrete (2-4 sentences). You MUST reply in English.`;
+  }
 
   const payload = buildReportChatPayload({
     history,

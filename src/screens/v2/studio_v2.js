@@ -1140,8 +1140,11 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     const c = lc(raw);
     state.active = raw;
     state.slots = { ...c.slots };
-    state.seed = scope === 'personal' ? '' : (c.seed || '');
-    state.seedBadge = '';
+    const hasCustomAttachment = (Array.isArray(state.docTexts) && state.docTexts.length > 0) || Boolean(state.seedBadge);
+    if (!hasCustomAttachment) {
+      state.seed = scope === 'personal' ? '' : (c.seed || '');
+      state.seedBadge = '';
+    }
     state.remixedFrom = null;
     applyMadlibsLayout(scope);
     renderOrgCtx();
@@ -2750,7 +2753,7 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
       const st = await getVideoStatus(caseObj.projectId, caseObj.shareToken || null);
       if (state.active !== caseObj || state.screen !== 3) return;
       state.realVideoStatus = st;
-      if (st && (st.status === 'ready' || st.status === 'completed' || st.available)) {
+      if (st && (st.status === 'done' || st.status === 'ready' || st.status === 'completed' || st.has_video)) {
         try {
           const url = await fetchAuthorizedVideoBlobUrl(caseObj.projectId, caseObj.shareToken || null);
           if (state.active !== caseObj) {
