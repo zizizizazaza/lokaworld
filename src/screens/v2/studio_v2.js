@@ -1405,21 +1405,9 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
       const likeCount = (Number(c.likes) || 0) + (liked ? 1 : 0);
       const isNeg = c.tone === 'neg';
       const cmp = c.compare || { left: c.stat, right: '', pct: 60 };
-      const scopeTag = c.scope && scopeLabels[c.scope] ? scopeLabels[c.scope] : '';
-      const metaLeft = c._isReal
-        ? `${esc(c.author || '@loka_user')} · ${esc(c.views || '1')} ${esc(tr('views'))}${c.remixes ? ` · ${c.remixes} Remix` : ''}`
-        : `${esc(c.views || '1')} ${esc(tr('views'))}`;
+      const metaLeft = `${esc(c.views || '1')} ${esc(tr('views'))}`;
       return `
       <article class="card" data-open-case="${esc(c.id)}">
-        ${c._isReal ? `
-          <div class="card-top-meta">
-            <span class="card-badge-live"><span class="live-dot"></span>${esc(tr('liveBadge'))}</span>
-            <span class="card-badges-right">
-              ${scopeTag ? `<span class="card-badge-scope">${esc(scopeTag)}</span>` : ''}
-              ${c.videoReady ? `<span class="card-badge-video">▶ ${esc(tr('videoReadyBadge'))}</span>` : ''}
-              <span class="dur num">${c.agents || 100} Agents</span>
-            </span>
-          </div>` : ''}
         <h3 class="card-q">${esc(c.title)}</h3>
         <div class="card-verdict-row">
           <span class="stat-hero ${esc(c.tone || 'blue')} num">${esc(c.stat)}</span>
