@@ -1331,6 +1331,59 @@ def project_report_video_file(project_id: str):
     )
 
 
+@project_bp.route('/<project_id>/social-card/<card_type>.png', methods=['GET'])
+def project_social_card_png(project_id: str, card_type: str):
+    """Render and serve an editorial social media card PNG (x_summary, x_twodoors, xhs_cover)."""
+    guard = verify_project_access(project_id, allow_share=True, require_owner=True)
+    if guard is not None:
+        return guard
+    rl = enforce_rate_limit("social_card", limit=30, window_sec=60, by="ip")
+    if rl is not None:
+        return rl
+
+    from ..services.social_cards import VALID_CARD_TYPES, render_social_card_png
+
+    ctype = (card_type or "").strip().lower()
+    if ctype not in VALID_CARD_TYPES:
+        return jsonify({
+            "success": False,
+            "error": f"invalid card_type '{card_type}', expected one of {', '.join(VALID_CARD_TYPES)}",
+        }), 400
+
+    raw_lang = (request.args.get("lang") or "zh").strip().lower()
+    lang = "en" if raw_lang == "en" else "zh"
+    force = request.args.get("force") == "1"
+    download = request.args.get("download") != "0"
+
+    d = _project_dir(project_id, create=False)
+    if not d.exists() or not d.is_dir():
+        return jsonify({"success": False, "error": "project not found"}), 404
+
+    try:
+        png_path = render_social_card_png(
+            d,
+            project_id,
+            ctype,
+            lang=lang,
+            force=force,
+        )
+    except ValueError as e:
+        return jsonify({"success": False, "error": str(e)}), 400
+    except RuntimeError as e:
+        logger.warning(f"social_card renderer unavailable for {project_id}/{ctype}: {e}")
+        return jsonify({"success": False, "error": str(e)}), 503
+    except Exception as e:
+        logger.error(f"social_card render failed for {project_id}/{ctype}: {e}", exc_info=True)
+        return jsonify({"success": False, "error": "failed to render social card"}), 500
+
+    return send_file(
+        png_path,
+        mimetype="image/png",
+        as_attachment=download,
+        download_name=f"loka-{project_id[:12]}-{ctype}-{lang}.png",
+    )
+
+
 # ── Ask-the-model chat history ──────────────────────────────────────────
 # The post-report Q&A used to live only in the page's memory and vanished
 # on refresh. It persists next to the project's other artifacts as

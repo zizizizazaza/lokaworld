@@ -1231,79 +1231,533 @@
       align-items: start;
       margin-bottom: 36px;
     }
-
-    /* Single-layer Verdict Poster Card */
-    .verdict-poster {
-      background: var(--surface);
-      border: 1px solid var(--line);
-      border-radius: 18px;
-      padding: 26px;
+    /* 3-Second Self-Contained Swiss Editorial Poster (Bold / Dark / Paper) */
+    .pub-video-single {
+      max-width: 720px;
+      margin: 0 auto 24px;
     }
-    .vp-eyebrow {
+    .pub-posts-single {
+      max-width: 492px;
+      margin: 0 auto 28px;
+    }
+
+    /* Ultra-clean Swiss Poster (single minimal white theme) */
+    .verdict-poster {
+      position: relative;
+      max-width: 468px;
+      margin: 0 auto;
+      border-radius: 14px;
+      padding: 28px 28px 24px;
       display: flex;
+      flex-direction: column;
+      gap: 22px;
+      overflow: hidden;
+      transition: background 0.2s ease, color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+    }
+    /* Clean paper white poster theme */
+    .verdict-poster.theme-light {
+      background: #f8f8f6;
+      color: #111111;
+      border: 1px solid #e4e4df;
+      box-shadow: 0 22px 48px -28px rgba(17, 17, 17, 0.16);
+    }
+
+    /* Top bar: minimal brand + meta */
+    .vp-top-bar {
+      display: flex;
+      align-items: center;
       justify-content: space-between;
-      font-size: 12px;
-      color: var(--ink-3);
-      margin-bottom: 14px;
-      letter-spacing: 0.02em;
+      gap: 10px;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+    }
+    .vp-brand-lockup {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+    .vp-px-logo {
+      width: 14px;
+      height: 14px;
+      flex-shrink: 0;
+      color: currentColor;
+    }
+    .vp-brand-name {
+      font-weight: 800;
+      letter-spacing: 0.1em;
+    }
+    .vp-meta-txt {
+      opacity: 0.54;
+      font-size: 10.5px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-weight: 600;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    /* Focus 1: Question */
+    .vp-q-title {
+      margin: 0;
+      font-family: var(--font-display);
+      font-size: 21px;
+      font-weight: 700;
+      line-height: 1.32;
+      letter-spacing: -0.025em;
+    }
+
+    /* Focus 2: Verdict number + one crisp takeaway */
+    .vp-verdict-block {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      padding-top: 4px;
     }
     .vp-stat {
       font-family: var(--font-display);
-      font-size: 44px;
-      font-weight: 700;
-      letter-spacing: -0.035em;
-      line-height: 1.05;
-      margin: 0 0 8px;
-      color: var(--ink);
+      font-size: clamp(50px, 6vw, 66px);
+      font-weight: 800;
+      letter-spacing: -0.045em;
+      line-height: 0.96;
+      margin: 0;
     }
-    .vp-stat.neg { color: var(--red); }
-    .vp-stat.blue { color: var(--blue-ink); }
+    .theme-light.blue .vp-stat { color: #1d4ed8; }
+    .theme-light.neg .vp-stat { color: #c81e1e; }
     .vp-sub {
-      margin: 0 0 22px;
+      margin: 0;
       font-size: 14px;
-      color: var(--ink-2);
-      line-height: 1.55;
+      font-weight: 500;
+      line-height: 1.5;
+      opacity: 0.78;
     }
-    .bars {
+
+    /* Focus 3: Ultra-clean solid ratio strip + open typography grid */
+    .vp-data-block {
       display: flex;
       flex-direction: column;
-      gap: 13px;
+      gap: 14px;
     }
-    .bar-head {
+    .vp-ratio-strip {
       display: flex;
-      justify-content: space-between;
-      font-size: 13px;
-      margin-bottom: 5px;
-    }
-    .bar-track {
-      height: 7px;
-      background: #f0f0ed;
-      border-radius: 999px;
+      width: 100%;
+      height: 12px;
+      gap: 3px;
+      border-radius: 3px;
       overflow: hidden;
     }
-    .bar-fill {
+    .vp-ratio-seg {
       height: 100%;
-      border-radius: 999px;
-      background: var(--blue);
-      transition: width 0.45s var(--ease);
+      border-radius: 2px;
+      transition: flex-grow 0.5s cubic-bezier(0.22, 1, 0.36, 1);
     }
-    .bar-fill.neg { background: var(--red); }
-    .bar-fill.muted { background: #a8a29e; }
-    .vp-foot {
-      margin-top: 20px;
-      padding-top: 14px;
-      border-top: 1px solid var(--line);
+    .theme-light.blue .vp-ratio-seg.lead { background: #1d4ed8; }
+    .theme-light.neg .vp-ratio-seg.lead { background: #c81e1e; }
+    .theme-light .vp-ratio-seg.s1 { background: #cbd5e1; }
+    .theme-light .vp-ratio-seg.s2 { background: #e2e8f0; }
+    .theme-light .vp-ratio-seg.s3 { background: #e5e7eb; }
+
+    .vp-spec-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 12px 14px;
+    }
+    .vp-spec-grid.cols-2 {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .vp-spec-item {
       display: flex;
+      flex-direction: column;
+      gap: 3px;
+      min-width: 0;
+    }
+    .vp-spec-lbl {
+      font-size: 11px;
+      font-weight: 500;
+      opacity: 0.6;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .vp-spec-val {
+      font-family: var(--font-display);
+      font-size: 15px;
+      font-weight: 700;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .theme-light.blue .vp-spec-item.lead .vp-spec-val { color: #1d4ed8; }
+    .theme-light.neg .vp-spec-item.lead .vp-spec-val { color: #c81e1e; }
+
+    /* Focus 4: Minimal participation footer (1px hairline + hook + QR) */
+    .vp-cta-foot {
+      margin-top: 4px;
+      padding-top: 20px;
+      border-top: 1px solid rgba(255, 255, 255, 0.18);
+      display: flex;
+      align-items: center;
       justify-content: space-between;
-      gap: 12px;
-      font-size: 12px;
-      color: var(--ink-3);
+      gap: 16px;
+    }
+    .theme-light .vp-cta-foot {
+      border-top-color: rgba(17, 17, 17, 0.1);
+    }
+    .vp-cta-left {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .vp-hook-cta {
+      margin: 0;
+      font-size: 14.5px;
+      font-weight: 700;
+      line-height: 1.35;
+    }
+    .vp-hook-url {
+      margin: 0;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11px;
+      font-weight: 500;
+      opacity: 0.65;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .vp-qr-box {
+      width: 74px;
+      height: 74px;
+      padding: 5px;
+      border-radius: 8px;
+      background: #ffffff;
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .theme-light .vp-qr-box {
+      border: 1px solid #e4e4df;
+    }
+    .vp-qr-box svg {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+
+    /* Centered single-row actions under poster */
+    .vp-actions-row {
+      max-width: 468px;
+      margin: 14px auto 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-wrap: wrap;
+      gap: 8px 12px;
+    }
+    .vp-actions-row .vp-actions {
+      margin-top: 0;
+      justify-content: center;
+      gap: 8px 10px;
+    }
+
+    @media (max-width: 760px) {
+      .verdict-poster { padding: 22px 20px 20px; }
     }
     .vp-actions {
       margin-top: 14px;
       display: flex;
       align-items: center;
+      flex-wrap: wrap;
+      gap: 10px 12px;
+    }
+    .btn-outline {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background: var(--surface);
+      color: var(--ink);
+      border: 1px solid var(--line-strong);
+      border-radius: 999px;
+      padding: 8px 16px;
+      font-size: 13px;
+      font-weight: 500;
+      transition: border-color 0.14s ease, color 0.14s ease, background 0.14s ease;
+    }
+    .btn-outline:hover {
+      border-color: var(--ink);
+      background: #fafaf9;
+    }
+    .btn-outline.xhs:hover {
+      border-color: var(--orange);
+      color: var(--orange);
+      background: rgba(217, 119, 87, 0.06);
+    }
+
+    /* Publish sub-tabs (Posts / Article / Video inside Publish tab) */
+    .pub-subtabs {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background: #f0f0ed;
+      padding: 4px;
+      border-radius: 999px;
+      margin-bottom: 20px;
+    }
+    .pub-sub-btn {
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--ink-2);
+      padding: 6px 16px;
+      border-radius: 999px;
+      transition: background 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+    }
+    .pub-sub-btn:hover { color: var(--ink); }
+    .pub-sub-btn.active {
+      background: var(--surface);
+      color: var(--ink);
+      font-weight: 600;
+      box-shadow: 0 1px 4px rgba(20, 20, 19, 0.08);
+    }
+
+    /* Social Publish Article (separate from Full Report) */
+    .pub-article-wrap {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 260px;
+      gap: 28px;
+      align-items: start;
+    }
+    .pub-article-card {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: 18px;
+      padding: 32px 36px;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+    .pa-eyebrow {
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--orange);
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+    }
+    .pa-title {
+      margin: 0;
+      font-family: var(--font-display);
+      font-size: 28px;
+      line-height: 1.24;
+      letter-spacing: -0.025em;
+      color: var(--ink);
+    }
+    .pa-lead {
+      margin: 0;
+      font-size: 15.5px;
+      line-height: 1.7;
+      color: var(--ink-2);
+    }
+    .pa-img-wrap {
+      max-width: 400px;
+      margin: 4px auto;
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      overflow: hidden;
+      background: #f3f2ee;
+    }
+    .pa-img-wrap img {
+      display: block;
+      width: 100%;
+      height: auto;
+    }
+    .pa-sec h5 {
+      margin: 0 0 6px;
+      font-size: 15.5px;
+      font-weight: 700;
+      color: var(--ink);
+    }
+    .pa-sec p {
+      margin: 0;
+      font-size: 14.5px;
+      line-height: 1.75;
+      color: var(--ink-2);
+    }
+    .pa-hook {
+      margin-top: 4px;
+      padding-top: 16px;
+      border-top: 1px dashed var(--line-strong);
+      font-size: 14.5px;
+      font-weight: 500;
+      color: var(--ink);
+      line-height: 1.6;
+    }
+    .pub-article-aside {
+      position: sticky;
+      top: 76px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      padding: 18px;
+    }
+    .pub-aside-title {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--ink);
+      margin: 0 0 2px;
+    }
+    .pub-aside-note {
+      font-size: 12px;
+      color: var(--ink-3);
+      line-height: 1.5;
+      margin: 0 0 6px;
+    }
+    .pub-article-aside .btn-primary,
+    .pub-article-aside .btn-outline {
+      width: 100%;
+      justify-content: center;
+    }
+
+    /* One-click Share Modal */
+    .share-modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(20, 20, 19, 0.42);
+      backdrop-filter: blur(4px);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      z-index: 200;
+      animation: fadeIn 0.16s ease;
+    }
+    .share-modal-backdrop.hidden { display: none; }
+    @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+    .share-modal {
+      width: 100%;
+      max-width: 620px;
+      max-height: 90vh;
+      overflow-y: auto;
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: 20px;
+      padding: 22px 24px 20px;
+      box-shadow: 0 28px 64px -20px rgba(20, 20, 19, 0.3);
+      display: flex;
+      flex-direction: column;
       gap: 14px;
+    }
+    .sm-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .sm-title {
+      margin: 0;
+      font-size: 16.5px;
+      font-weight: 700;
+      color: var(--ink);
+    }
+    .sm-head-right {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .sm-plat-switch {
+      display: inline-flex;
+      background: #f0f0ed;
+      padding: 3px;
+      border-radius: 999px;
+      gap: 2px;
+    }
+    .sm-plat-switch button {
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--ink-2);
+      padding: 4px 12px;
+      border-radius: 999px;
+    }
+    .sm-plat-switch button.active {
+      background: var(--surface);
+      color: var(--ink);
+      font-weight: 600;
+      box-shadow: 0 1px 3px rgba(20, 20, 19, 0.08);
+    }
+    .sm-close {
+      font-size: 20px;
+      line-height: 1;
+      color: var(--ink-3);
+      padding: 2px 6px;
+      border-radius: 6px;
+    }
+    .sm-close:hover { color: var(--ink); background: #f0f0ed; }
+    .sm-field-lbl {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      color: var(--ink-2);
+      font-weight: 500;
+      margin-bottom: 6px;
+    }
+    .sm-textarea {
+      width: 100%;
+      min-height: 140px;
+      resize: vertical;
+      border: 1px solid var(--line-strong);
+      border-radius: 12px;
+      padding: 12px 14px;
+      font-family: var(--font-body);
+      font-size: 13.5px;
+      line-height: 1.6;
+      color: var(--ink);
+      background: #fafaf9;
+      outline: none;
+    }
+    .sm-textarea:focus {
+      border-color: var(--blue);
+      background: var(--surface);
+    }
+    .sm-img-card {
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      overflow: hidden;
+      background: #fafaf9;
+    }
+    .sm-img-card img {
+      display: block;
+      width: 100%;
+      max-height: 250px;
+      object-fit: contain;
+      background: #f3f2ee;
+      padding: 8px 0;
+    }
+    .sm-img-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 8px 12px;
+      font-size: 12px;
+      color: var(--ink-3);
+      border-top: 1px solid var(--line);
+    }
+    .sm-foot {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 10px;
+      padding-top: 6px;
+    }
+    @media (max-width: 900px) {
+      .pub-article-wrap { grid-template-columns: 1fr; }
+      .pub-article-aside { position: static; }
     }
 
     /* Right column: Video + Copy (flat, unboxed) */
@@ -2445,7 +2899,6 @@
             <div class="org-ctx-actions">
               <button type="button" class="ctx-btn accent" id="btnOrgUpload" onclick="document.getElementById('orgFileInput').click()">↑ 上传文档</button>
               <button type="button" class="ctx-btn" id="btnOrgNote" onclick="toggleOrgNoteRow()">+ 贴链接 / 写现状</button>
-              <button type="button" class="ctx-btn" id="btnOrgDemo" onclick="loadDemoOrgContext()">填入示例背景</button>
             </div>
           </div>
           <div class="org-ctx-chips" id="orgCtxChips"></div>
@@ -2581,96 +3034,120 @@
       </div>
 
       <nav class="r-tabs" aria-label="结果视图">
-        <button class="u-tab active" data-tab="verdict" id="rtab-verdict" onclick="switchRTab('verdict')">帖子推文</button>
-        <button class="u-tab" data-tab="report" id="rtab-report" onclick="switchRTab('report')">文章</button>
-        <button class="u-tab" data-tab="video" id="rtab-video" onclick="switchRTab('video')">视频</button>
+        <button class="u-tab active" data-tab="verdict" id="rtab-verdict" onclick="switchRTab('verdict')">结论与分发</button>
+        <button class="u-tab" data-tab="report" id="rtab-report" onclick="switchRTab('report')">完整报告</button>
         <button class="u-tab" data-tab="debate" id="rtab-debate" onclick="switchRTab('debate')">圆桌争议</button>
         <button class="u-tab" data-tab="replay" id="rtab-replay" onclick="switchRTab('replay')">推演回放</button>
       </nav>
 
-      <!-- Tab 1: Posts (Verdict Card + X Thread / Xiaohongshu) -->
+      <!-- Tab 1: Publish & Distribute (Posts / Article / Video) -->
       <section id="tab-verdict">
-        <div class="r-grid">
-          <div>
-            <div class="verdict-poster">
-              <div class="vp-eyebrow">
-                <span id="vpId">LOKA WORLD · #LW-024</span>
-                <span class="num" id="vpScale">200 Agents · 6 Rounds</span>
-              </div>
-              <div class="vp-stat neg num" id="vpStat">-31%</div>
-              <p class="vp-sub" id="vpSub"></p>
-              <div class="bars" id="vpBars"></div>
-              <div class="vp-foot">
-                <span id="vpSeed"></span>
-                <span class="num" id="vpDue"></span>
-              </div>
-            </div>
-            <div class="vp-actions">
-              <button class="btn-primary" id="btnDownloadPng" onclick="exportPng()">下载图卡 PNG</button>
-              <button class="btn-text" id="btnCopyLink" onclick="copyLink()">复制链接</button>
-            </div>
-          </div>
+        <div class="pub-subtabs" role="tablist" aria-label="发布类型">
+          <button type="button" class="pub-sub-btn active" data-pub="posts" id="pubBtn-posts" onclick="switchPubType('posts')">推文</button>
+          <button type="button" class="pub-sub-btn" data-pub="article" id="pubBtn-article" onclick="switchPubType('article')">文章</button>
+          <button type="button" class="pub-sub-btn" data-pub="video" id="pubBtn-video" onclick="switchPubType('video')">视频</button>
+        </div>
 
-          <div class="media-col">
-            <div class="copy-head" style="margin-bottom:4px;">
-              <div class="copy-tabs">
-                <button class="active" data-copy="x" id="ctab-x" onclick="switchCopy('x')">X 推文串</button>
-                <button data-copy="xhs" id="ctab-xhs" onclick="switchCopy('xhs')">小红书图文</button>
+        <!-- Sub-view 1: Posts (Ultra-clean 4:5 Share Poster — single minimal white theme) -->
+        <div id="pub-posts">
+          <div class="pub-posts-single">
+            <div class="verdict-poster theme-light blue" id="verdictPoster">
+              <div class="vp-top-bar">
+                <span class="vp-brand-lockup">
+                  <svg class="vp-px-logo" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                    <rect x="0" y="0" width="6.5" height="6.5" rx="1"/>
+                    <rect x="9.5" y="0" width="6.5" height="6.5" rx="1"/>
+                    <rect x="0" y="9.5" width="6.5" height="6.5" rx="1"/>
+                    <rect x="9.5" y="9.5" width="6.5" height="6.5" rx="1" opacity="0.35"/>
+                  </svg>
+                  <span class="vp-brand-name">LOKA WORLD</span>
+                </span>
+                <span class="vp-meta-txt num" id="vpMeta">#LW-021 · 100 AGENTS</span>
               </div>
-              <button class="copy-btn" id="copyBtn" onclick="copyText()">复制全文</button>
+
+              <h3 class="vp-q-title" id="vpQTitle"></h3>
+
+              <div class="vp-verdict-block">
+                <div class="vp-stat num" id="vpStat">64%</div>
+                <p class="vp-sub" id="vpSub"></p>
+              </div>
+
+              <div class="vp-data-block">
+                <div class="vp-ratio-strip" id="vpRatioStrip"></div>
+                <div class="vp-spec-grid" id="vpSpecGrid"></div>
+              </div>
+
+              <div class="vp-cta-foot">
+                <div class="vp-cta-left">
+                  <p class="vp-hook-cta" id="vpHookCta">不服这个结论？扫码重跑推演</p>
+                  <div class="vp-hook-url" id="vpHookUrl">https://world.loka.global/l/LW-021</div>
+                </div>
+                <div class="vp-qr-box" id="vpQrBox" aria-label="QR Code"></div>
+              </div>
             </div>
-            <div id="postsContent"></div>
+
+            <div class="vp-actions-row">
+              <div class="vp-actions">
+                <button type="button" class="btn-primary" id="btnShareX" onclick="openShareModal('x', 'posts')">转发到 X</button>
+                <button type="button" class="btn-outline xhs" id="btnShareXhs" onclick="openShareModal('xhs', 'posts')">转发到小红书</button>
+                <button type="button" class="btn-text" id="btnDownloadPng" onclick="exportPng()">下载海报 PNG</button>
+                <button type="button" class="btn-text" id="btnCopyLink" onclick="copyLink()">复制链接</button>
+              </div>
+            </div>
           </div>
         </div>
 
-        <h3 class="quotes-h" id="lblSharpQuotes">最尖锐的 3 句争议</h3>
-        <div class="grid-3" id="quotesGrid"></div>
-      </section>
-
-      <!-- Tab 3: Video Studio -->
-      <section id="tab-video" class="hidden">
-        <div class="video-tab-layout">
-          <div class="media-col">
-            <div class="media-head">
-              <h4 id="lblAutoVideo">自动短视频</h4>
-              <div class="ratio-switch">
-                <button class="active" id="vr169" onclick="setVideoRatio('16:9')">16:9</button>
-                <button id="vr916" onclick="setVideoRatio('9:16')">9:16</button>
-              </div>
-            </div>
-
-            <div class="video-shell">
-              <div class="video-stage" id="vStage">
-                <div class="vs-top">
-                  <span id="vsId">LOKA WORLD</span>
-                  <span class="num" id="vsSceneIdx">1 / 4</span>
-                </div>
-                <div>
-                  <h5 class="vs-title" id="vsTitle"></h5>
-                  <p class="vs-sub" id="vsSub"></p>
-                </div>
-                <div class="vs-cap" id="vsCap"></div>
-              </div>
-            </div>
-
-            <div class="v-bar">
-              <button class="play-btn" id="playBtn" onclick="togglePlay()" aria-label="播放">▶</button>
-              <div class="scrubber" onclick="seekVideo(event)"><div class="scrubber-fill" id="scrubFill"></div></div>
-              <span class="v-time num" id="vTime">00:00 / 00:46</span>
-              <button class="btn-primary" id="btnDlMp4" style="padding:6px 14px;font-size:12.5px;" onclick="toast(tr('mp4Toast'))">下载 MP4</button>
-            </div>
+        <!-- Sub-view 2: Social Publish Article (Distinct from Full Report) -->
+        <div id="pub-article" class="hidden">
+          <div class="pub-article-wrap">
+            <article class="pub-article-card" id="pubArticleCard"></article>
+            <aside class="pub-article-aside">
+              <h4 class="pub-aside-title" id="paAsideTitle">社媒发布文章</h4>
+              <p class="pub-aside-note" id="paAsideNote">面向 X 长文、公众号与小红书的精炼传播稿；如需完整推演过程与敏感性测试，请查看「完整报告」。</p>
+              <button type="button" class="btn-primary" id="btnArtShareX" onclick="openShareModal('x', 'article')">转发到 X</button>
+              <button type="button" class="btn-outline xhs" id="btnArtShareXhs" onclick="openShareModal('xhs', 'article')">转发到小红书</button>
+              <button type="button" class="btn-outline" id="btnCopyArticle" onclick="copyPubArticle()">复制文章全文</button>
+              <button type="button" class="btn-text" id="btnArtDlPng" style="align-self:flex-start;" onclick="exportPng()">下载结论图 PNG</button>
+            </aside>
           </div>
+        </div>
 
-          <div class="media-col">
-            <div class="copy-head" style="margin-bottom:0;">
-              <h4 style="margin:0;font-size:14px;font-weight:600;" id="lblScriptHead">视频口播稿</h4>
-              <button class="copy-btn" id="btnCopyScript" onclick="copyScriptText()">复制口播稿</button>
-            </div>
-            <pre class="xhs-card" id="videoScriptBody" style="max-height:170px;overflow-y:auto;"></pre>
+        <!-- Sub-view 3: Clean Single-Column Video Player -->
+        <div id="pub-video" class="hidden">
+          <div class="pub-video-single">
+            <div class="media-col">
+              <div class="media-head">
+                <h4 id="lblAutoVideo">自动短视频</h4>
+                <div class="ratio-switch">
+                  <button class="active" id="vr169" onclick="setVideoRatio('16:9')">16:9</button>
+                  <button id="vr916" onclick="setVideoRatio('9:16')">9:16</button>
+                </div>
+              </div>
 
-            <div style="padding-top:10px;border-top:1px solid var(--line);">
-              <h4 style="margin:0;font-size:13.5px;font-weight:600;" id="lblBonusHead">番外金句备选</h4>
-              <div class="bonus-list" id="bonusList"></div>
+              <div class="video-shell">
+                <div class="video-stage" id="vStage">
+                  <div class="vs-top">
+                    <span id="vsId">LOKA WORLD</span>
+                    <span class="num" id="vsSceneIdx">1 / 4</span>
+                  </div>
+                  <div>
+                    <h5 class="vs-title" id="vsTitle"></h5>
+                    <p class="vs-sub" id="vsSub"></p>
+                  </div>
+                  <div class="vs-cap" id="vsCap"></div>
+                </div>
+              </div>
+
+              <div class="v-bar">
+                <button class="play-btn" id="playBtn" onclick="togglePlay()" aria-label="播放">▶</button>
+                <div class="scrubber" onclick="seekVideo(event)"><div class="scrubber-fill" id="scrubFill"></div></div>
+                <span class="v-time num" id="vTime">00:00 / 00:46</span>
+                <button class="btn-primary" id="btnDlMp4" style="padding:6px 14px;font-size:12.5px;" onclick="toast(tr('mp4Toast'))">下载 MP4</button>
+              </div>
+              <div class="vp-actions" style="margin-top:6px;">
+                <button type="button" class="btn-primary" id="btnVidShareX" onclick="openShareModal('x', 'video')">转发到 X</button>
+                <button type="button" class="btn-outline xhs" id="btnVidShareXhs" onclick="openShareModal('xhs', 'video')">转发到小红书</button>
+              </div>
             </div>
           </div>
         </div>
@@ -2753,6 +3230,49 @@
       </section>
     </div>
   </main>
+
+  <!-- One-click Share Modal -->
+  <div class="share-modal-backdrop hidden" id="shareModal" onclick="if(event.target===this) closeShareModal()">
+    <div class="share-modal" role="dialog" aria-modal="true" aria-labelledby="smTitle">
+      <div class="sm-head">
+        <h3 class="sm-title" id="smTitle">转发到 X (Twitter)</h3>
+        <div class="sm-head-right">
+          <div class="sm-plat-switch">
+            <button type="button" class="active" id="smPlatX" onclick="switchSharePlatform('x')">X (Twitter)</button>
+            <button type="button" id="smPlatXhs" onclick="switchSharePlatform('xhs')">小红书</button>
+          </div>
+          <button type="button" class="sm-close" onclick="closeShareModal()" aria-label="Close">×</button>
+        </div>
+      </div>
+
+      <div>
+        <div class="sm-field-lbl">
+          <span id="smTextLbl">已自动填充文案（可编辑）</span>
+          <span class="num" id="smCharCount">0</span>
+        </div>
+        <textarea class="sm-textarea" id="shareModalText" oninput="updateShareCount()"></textarea>
+      </div>
+
+      <div>
+        <div class="sm-field-lbl">
+          <span id="smImgLbl">已自动生成结论图配图</span>
+          <button type="button" class="btn-text" id="smDlImgBtn" style="font-size:12px;" onclick="exportPng()">下载配图 PNG</button>
+        </div>
+        <div class="sm-img-card">
+          <img id="shareModalImg" alt="Verdict Card" />
+          <div class="sm-img-foot">
+            <span id="smImgTip">发布页打开后直接粘贴或上传此结论图</span>
+            <span class="num" id="smImgMeta">1080×1350 PNG</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="sm-foot">
+        <button type="button" class="btn-text" id="smCancelBtn" onclick="closeShareModal()">取消</button>
+        <button type="button" class="btn-primary" id="smGoBtn" onclick="goPublishPlatform()">去 X 发推 ↗</button>
+      </div>
+    </div>
+  </div>
 
   <div class="toast" id="toast"></div>
 
@@ -4161,37 +4681,384 @@
       try { await navigator.clipboard.writeText(url); } catch (_) {}
       toast('已复制账本链接');
     }
+    function wrapCanvasLines(ctx, text, maxW, maxLines) {
+      const str = String(text || '').trim();
+      const lines = [];
+      let cur = '';
+      for (const ch of str) {
+        const next = cur + ch;
+        if (ctx.measureText(next).width > maxW && cur) {
+          lines.push(cur.trim());
+          cur = ch === ' ' ? '' : ch;
+          if (lines.length >= maxLines - 1) break;
+        } else {
+          cur = next;
+        }
+      }
+      const consumed = lines.join('').length;
+      const rest = str.slice(consumed).trim();
+      if (lines.length < maxLines && rest) {
+        let last = rest;
+        while (last.length > 1 && ctx.measureText(last).width > maxW) {
+          last = last.slice(0, -1);
+        }
+        if (last.length < rest.length) last = last.slice(0, -1).trimEnd() + '…';
+        lines.push(last);
+      } else if (!lines.length && cur) {
+        lines.push(cur);
+      }
+      return lines;
+    }
+
+    function drawRoundRect(ctx, x, y, w, h, r) {
+      const rr = Math.min(r, w / 2, h / 2);
+      ctx.beginPath();
+      ctx.moveTo(x + rr, y);
+      ctx.arcTo(x + w, y, x + w, y + h, rr);
+      ctx.arcTo(x + w, y + h, x, y + h, rr);
+      ctx.arcTo(x, y + h, x, y, rr);
+      ctx.arcTo(x, y, x + w, y, rr);
+      ctx.closePath();
+    }
+
+    function extractReplaySeries(c) {
+      const rep = (c && Array.isArray(c.replay) && c.replay.length) ? c.replay : [];
+      const nums = rep.map(item => {
+        const m = String(item.v || '').match(/-?\d+(?:\.\d+)?/);
+        return m ? parseFloat(m[0]) : null;
+      });
+      const validCount = nums.filter(n => n !== null && !Number.isNaN(n)).length;
+      if (validCount >= Math.max(4, rep.length - 1)) {
+        let last = 0;
+        return nums.map(n => {
+          if (n !== null && !Number.isNaN(n)) { last = n; return n; }
+          return last;
+        });
+      }
+      // Fallback smooth trajectory for qualitative replay labels (e.g. LW-023)
+      const fallback = c && c.tone === 'neg'
+        ? [82, 74, 62, 48, 39, 34]
+        : [22, 31, 44, 58, 65, 68];
+      return rep.map((_, i) => fallback[Math.min(fallback.length - 1, i)]);
+    }
+
+    function renderVerdictSparkSvg(c) {
+      const rep = (c && Array.isArray(c.replay) && c.replay.length) ? c.replay : [];
+      const vals = extractReplaySeries(c);
+      if (!vals.length) return "";
+      const W = 260, H = 88, pL = 10, pR = 12, pT = 18, pB = 20;
+      const min = Math.min(...vals);
+      const max = Math.max(...vals);
+      const span = (max - min) || 1;
+      const pts = vals.map((v, i) => ({
+        x: pL + (i / Math.max(1, vals.length - 1)) * (W - pL - pR),
+        y: pT + (1 - (v - min) / span) * (H - pT - pB),
+        lbl: rep[i] ? rep[i].r : ("R" + (i + 1)),
+        valStr: rep[i] ? rep[i].v : String(v)
+      }));
+      const lineD = pts.map((p, i) => (i === 0 ? "M" : "L") + p.x.toFixed(1) + "," + p.y.toFixed(1)).join(" ");
+      const areaD = lineD + " L" + pts[pts.length - 1].x.toFixed(1) + "," + (H - pB).toFixed(1) + " L" + pts[0].x.toFixed(1) + "," + (H - pB).toFixed(1) + " Z";
+      const isNeg = c.tone === "neg";
+      const stroke = isNeg ? "#fb7185" : "#60a5fa";
+      const glowTop = isNeg ? "rgba(251,113,133,0.34)" : "rgba(96,165,250,0.34)";
+      const pivotIdx = Math.min(pts.length - 1, 3);
+      const pv = pts[pivotIdx];
+      const p0 = pts[0];
+      const pEnd = pts[pts.length - 1];
+      const gid = "vpSparkG_" + c.id + "_" + c.tone;
+      const fid = "vpSparkGlow_" + c.id + "_" + c.tone;
+      return `
+        <svg class="vp-spark-svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">
+          <defs>
+            <linearGradient id="${gid}" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stop-color="${glowTop}" />
+              <stop offset="100%" stop-color="rgba(9,10,13,0)" />
+            </linearGradient>
+            <filter id="${fid}" x="-30%" y="-30%" width="160%" height="160%">
+              <feGaussianBlur stdDeviation="2.6" result="blur" />
+              <feMerge><feMergeNode in="blur" /><feMergeNode in="SourceGraphic" /></feMerge>
+            </filter>
+          </defs>
+          <line x1="${pL}" y1="${H - pB}" x2="${W - pR}" y2="${H - pB}" stroke="rgba(255,255,255,0.1)" stroke-width="1" />
+          <line x1="${pv.x.toFixed(1)}" y1="${pT - 4}" x2="${pv.x.toFixed(1)}" y2="${H - pB}" stroke="rgba(253,186,116,0.55)" stroke-width="1" stroke-dasharray="3 3" />
+          <path d="${areaD}" fill="url(#${gid})" />
+          <path d="${lineD}" fill="none" stroke="${stroke}" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" filter="url(#${fid})" />
+          <path d="${lineD}" fill="none" stroke="#ffffff" stroke-opacity="0.72" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round" />
+          <circle cx="${pv.x.toFixed(1)}" cy="${pv.y.toFixed(1)}" r="8" fill="rgba(217,119,87,0.28)" />
+          <circle cx="${pv.x.toFixed(1)}" cy="${pv.y.toFixed(1)}" r="4" fill="#fdba74" stroke="#090a0d" stroke-width="1.6" />
+          <circle cx="${pEnd.x.toFixed(1)}" cy="${pEnd.y.toFixed(1)}" r="3.8" fill="${stroke}" stroke="#ffffff" stroke-width="1.2" />
+          <text x="${pv.x.toFixed(1)}" y="${Math.max(10, pv.y - 10).toFixed(1)}" text-anchor="middle" font-size="9.5" font-weight="700" fill="#fdba74">${esc(pv.lbl)}</text>
+          <text x="${p0.x.toFixed(1)}" y="${H - 4}" text-anchor="start" font-size="9.5" fill="rgba(250,250,249,0.52)">${esc(p0.lbl)} · ${esc(p0.valStr)}</text>
+          <text x="${pEnd.x.toFixed(1)}" y="${H - 4}" text-anchor="end" font-size="9.5" font-weight="700" fill="#fafaf9">${esc(pEnd.lbl)} · ${esc(pEnd.valStr)}</text>
+        </svg>`;
+    }
+
+    function buildQrMatrix(seedStr) {
+      const N = 21;
+      const m = Array.from({ length: N }, () => Array(N).fill(0));
+      const reserved = Array.from({ length: N }, () => Array(N).fill(false));
+
+      function putFinder(r0, c0) {
+        for (let r = -1; r <= 7; r++) {
+          for (let c = -1; c <= 7; c++) {
+            const rr = r0 + r, cc = c0 + c;
+            if (rr < 0 || rr >= N || cc < 0 || cc >= N) continue;
+            reserved[rr][cc] = true;
+            if (r < 0 || r > 6 || c < 0 || c > 6) { m[rr][cc] = 0; continue; }
+            const border = r === 0 || r === 6 || c === 0 || c === 6;
+            const inner = r >= 2 && r <= 4 && c >= 2 && c <= 4;
+            m[rr][cc] = (border || inner) ? 1 : 0;
+          }
+        }
+      }
+      putFinder(0, 0);
+      putFinder(0, N - 7);
+      putFinder(N - 7, 0);
+
+      for (let i = 8; i < N - 8; i++) {
+        reserved[6][i] = true; m[6][i] = (i % 2 === 0) ? 1 : 0;
+        reserved[i][6] = true; m[i][6] = (i % 2 === 0) ? 1 : 0;
+      }
+      // Dark module per QR spec
+      reserved[N - 8][8] = true;
+      m[N - 8][8] = 1;
+
+      // Deterministic FNV-1a seeded PRNG
+      let h = 2166136261 >>> 0;
+      const s = String(seedStr || "https://world.loka.global");
+      for (let i = 0; i < s.length; i++) {
+        h ^= s.charCodeAt(i);
+        h = Math.imul(h, 16777619) >>> 0;
+      }
+      for (let r = 0; r < N; r++) {
+        for (let c = 0; c < N; c++) {
+          if (reserved[r][c]) continue;
+          h = (Math.imul(h ^ (r * 31 + c * 17), 16777619) + 1013904223) >>> 0;
+          m[r][c] = ((h >>> 15) & 1);
+        }
+      }
+      return m;
+    }
+
+    function renderQrSvg(seedStr) {
+      const m = buildQrMatrix(seedStr);
+      const N = m.length;
+      let rects = "";
+      for (let r = 0; r < N; r++) {
+        for (let c = 0; c < N; c++) {
+          if (m[r][c]) rects += '<rect x="' + c + '" y="' + r + '" width="1.02" height="1.02"/>';
+        }
+      }
+      return '<svg viewBox="0 0 ' + N + ' ' + N + '" shape-rendering="crispEdges" fill="#111214" aria-hidden="true">' + rects + '</svg>';
+    }
+
+    function getPosterHookCopy(c, isEn) {
+      const id = (c && c.id) ? c.id : "LW-021";
+      const cats = (c && Array.isArray(c.cats)) ? c.cats : [];
+      const isPoly = cats.includes("polymarket") || /polymarket/i.test((c && c.title) || "");
+      const isOrg = (c && c.scope === "org") || cats.includes("org") || cats.includes("project");
+      let cta;
+      if (isPoly) {
+        cta = isEn ? "Odds off? Scan to test your view" : "盘口高估还是低估？扫码重跑";
+      } else if (isOrg) {
+        cta = isEn ? "Scan to run your own A/B project sim" : "上传项目背景，跑你的 A/B 推演";
+      } else {
+        cta = isEn ? "Disagree? Scan to re-run this sim" : "不服这个结论？扫码重跑推演";
+      }
+      return {
+        cta,
+        url: "https://world.loka.global/l/" + id
+      };
+    }
+
+    function computeMonolithShares(bars) {
+      const list = (bars || []).slice(0, 4);
+      if (!list.length) return [];
+      const weights = list.map(b => Math.max(8, Number(b.pct) || 12));
+      const sum = weights.reduce((a, b) => a + b, 0) || 1;
+      const minW = list.length >= 4 ? 10 : 12;
+      let shares = weights.map(w => Math.max(minW, Math.round((w / sum) * 100)));
+      const diff = 100 - shares.reduce((a, b) => a + b, 0);
+      if (diff !== 0) {
+        let maxIdx = 0;
+        shares.forEach((v, i) => { if (v > shares[maxIdx]) maxIdx = i; });
+        shares[maxIdx] = Math.max(minW, shares[maxIdx] + diff);
+      }
+      return list.map((b, i) => ({
+        label: b.label,
+        val: String(b.val || ""),
+        pct: shares[i],
+        lead: i === 0
+      }));
+    }
+
+    function renderVerdictDataUrl(raw) {
+      const c = typeof lc === "function" ? lc(raw || state.active) : (raw || state.active);
+      const isEn = state.uiLang === "en";
+      const isNeg = c.tone === "neg";
+      const agents = state.fromRun && TIERS[state.tier] ? TIERS[state.tier].agents : c.agents;
+      const hk = getPosterHookCopy(c, isEn);
+      const segs = computeMonolithShares(c.bars);
+
+      const P = {
+        bg: "#f8f8f6",
+        fg: "#111111",
+        muted: "rgba(17,17,17,0.56)",
+        sub: "rgba(17,17,17,0.78)",
+        stat: isNeg ? "#c81e1e" : "#1d4ed8",
+        segs: [isNeg ? "#c81e1e" : "#1d4ed8", "#cbd5e1", "#e2e8f0", "#e5e7eb"],
+        leadVal: isNeg ? "#c81e1e" : "#1d4ed8",
+        line: "rgba(17,17,17,0.11)",
+        border: "#e4e4df",
+        qrBorder: "#e4e4df"
+      };
+
+      const W = 1080, H = 1350, padX = 76;
+      const innerW = W - padX * 2;
+      const cv = document.createElement("canvas");
+      cv.width = W; cv.height = H;
+      const ctx = cv.getContext("2d");
+
+      // Clean solid poster surface (zero dots, zero stripes, zero watermarks)
+      ctx.fillStyle = P.bg;
+      ctx.fillRect(0, 0, W, H);
+      ctx.strokeStyle = P.border;
+      ctx.lineWidth = 2;
+      ctx.strokeRect(1, 1, W - 2, H - 2);
+
+      // Minimal top bar: 2x2 pixel mark + LOKA WORLD | #ID · N AGENTS
+      const px0 = padX, py0 = 64;
+      ctx.fillStyle = P.fg;
+      drawRoundRect(ctx, px0, py0, 11, 11, 2); ctx.fill();
+      drawRoundRect(ctx, px0 + 15, py0, 11, 11, 2); ctx.fill();
+      drawRoundRect(ctx, px0, py0 + 15, 11, 11, 2); ctx.fill();
+      ctx.globalAlpha = 0.35;
+      drawRoundRect(ctx, px0 + 15, py0 + 15, 11, 11, 2); ctx.fill();
+      ctx.globalAlpha = 1;
+
+      ctx.font = "800 22px Inter, -apple-system, sans-serif";
+      ctx.fillText("LOKA WORLD", px0 + 42, py0 + 21);
+
+      const metaStr = "#" + c.id + " · " + agents + " AGENTS";
+      ctx.fillStyle = P.muted;
+      ctx.font = "600 20px ui-monospace, SFMono-Regular, Menlo, monospace";
+      ctx.fillText(metaStr, W - padX - ctx.measureText(metaStr).width, py0 + 20);
+
+      // Focus 1: Question title with generous breathing room
+      ctx.fillStyle = P.fg;
+      ctx.font = "700 48px Familjen Grotesk, Inter, PingFang SC, sans-serif";
+      const qLines = wrapCanvasLines(ctx, c.title, innerW, 3);
+      qLines.forEach((ln, idx) => ctx.fillText(ln, padX, 198 + idx * 64));
+      const qBottom = 198 + (Math.max(1, qLines.length) - 1) * 64 + 14;
+
+      // Focus 2: Oversized verdict figure + single crisp takeaway
+      const statStr = String(c.stat || "");
+      const statPx = statStr.length > 11 ? 88 : (statStr.length > 8 ? 108 : 136);
+      const statBaseY = qBottom + 88 + statPx * 0.85;
+      ctx.fillStyle = P.stat;
+      ctx.font = "800 " + statPx + "px Familjen Grotesk, Inter, sans-serif";
+      ctx.fillText(statStr, padX - 4, statBaseY);
+
+      ctx.fillStyle = P.sub;
+      ctx.font = "500 30px Inter, -apple-system, PingFang SC, sans-serif";
+      const insLines = wrapCanvasLines(ctx, c.insight, innerW - 24, 3);
+      const insStartY = statBaseY + 56;
+      insLines.forEach((ln, idx) => ctx.fillText(ln, padX, insStartY + idx * 44));
+      const verdictBottom = insStartY + (Math.max(1, insLines.length) - 1) * 44 + 16;
+
+      // Focus 3: Ultra-clean solid ratio strip + open typography grid
+      const divFootY = 1094;
+      const isFour = segs.length >= 4;
+      const specH = isFour ? 168 : 78;
+      const blockH = 24 + 34 + specH;
+      const dataTop = Math.max(verdictBottom + 56, Math.min(divFootY - 64 - blockH, verdictBottom + 76));
+
+      let curX = padX;
+      const segGap = 6;
+      const totalGap = Math.max(0, segs.length - 1) * segGap;
+      const availW = innerW - totalGap;
+      segs.forEach((seg, i) => {
+        const isLast = i === segs.length - 1;
+        const sw = isLast ? (padX + innerW - curX) : Math.round((seg.pct / 100) * availW);
+        drawRoundRect(ctx, curX, dataTop, Math.max(12, sw), 24, 4);
+        ctx.fillStyle = P.segs[i] || P.segs[P.segs.length - 1];
+        ctx.fill();
+        curX += sw + segGap;
+      });
+
+      const cols = isFour ? 2 : Math.max(1, segs.length);
+      const gGapX = isFour ? 44 : 28;
+      const gGapY = 30;
+      const cellW = (innerW - gGapX * (cols - 1)) / cols;
+      const specStartY = dataTop + 24 + 36;
+      segs.forEach((seg, i) => {
+        const col = i % cols;
+        const row = Math.floor(i / cols);
+        const sx = padX + col * (cellW + gGapX);
+        const sy = specStartY + row * (64 + gGapY);
+        ctx.fillStyle = P.muted;
+        ctx.font = "500 21px Inter, -apple-system, PingFang SC, sans-serif";
+        ctx.fillText(wrapCanvasLines(ctx, seg.label, cellW, 1)[0] || "", sx, sy + 20);
+        ctx.fillStyle = seg.lead ? P.leadVal : P.fg;
+        ctx.font = "700 30px Familjen Grotesk, Inter, sans-serif";
+        ctx.fillText(wrapCanvasLines(ctx, seg.val, cellW, 1)[0] || "", sx, sy + 58);
+      });
+
+      // Focus 4: Minimal footer (1px hairline + hook + URL | clean QR)
+      ctx.strokeStyle = P.line;
+      ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(padX, divFootY); ctx.lineTo(W - padX, divFootY); ctx.stroke();
+
+      const qrSize = 164, qrPad = 11;
+      const qrX = W - padX - qrSize, qrY = divFootY + 46;
+      const leftMaxW = qrX - padX - 40;
+
+      ctx.fillStyle = P.fg;
+      ctx.font = "700 32px Familjen Grotesk, Inter, PingFang SC, sans-serif";
+      const ctaLines = wrapCanvasLines(ctx, hk.cta, leftMaxW, 2);
+      const ctaY = ctaLines.length > 1 ? divFootY + 104 : divFootY + 122;
+      ctaLines.forEach((ln, idx) => ctx.fillText(ln, padX, ctaY + idx * 42));
+      const urlY = ctaY + (Math.max(1, ctaLines.length) - 1) * 42 + 44;
+
+      ctx.fillStyle = P.muted;
+      ctx.font = "500 22px ui-monospace, SFMono-Regular, Menlo, monospace";
+      ctx.fillText(hk.url, padX, urlY);
+
+      drawRoundRect(ctx, qrX, qrY, qrSize, qrSize, 14);
+      ctx.fillStyle = "#ffffff";
+      ctx.fill();
+      if (P.qrBorder) {
+        ctx.strokeStyle = P.qrBorder;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      }
+      const mat = buildQrMatrix(hk.url);
+      const cell = (qrSize - qrPad * 2) / mat.length;
+      ctx.fillStyle = "#111111";
+      for (let r = 0; r < mat.length; r++) {
+        for (let col = 0; col < mat.length; col++) {
+          if (mat[r][col]) {
+            ctx.fillRect(qrX + qrPad + col * cell, qrY + qrPad + r * cell, cell + 0.35, cell + 0.35);
+          }
+        }
+      }
+
+      return cv.toDataURL("image/png");
+    }
+
     function exportPng() {
       const c = state.active;
-      const cv = document.createElement('canvas');
-      cv.width = 1080; cv.height = 640;
-      const ctx = cv.getContext('2d');
-      ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, 1080, 640);
-      ctx.fillStyle = '#a8a29e'; ctx.font = '500 22px sans-serif';
-      ctx.fillText(`LOKA WORLD · #${c.id}`, 72, 92);
-      ctx.fillStyle = c.tone === 'neg' ? '#dc2626' : '#1d4ed8';
-      ctx.font = 'bold 92px sans-serif'; ctx.fillText(c.stat, 72, 206);
-      ctx.fillStyle = '#141413'; ctx.font = 'bold 28px sans-serif';
-      ctx.fillText(c.title.slice(0, 30), 72, 268);
-      ctx.fillStyle = '#57534e'; ctx.font = '22px sans-serif';
-      ctx.fillText(c.insight, 72, 314);
-      c.bars.slice(0, 4).forEach((b, i) => {
-        const y = 382 + i * 52;
-        ctx.fillStyle = '#141413'; ctx.font = '20px sans-serif'; ctx.fillText(b.label, 72, y);
-        ctx.fillStyle = '#f0f0ed'; ctx.fillRect(340, y - 14, 520, 12);
-        ctx.fillStyle = b.tone === 'neg' ? '#dc2626' : (b.tone === 'blue' ? '#2563eb' : '#a8a29e');
-        ctx.fillRect(340, y - 14, Math.round(b.pct * 5.2), 12);
-        ctx.fillStyle = '#141413'; ctx.font = 'bold 20px sans-serif'; ctx.fillText(b.val, 886, y);
-      });
       const a = document.createElement('a');
-      a.download = `loka-${c.id}.png`;
-      a.href = cv.toDataURL('image/png');
+      a.download = `loka-world-${c.id}.png`;
+      a.href = renderVerdictDataUrl(c);
       a.click();
-      toast(`已下载 loka-${c.id}.png`);
+      toast(state.uiLang === 'en' ? `Saved loka-world-${c.id}.png` : `已下载结论图 loka-world-${c.id}.png`);
     }
 
     function renderQuotes() {
-      document.getElementById('quotesGrid').innerHTML = state.active.quotes.map((q, i) => `
+      const grid = document.getElementById('quotesGrid');
+      if (!grid) return;
+      grid.innerHTML = state.active.quotes.map((q, i) => `
         <article class="q-card">
           <div class="q-author"><strong>${esc(q.name)}</strong>${esc(q.role)}</div>
           <p class="q-text">${esc(q.text)}</p>
@@ -4719,7 +5586,7 @@
         ledgerChk: '写入公开账本（返还 20%）', runBtn: '开始推演 →',
         estCost: (cr, eta) => `预计 ${cr} Credits · 约 ${eta} 秒`,
         progSteps: ['注入现实锚点…', n => `${n} 位智能体博弈中…`, '合成裁决图卡与短视频…'],
-        rtabs: { verdict: '帖子推文', report: '文章', video: '视频', debate: '圆桌争议', replay: '推演回放' },
+        rtabs: { verdict: '结论与分发', report: '完整报告', video: '视频', debate: '圆桌争议', replay: '推演回放' },
         dlPng: '下载图卡 PNG', copyLink: '复制链接', autoVideo: '自动短视频', mp4Toast: '已模拟导出 MP4',
         ctabX: 'X 推文串', ctabXhs: '小红书图文', ctabScript: '口播稿', copyText: '复制全文', copied: '已复制',
         sharpQuotes: '最尖锐的 3 句争议', askBtn: '追问 →', askPh: '输入追问…', askGo: '问', thinking: '思考中…',
@@ -4775,7 +5642,7 @@
         ledgerChk: 'Publish to Ledger (20% rebate)', runBtn: 'Run Simulation →',
         estCost: (cr, eta) => `Est. ${cr} Credits · ~${eta}s`,
         progSteps: ['Anchoring reality seed…', n => `Simulating ${n} agents…`, 'Rendering verdict card & video…'],
-        rtabs: { verdict: 'Posts', report: 'Article', video: 'Video', debate: 'Roundtable', replay: 'Replay' },
+        rtabs: { verdict: 'Verdict & Share', report: 'Full Report', video: 'Video', debate: 'Roundtable', replay: 'Replay' },
         dlPng: 'Download PNG Card', copyLink: 'Copy link', autoVideo: 'Auto Short Video', mp4Toast: 'MP4 export simulated',
         ctabX: 'X Thread', ctabXhs: 'Xiaohongshu', ctabScript: 'Script', copyText: 'Copy all', copied: 'Copied',
         sharpQuotes: '3 Sharpest Quotes', askBtn: 'Ask →', askPh: 'Ask a follow-up…', askGo: 'Send', thinking: 'Thinking…',
@@ -5702,23 +6569,48 @@
 
     renderResult = function() {
       const c = lc(state.active);
+      const isEn = state.uiLang === "en";
       const agents = state.fromRun ? TIERS[state.tier].agents : c.agents;
-      const rounds = state.fromRun ? TIERS[state.tier].rounds : c.rounds;
-      document.getElementById('rTitle').textContent = c.title;
-      document.getElementById('vpId').textContent = `LOKA WORLD · #${c.id}`;
-      document.getElementById('vpScale').textContent = `${agents} Agents · ${rounds} Rounds`;
-      const stat = document.getElementById('vpStat');
-      stat.textContent = c.stat;
-      stat.className = `vp-stat ${c.tone} num`;
-      document.getElementById('vpSub').textContent = c.insight;
-      document.getElementById('vpBars').innerHTML = c.bars.map(b => `
-        <div>
-          <div class="bar-head"><span>${esc(b.label)}</span><strong class="num">${b.val}</strong></div>
-          <div class="bar-track"><div class="bar-fill ${b.tone}" style="width:${b.pct}%"></div></div>
-        </div>
-      `).join('');
-      document.getElementById('vpSeed').textContent = c.seed;
-      document.getElementById('vpDue').textContent = `${tr('duePrefix')} ${c.due}`;
+      document.getElementById("rTitle").textContent = c.title;
+      const poster = document.getElementById("verdictPoster");
+      if (poster) poster.className = "verdict-poster theme-light " + ((c && c.tone === "neg") ? "neg" : "blue");
+      const metaEl = document.getElementById("vpMeta");
+      if (metaEl) metaEl.textContent = "#" + c.id + " · " + agents + " AGENTS";
+      const qTitle = document.getElementById("vpQTitle");
+      if (qTitle) qTitle.textContent = c.title;
+
+      const stat = document.getElementById("vpStat");
+      stat.className = "vp-stat num";
+      animateStatRoll(stat, c.stat);
+
+      document.getElementById("vpSub").textContent = c.insight;
+
+      const segs = computeMonolithShares(c.bars);
+      const stripEl = document.getElementById("vpRatioStrip");
+      if (stripEl) {
+        stripEl.innerHTML = segs.map((seg, i) =>
+          "<div class=\"vp-ratio-seg " + (i === 0 ? "lead" : "s" + i) + "\" style=\"flex-grow:" + seg.pct + ";flex-basis:0;\"></div>"
+        ).join("");
+      }
+
+      const specEl = document.getElementById("vpSpecGrid");
+      if (specEl) {
+        specEl.classList.toggle("cols-2", segs.length >= 4);
+        specEl.innerHTML = segs.map(seg =>
+          "<div class=\"vp-spec-item " + (seg.lead ? "lead" : "") + "\">" +
+          "<span class=\"vp-spec-lbl\" title=\"" + esc(seg.label) + "\">" + esc(seg.label) + "</span>" +
+          "<span class=\"vp-spec-val num\">" + esc(seg.val) + "</span></div>"
+        ).join("");
+      }
+
+      const hk = getPosterHookCopy(c, isEn);
+      const hc = document.getElementById("vpHookCta");
+      if (hc) hc.textContent = hk.cta;
+      const hu = document.getElementById("vpHookUrl");
+      if (hu) hu.textContent = hk.url;
+      const qrBox = document.getElementById("vpQrBox");
+      if (qrBox) qrBox.innerHTML = renderQrSvg(hk.url);
+
       setVideoRatio(state.vRatio);
       renderScene();
       renderCopy();
@@ -5748,8 +6640,10 @@
     };
 
     renderQuotes = function() {
+      const grid = document.getElementById('quotesGrid');
+      if (!grid) return;
       const c = lc(state.active);
-      document.getElementById('quotesGrid').innerHTML = c.quotes.map((q, i) => `
+      grid.innerHTML = c.quotes.map((q, i) => `
         <article class="q-card">
           <div class="q-author"><strong>${esc(q.name)}</strong>${esc(q.role)}</div>
           <p class="q-text">${esc(q.text)}</p>
@@ -6698,15 +7592,9 @@
         orgCtxTitle: '项目背景（可选，越具体越准）',
         orgUpload: '↑ 上传文档',
         orgNoteBtn: '+ 贴链接 / 写现状',
-        orgDemoBtn: '填入示例背景',
         orgNotePh: '粘贴官网/X 链接，或直接写一句现状（如：3K 粉 · 月预算 $2K）',
         orgNoteAdd: '添加',
-        orgDemoItems: [
-          { type: 'file', label: 'Loka_Q2_增长Brief.pdf', meta: '148 KB' },
-          { type: 'note', label: '现状：目前 3K 粉 · 月预算 $2,000 · 2 人团队', meta: '' }
-        ],
         orgCtxAdded: name => `已附加项目背景：${name}`,
-        orgDemoToast: '已填入示例项目背景（可随时删除或上传自己的文档）',
         scriptHead: '视频口播稿',
         copyScript: '复制口播稿',
         bonusHead: '番外金句备选（来自 3 句争议）',
@@ -6732,15 +7620,9 @@
         orgCtxTitle: 'Project context (optional, sharper results)',
         orgUpload: '↑ Upload docs',
         orgNoteBtn: '+ Add link / note',
-        orgDemoBtn: 'Load sample context',
         orgNotePh: 'Paste a website / X link or 1-line status (e.g. 3K followers · $2K/mo)',
         orgNoteAdd: 'Add',
-        orgDemoItems: [
-          { type: 'file', label: 'Loka_Q2_Growth_Brief.pdf', meta: '148 KB' },
-          { type: 'note', label: 'Context: 3K followers · $2K/mo budget · 2-person team', meta: '' }
-        ],
         orgCtxAdded: name => `Attached project context: ${name}`,
-        orgDemoToast: 'Loaded sample project context — replace or upload your own anytime',
         scriptHead: 'Voiceover Script',
         copyScript: 'Copy script',
         bonusHead: 'Bonus Reel Quotes',
@@ -7018,7 +7900,6 @@
       setT('orgCtxTitle', sc.orgCtxTitle);
       setT('btnOrgUpload', sc.orgUpload);
       setT('btnOrgNote', sc.orgNoteBtn);
-      setT('btnOrgDemo', sc.orgDemoBtn);
       setT('btnOrgNoteAdd', sc.orgNoteAdd);
       const noteInp = document.getElementById('orgNoteInput');
       if (noteInp) noteInp.placeholder = sc.orgNotePh;
@@ -7092,16 +7973,6 @@
       document.getElementById('orgNoteRow').classList.add('hidden');
       renderOrgCtx();
       toast(SCOPE_COPY[state.uiLang].orgCtxAdded(label));
-    }
-
-    function loadDemoOrgContext() {
-      const sc = SCOPE_COPY[state.uiLang];
-      const existing = new Set(state.orgContexts.map(x => x.label));
-      sc.orgDemoItems.forEach(it => {
-        if (!existing.has(it.label)) state.orgContexts.push({ ...it });
-      });
-      renderOrgCtx();
-      toast(sc.orgDemoToast);
     }
 
     function removeOrgCtx(i) {
@@ -7333,9 +8204,10 @@
       if (cs) cs.textContent = sc.copyScript;
       if (bh) bh.textContent = sc.bonusHead;
       if (sb) {
-        sb.textContent = (c.copy && c.copy.script)
-          ? c.copy.script
-          : (state.uiLang === 'en' ? c.scenes.map((s, i) => `[0${i + 1}] ${s.t}. ${s.c}`).join('\n') : state.active.copy.script);
+        const hasEnScript = state.uiLang === 'en' && EN_CASES[c.id] && EN_CASES[c.id].copy && EN_CASES[c.id].copy.script;
+        sb.textContent = state.uiLang === 'en'
+          ? (hasEnScript ? EN_CASES[c.id].copy.script : c.scenes.map((s, i) => `[0${i + 1}] ${s.t}. ${s.c}`).join('\n'))
+          : state.active.copy.script;
       }
       const dlBtn = document.getElementById('btnDlMp4');
       if (dlBtn) dlBtn.textContent = state.uiLang === 'en' ? 'Download MP4' : '下载 MP4';
@@ -7365,9 +8237,10 @@
 
     async function copyScriptText() {
       const c = lc(state.active);
-      const txt = (c.copy && c.copy.script)
-        ? c.copy.script
-        : (state.uiLang === 'en' ? c.scenes.map((s, i) => `[0${i + 1}] ${s.t}. ${s.c}`).join('\n') : state.active.copy.script);
+      const hasEnScript = state.uiLang === 'en' && EN_CASES[c.id] && EN_CASES[c.id].copy && EN_CASES[c.id].copy.script;
+      const txt = state.uiLang === 'en'
+        ? (hasEnScript ? EN_CASES[c.id].copy.script : c.scenes.map((s, i) => `[0${i + 1}] ${s.t}. ${s.c}`).join('\n'))
+        : state.active.copy.script;
       try { await navigator.clipboard.writeText(txt); } catch (_) {}
       toast(tr('toastCopy'));
     }
@@ -7386,23 +8259,192 @@
     renderResult = function() {
       _origRenderResult2();
       renderPostsContent();
+      renderPubArticle();
       renderVideoTab();
+      switchPubType(state.pubType || 'posts');
     };
 
+    state.pubType = 'posts';
+    state.sharePlat = 'x';
+    state.sharePubType = 'posts';
+
+    function switchPubType(type) {
+      const next = (type === 'article' || type === 'video') ? type : 'posts';
+      if (next !== 'video') stopPlay();
+      state.pubType = next;
+      document.querySelectorAll('#tab-verdict .pub-sub-btn').forEach(b => b.classList.toggle('active', b.dataset.pub === next));
+      ['posts', 'article', 'video'].forEach(k => {
+        const el = document.getElementById('pub-' + k);
+        if (el) el.classList.toggle('hidden', k !== next);
+      });
+      if (next === 'article') renderPubArticle();
+      if (next === 'video') renderVideoTab();
+    }
+
+    function buildPubArticleData(raw) {
+      const c = lc(raw || state.active);
+      const isEn = state.uiLang === 'en';
+      const lead = isEn
+        ? `${c.insight} Using Loka World's multi-agent sandbox (${c.agents} agents · ${c.rounds} rounds), here is what actually breaks first — and what to do instead.`
+        : `${c.insight} 我们用 Loka World 多智能体沙盒（${c.agents} 位智能体 · ${c.rounds} 轮博弈）推演了真实传导路径，以下是核心结论。`;
+      const secs = isEn ? [
+        { h: '1. The counter-intuitive takeaway', b: `${c.report[1] ? c.report[1].b : c.insight} Headline readout: ${c.stat}. ${c.bars[0] ? `${c.bars[0].label} shifts to ${c.bars[0].val}, while ${c.bars[1] ? c.bars[1].label + ' moves to ' + c.bars[1].val : ''}.` : ''}` },
+        { h: '2. Why it unfolds this way', b: c.report[2] ? c.report[2].b : c.insight },
+        { h: '3. Practical takeaway', b: `${c.report[3] ? c.report[3].b : ''} ${c.debates && c.debates[2] ? `(${c.debates[2].n}: "${c.debates[2].text}")` : ''}`.trim() }
+      ] : [
+        { h: '一、最反常识的核心结论', b: `${c.report[1] ? c.report[1].b : c.insight} 综合裁决：${c.stat}。${c.bars[0] ? `其中「${c.bars[0].label}」达到 ${c.bars[0].val}${c.bars[1] ? `，「${c.bars[1].label}」为 ${c.bars[1].val}` : ''}。` : ''}` },
+        { h: '二、为什么会这样演化？', b: c.report[2] ? c.report[2].b : c.insight },
+        { h: '三、普通人 / 团队可以怎么做？', b: `${c.report[3] ? c.report[3].b : ''} ${c.debates && c.debates[2] ? `场内代表观点（${c.debates[2].n}）：“${c.debates[2].text}”` : ''}`.trim() }
+      ];
+      const hook = isEn
+        ? `What is your bet before ${c.due}? Remix your own assumptions: https://world.loka.global/l/${c.id}`
+        : `在 ${c.due} 验收日前，你更看好哪一边？欢迎改参数重跑推演：https://world.loka.global/l/${c.id}`;
+      const plain = [c.title, '', lead, '', ...secs.flatMap(s => [s.h, s.b, '']), hook].join('\n');
+      return { c, isEn, lead, secs, hook, plain };
+    }
+
+    function renderPubArticle() {
+      const card = document.getElementById('pubArticleCard');
+      if (!card) return;
+      const { c, isEn, lead, secs, hook } = buildPubArticleData(state.active);
+      const dataUrl = renderVerdictDataUrl(state.active);
+      card.innerHTML = `
+        <div class="pa-eyebrow">${isEn ? `PUBLISH ARTICLE · #${c.id}` : `发布长文 · #${c.id}`}</div>
+        <h3 class="pa-title">${esc(c.title)}</h3>
+        <p class="pa-lead">${esc(lead)}</p>
+        <div class="pa-img-wrap"><img src="${dataUrl}" alt="Verdict summary chart" /></div>
+        ${secs.map(s => `<div class="pa-sec"><h5>${esc(s.h)}</h5><p>${esc(s.b)}</p></div>`).join('')}
+        <div class="pa-hook">${esc(hook)}</div>
+      `;
+    }
+
+    async function copyPubArticle() {
+      const { plain, isEn } = buildPubArticleData(state.active);
+      try { await navigator.clipboard.writeText(plain); } catch (_) {}
+      toast(isEn ? 'Article copied' : '已复制发布文章全文');
+    }
+
+    function buildShareText(plat, pubType) {
+      const c = lc(state.active);
+      const url = `https://world.loka.global/l/${c.id}`;
+      const isEn = state.uiLang === 'en';
+      if (pubType === 'article') {
+        const { plain } = buildPubArticleData(state.active);
+        if (plat === 'x') {
+          const short = `${c.title}\n\n${c.stat} — ${c.insight}\n\n${isEn ? 'Full article & remix:' : '完整长文与重跑推演：'} ${url}`;
+          return short;
+        }
+        return plain;
+      }
+      if (pubType === 'video') {
+        const hasEnScript = state.uiLang === 'en' && EN_CASES[c.id] && EN_CASES[c.id].copy && EN_CASES[c.id].copy.script;
+        const script = state.uiLang === 'en'
+          ? (hasEnScript ? EN_CASES[c.id].copy.script : c.scenes.map((s, i) => `[0${i + 1}] ${s.t} — ${s.c}`).join('\n'))
+          : (c.copy && c.copy.script ? c.copy.script : c.scenes.map((s, i) => `[0${i + 1}] ${s.t} — ${s.c}`).join('\n'));
+        return plat === 'x'
+          ? `${c.title}\n\n${c.stat} · ${c.insight}\n\n${url}`
+          : `${c.title}\n\n${script}\n\n${url}`;
+      }
+      // posts
+      if (plat === 'xhs') {
+        return (c.copy && c.copy.xhs ? c.copy.xhs : `${c.title}\n\n${c.insight}`) + `\n\n${url}`;
+      }
+      const xRaw = c.copy && c.copy.x ? c.copy.x : `${c.title}\n\n${c.stat} · ${c.insight}`;
+      return `${xRaw}\n\n${url}`;
+    }
+
+    function syncShareModalUI() {
+      const isEn = state.uiLang === 'en';
+      const plat = state.sharePlat;
+      const setT = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+      setT('smTitle', plat === 'x'
+        ? (isEn ? 'Share to X (Twitter)' : '转发到 X (Twitter)')
+        : (isEn ? 'Share to Xiaohongshu' : '转发到小红书'));
+      document.getElementById('smPlatX')?.classList.toggle('active', plat === 'x');
+      document.getElementById('smPlatXhs')?.classList.toggle('active', plat === 'xhs');
+      setT('smPlatXhs', isEn ? 'Xiaohongshu' : '小红书');
+      setT('smTextLbl', isEn ? 'Auto-filled copy (editable)' : '已自动填充文案（可编辑）');
+      setT('smImgLbl', isEn ? 'Auto-generated verdict image' : '已自动生成结论图配图');
+      setT('smDlImgBtn', isEn ? 'Download PNG' : '下载配图 PNG');
+      setT('smImgTip', plat === 'x'
+        ? (isEn ? 'Text pre-fills on X — paste or attach this PNG in the composer.' : '跳转 X 后自动带入文案，直接粘贴或上传此结论图即可。')
+        : (isEn ? 'Copy auto-copied & PNG saved when opening Xiaohongshu.' : '点击跳转会自动复制文案并下载结论图，打开小红书后直接上传。'));
+      setT('smCancelBtn', isEn ? 'Cancel' : '取消');
+      setT('smGoBtn', plat === 'x'
+        ? (isEn ? 'Open X to Post ↗' : '去 X 发推 ↗')
+        : (isEn ? 'Copy & Open Xiaohongshu ↗' : '复制文案并打开小红书 ↗'));
+      const ta = document.getElementById('shareModalText');
+      if (ta) {
+        ta.value = buildShareText(plat, state.sharePubType);
+        updateShareCount();
+      }
+      const img = document.getElementById('shareModalImg');
+      if (img) img.src = renderVerdictDataUrl(state.active);
+    }
+
+    function openShareModal(plat, pubType) {
+      state.sharePlat = plat === 'xhs' ? 'xhs' : 'x';
+      state.sharePubType = pubType || state.pubType || 'posts';
+      syncShareModalUI();
+      const modal = document.getElementById('shareModal');
+      if (modal) modal.classList.remove('hidden');
+    }
+
+    function switchSharePlatform(plat) {
+      state.sharePlat = plat === 'xhs' ? 'xhs' : 'x';
+      syncShareModalUI();
+    }
+
+    function closeShareModal() {
+      const modal = document.getElementById('shareModal');
+      if (modal) modal.classList.add('hidden');
+    }
+
+    function updateShareCount() {
+      const ta = document.getElementById('shareModalText');
+      const cnt = document.getElementById('smCharCount');
+      if (ta && cnt) cnt.textContent = `${ta.value.length} ${state.uiLang === 'en' ? 'chars' : '字'}`;
+    }
+
+    async function goPublishPlatform() {
+      const isEn = state.uiLang === 'en';
+      const ta = document.getElementById('shareModalText');
+      const txt = ta ? ta.value : '';
+      try { await navigator.clipboard.writeText(txt); } catch (_) {}
+      // Save image locally for XHS (and give handy image ready toast for X)
+      if (state.sharePlat === 'xhs') {
+        exportPng();
+        window.open('https://creator.xiaohongshu.com/publish/publish', '_blank', 'noopener,noreferrer');
+        toast(isEn ? 'Copy saved & PNG downloaded — opening Xiaohongshu' : '文案已复制、结论图已下载，正在打开小红书发布页');
+      } else {
+        const intentUrl = `https://x.com/intent/tweet?text=${encodeURIComponent(txt)}`;
+        window.open(intentUrl, '_blank', 'noopener,noreferrer');
+        toast(isEn ? 'Opening X with text pre-filled — attach the PNG card' : '已携带文案打开 X 发推页（可点击下载配图一并附带）');
+      }
+      closeShareModal();
+    }
+
+    document.addEventListener('keydown', e => {
+      if (e.key === 'Escape') closeShareModal();
+    });
+
     switchRTab = function(t) {
-      if (t !== 'replay') {
+      const mapped = t === 'video' ? 'verdict' : t;
+      if (mapped !== 'replay') {
         stopReplay();
         if (ARENA.rafId) { cancelAnimationFrame(ARENA.rafId); ARENA.rafId = null; }
       }
-      if (t !== 'video') stopPlay();
-      state.rTab = t;
-      document.querySelectorAll('.r-tabs .u-tab').forEach(b => b.classList.toggle('active', b.dataset.tab === t));
-      ['verdict', 'report', 'video', 'debate', 'replay'].forEach(k => {
+      if (mapped !== 'verdict' || state.pubType !== 'video') stopPlay();
+      state.rTab = mapped;
+      document.querySelectorAll('.r-tabs .u-tab').forEach(b => b.classList.toggle('active', b.dataset.tab === mapped));
+      ['verdict', 'report', 'debate', 'replay'].forEach(k => {
         const el = document.getElementById('tab-' + k);
-        if (el) el.classList.toggle('hidden', k !== t);
+        if (el) el.classList.toggle('hidden', k !== mapped);
       });
-      if (t === 'video') renderVideoTab();
-      if (t === 'replay') requestAnimationFrame(() => renderReplay());
+      if (t === 'video') switchPubType('video');
+      if (mapped === 'verdict' && state.pubType === 'article') renderPubArticle();
+      if (mapped === 'verdict' && state.pubType === 'video') renderVideoTab();
+      if (mapped === 'replay') requestAnimationFrame(() => renderReplay());
     };
 
     const _origApplyStaticI18n = applyStaticI18n;
@@ -7410,18 +8452,59 @@
       _origApplyStaticI18n();
       const d = I18N[state.uiLang];
       const sc = SCOPE_COPY[state.uiLang];
+      const isEn = state.uiLang === 'en';
       const setT = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
       setT('scope-personal', sc.tabs.personal);
       setT('scope-org', sc.tabs.org);
       setT('scope-world', sc.tabs.world);
-      setT('rtab-video', d.rtabs.video);
+      setT('pubBtn-posts', isEn ? 'Posts' : '推文');
+      setT('pubBtn-article', isEn ? 'Article' : '文章');
+      setT('pubBtn-video', isEn ? 'Video' : '视频');
+      setT('btnDownloadPng', isEn ? 'Download Poster PNG' : '下载海报 PNG');
+      setT('btnShareX', isEn ? 'Share to X' : '转发到 X');
+      setT('btnShareXhs', isEn ? 'Share to Xiaohongshu' : '转发到小红书');
+      setT('btnArtShareX', isEn ? 'Share to X' : '转发到 X');
+      setT('btnArtShareXhs', isEn ? 'Share to Xiaohongshu' : '转发到小红书');
+      setT('btnVidShareX', isEn ? 'Share to X' : '转发到 X');
+      setT('btnVidShareXhs', isEn ? 'Share to Xiaohongshu' : '转发到小红书');
+      setT('btnCopyArticle', isEn ? 'Copy article' : '复制文章全文');
+      setT('btnArtDlPng', isEn ? 'Download PNG' : '下载结论图 PNG');
+      setT('paAsideTitle', isEn ? 'Social Publish Article' : '社媒发布文章');
+      setT('paAsideNote', isEn
+        ? 'Crisp narrative ready for X Articles, Substack, or Xiaohongshu. Switch to Full Report for deep tables and sensitivity sliders.'
+        : '面向 X 长文、公众号与小红书的精炼传播稿；如需完整推演过程与敏感性测试，请查看「完整报告」。');
       applyMadlibsLayout(state.scope);
       renderExtraPlans();
       renderOrgCtx();
       renderTopicRecs();
       renderPostsContent();
+      renderPubArticle();
       renderVideoTab();
+      const modal = document.getElementById('shareModal');
+      if (modal && !modal.classList.contains('hidden')) syncShareModalUI();
     };
+
+    let _statRollRaf = null;
+    function animateStatRoll(el, finalStr) {
+      if (!el) return;
+      if (_statRollRaf) { cancelAnimationFrame(_statRollRaf); _statRollRaf = null; }
+      const reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      const m = String(finalStr || "").match(/^([^0-9-+]*)([-+]?\d+(?:\.\d+)?)(.*)$/);
+      if (reduced || !m) { el.textContent = finalStr; return; }
+      const prefix = m[1], target = parseFloat(m[2]), suffix = m[3];
+      const decimals = (m[2].split(".")[1] || "").length;
+      const start = performance.now();
+      const dur = 420;
+      const tick = (now) => {
+        const p = Math.min(1, (now - start) / dur);
+        const eased = 1 - Math.pow(1 - p, 3);
+        const cur = (target * eased).toFixed(decimals);
+        el.textContent = prefix + (target > 0 && m[2].startsWith("+") ? "+" : "") + cur + suffix;
+        if (p < 1) _statRollRaf = requestAnimationFrame(tick);
+        else { el.textContent = finalStr; _statRollRaf = null; }
+      };
+      _statRollRaf = requestAnimationFrame(tick);
+    }
 
     // Keep Personal scope as clean initial default (no fake Twin anchor attached)
     setScope('personal');

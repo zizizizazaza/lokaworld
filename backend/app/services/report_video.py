@@ -53,9 +53,21 @@ try:
         normalize_exhibit_for_video,
         pick_default_theme,
     )
+    from .editorial_video_42 import (
+        ENGINE_ID as EDITORIAL_42_ENGINE,
+        build_42_storyboard,
+        get_42_dimensions,
+        render_42_video,
+    )
     from .video_audio import mix_master_audio
     from .video_director import generate_director_html, get_video_dimensions
 except ImportError:
+    from editorial_video_42 import (  # type: ignore[no-redef]
+        ENGINE_ID as EDITORIAL_42_ENGINE,
+        build_42_storyboard,
+        get_42_dimensions,
+        render_42_video,
+    )
     from video_assets import (  # type: ignore[no-redef]
         DEFAULT_THEME,
         PALETTES,
@@ -291,14 +303,14 @@ def _storyboard_sys(lang: str, sub_lang: str = "bi", aspect: str = "16:9") -> st
     sub_lang = _sanitize_sub_lang(sub_lang)
     aspect = _sanitize_aspect(aspect)
     aspect_hint_zh = (
-        "6. **9:16 竖屏适配**：当前为 720x1280 竖屏短视频，所有 `headline`/`title` 保持精炼短句（<=14字），视觉节奏更利落。\n"
+        "6. **9:16 竖屏 4.2 适配**：当前为 1080x1920 竖屏短视频，所有 `headline`/`title` 保持精炼短句（<=16字），口播严禁出现破折号 `—`。\n"
         if aspect == "9:16"
-        else ""
+        else "6. **16:9 横屏 4.2 适配**：当前为 1280x720 编辑部宽屏布局，口播严禁出现破折号 `—`。\n"
     )
     aspect_hint_en = (
-        "6. **9:16 Portrait Framing**: Target is 720x1280 vertical Shorts/TikTok — keep `headline`/`title` ultra-punchy (<=6 words) for crisp vertical typography.\n"
+        "6. **9:16 Portrait 4.2 Framing**: Target is 1080x1920 vertical cinema — keep `headline`/`title` ultra-punchy (<=7 words) and NEVER use em-dashes `—` in spoken narration.\n"
         if aspect == "9:16"
-        else ""
+        else "6. **16:9 Editorial 4.2 Framing**: Target is 1280x720 widescreen — NEVER use em-dashes `—` in spoken narration.\n"
     )
     if sub_lang == "bi":
         sub_hint_zh = (
@@ -546,6 +558,7 @@ def sanitize_storyboard(obj: Any, fallback_title: str = "Loka Analysis Report",
         "tone": str(obj.get("tone") or "rational").strip()[:24],
         "theme": theme,
         "mode": mode,
+        "engine": str(obj.get("engine") or EDITORIAL_42_ENGINE).strip()[:24],
         "aspect": final_aspect,
         "target_duration_s": TARGET_DURATION_S,
         "estimated_duration_s": estimate_duration_s(scenes, detected_lang),
@@ -820,8 +833,17 @@ def ensure_script(
                 return save_script(project_dir, saved)
             # sub_lang or bonus_quotes changed — regenerate below
     report_path = project_dir / "05c_report.md"
-    if not report_path.exists():
+    verdict_path = project_dir / "05f_verdict.json"
+    if not report_path.exists() and not verdict_path.exists():
         raise FileNotFoundError("05c_report.md not found")
+    if complete_fn is None:
+        sb = build_42_storyboard(
+            project_dir,
+            aspect=req_aspect,
+            sub_lang=req_sub_lang,
+            bonus_quotes=clean_bonus,
+        )
+        return save_script(project_dir, sb)
     sb = generate_storyboard(
         report_path.read_text(encoding="utf-8"),
         complete_fn=complete_fn,
@@ -2510,7 +2532,7 @@ def generate_report_video(project_dir: Path, *, force: bool = False,
     if out_mp4.exists() and not force and storyboard is None and not clean_bonus and meta_path.exists():
         try:
             meta = json.loads(meta_path.read_text(encoding="utf-8"))
-            if meta.get("status") == "done":
+            if meta.get("status") == "done" and meta.get("engine") == EDITORIAL_42_ENGINE:
                 meta_aspect = _sanitize_aspect(meta.get("aspect"))
                 meta_sub = _sanitize_sub_lang(meta.get("sub_lang") or meta.get("lang") or "zh")
                 aspect_ok = req_aspect is None or meta_aspect == req_aspect
@@ -2525,6 +2547,7 @@ def generate_report_video(project_dir: Path, *, force: bool = False,
         raise RuntimeError(err)
 
     t0 = time.time()
+    user_edited_sb: Optional[Dict[str, Any]] = None
     if storyboard is not None:
         sb_in = dict(storyboard)
         if req_aspect is not None:
@@ -2537,11 +2560,12 @@ def generate_report_video(project_dir: Path, *, force: bool = False,
         if clean_bonus:
             sb = _weave_bonus_quotes(sb, clean_bonus, sb.get("lang") or "zh", _sanitize_sub_lang(sb.get("sub_lang")))
             sb = save_script(project_dir, sb)
+        user_edited_sb = sb
     else:
         if progress_cb:
-            progress_cb(8, "Preparing video script...")
+            progress_cb(5, "Preparing 4.2 editorial script...")
         saved_existing = load_saved_script(project_dir)
-        eff_aspect = req_aspect or (saved_existing.get("aspect") if saved_existing else "16:9") or "16:9"
+        eff_aspect = req_aspect or (saved_existing.get("aspect") if saved_existing else "9:16") or "9:16"
         eff_sub_lang = req_sub_lang or (saved_existing.get("sub_lang") if saved_existing else "bi") or "bi"
         sb = ensure_script(
             project_dir,
@@ -2551,69 +2575,44 @@ def generate_report_video(project_dir: Path, *, force: bool = False,
             sub_lang=eff_sub_lang,
             bonus_quotes=clean_bonus,
         )
+        # If user previously saved custom edits to 05e_report_script.json, honor them
+        if saved_existing is not None:
+            user_edited_sb = sb
 
-    with tempfile.TemporaryDirectory(prefix="loka_vid_") as tmp:
-        work = Path(tmp)
-        if progress_cb:
-            progress_cb(10, "Synthesizing voiceover (edge-tts)...")
-        vo_wav, total_dur = synthesize_audio(sb, work)
+    eff_aspect = _sanitize_aspect(req_aspect or sb.get("aspect"))
+    eff_sub_lang = _sanitize_sub_lang(req_sub_lang or sb.get("sub_lang") or "bi")
+    eff_bonus = clean_bonus or _sanitize_bonus_quotes(sb.get("bonus_quotes"))
+    vid_w, vid_h = get_42_dimensions(eff_aspect)
 
-        if progress_cb:
-            progress_cb(15, "Sourcing editorial photos & 3D props...")
-        hydrated_sb = hydrate_storyboard_assets(sb, project_dir, progress_cb=progress_cb)
-
-        engine_used = "editorial"
-        director_stats: Dict[str, Any] = {}
-        audio_cues: Optional[List[Dict[str, Any]]] = None
-        html_str: Optional[str] = None
-        if (sb.get("mode") or "director") == "director":
-            if progress_cb:
-                progress_cb(21, "AI Director choreographing bespoke GSAP scenes...")
-            html_str, director_stats = generate_director_html(
-                hydrated_sb, total_dur, work, complete_fn=complete_fn,
-            )
-            if html_str:
-                engine_used = "director"
-                audio_cues = director_stats.pop("audio_cues", None)
-
-        if not html_str:
-            if progress_cb:
-                progress_cb(25, "Building kinetic editorial film deck...")
-            html_str = build_player_html(hydrated_sb, total_dur)
-
-        if progress_cb:
-            progress_cb(28, "Mastering BGM & keyframe-synced micro-SFX...")
-        master_wav = mix_master_audio(
-            vo_wav, sb["scenes"], total_dur, sb.get("theme") or DEFAULT_THEME, work,
-            audio_cues=audio_cues,
-        )
-
-        html_path = work / "deck.html"
-        html_path.write_text(html_str, encoding="utf-8")
-
-        vid_w, vid_h = get_video_dimensions(sb.get("aspect"))
-        render_video_mp4(
-            html_path, master_wav, total_dur, out_mp4,
-            progress_cb=progress_cb, width=vid_w, height=vid_h,
-        )
+    render_info = render_42_video(
+        project_dir,
+        out_mp4,
+        aspect=eff_aspect,
+        sub_lang=eff_sub_lang,
+        bonus_quotes=eff_bonus,
+        storyboard=user_edited_sb,
+        progress_cb=progress_cb,
+    )
 
     meta = {
         "status": "done",
         "progress": 100,
         "stage": "Ready",
-        "title": sb["title"],
-        "lang": sb.get("lang") or "zh",
-        "sub_lang": _sanitize_sub_lang(sb.get("sub_lang") or "bi"),
-        "theme": sb.get("theme") or DEFAULT_THEME,
-        "aspect": _sanitize_aspect(sb.get("aspect")),
+        "title": render_info.get("title") or sb["title"],
+        "lang": render_info.get("lang") or sb.get("lang") or "zh",
+        "sub_lang": eff_sub_lang,
+        "theme": "obsidian_gold",
+        "aspect": eff_aspect,
         "width": vid_w,
         "height": vid_h,
-        "engine": engine_used,
-        "director_stats": director_stats,
+        "fps": render_info.get("fps", 20),
+        "engine": EDITORIAL_42_ENGINE,
+        "voice": render_info.get("voice"),
+        "rate": render_info.get("rate"),
         "bgm": True,
-        "assets": hydrated_sb.get("_assets_summary") or {},
-        "duration_s": total_dur,
-        "scenes": len(sb["scenes"]),
+        "duration_s": render_info.get("duration_s", 0.0),
+        "segments": render_info.get("segments", 0),
+        "scenes": render_info.get("scenes", len(sb["scenes"])),
         "size_bytes": out_mp4.stat().st_size,
         "elapsed_s": round(time.time() - t0, 1),
         "generated_at": int(time.time()),

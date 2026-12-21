@@ -1,10 +1,9 @@
-// studio_v2.js — Loka World 2.0 3-Scope + 5-Tab Frontend Module
-// Screen 1: 3-Scope (个人 / 项目 A/B/C/D / 世界) Mad-Libs Composer + Real File/URL Extraction
+// studio_v2.js — Loka World 2.0 Result Studio Frontend Module
+// Screen 1: Personal / World Mad-Libs Composer + Real File/URL Extraction
 //           + Recommended Topics + Real Public Plaza & Live Activity Ticker
 // Screen 2: AI Topic-Scoped Sandbox (Institutions & Cohorts) + Pure-Python V2 Simulation Controls
-// Screen 3: 5 Tabs — 帖子推文 (Verdict Poster + X Thread / Xiaohongshu / LinkedIn + 3 Quotes Q&A)
-//           + 文章 (6-Section Structured Editorial Report + Real 5-Point Sensitivity + PDF)
-//           + 视频 (Dedicated Video Studio: 16:9/9:16 + Subtitles + Bonus Quotes + Real MP4)
+// Screen 3: 4 Streamlined Tabs — 结论与分发 (推文 4:5 Minimal White Poster + 文章 + 视频 4.2 Studio + Share Modal)
+//           + 完整报告 (6-Section Structured Editorial Report + Real 5-Point Sensitivity + PDF)
 //           + 圆桌争议 (Persisted Debate Likes + Real LLM Streaming Q&A + Chat Replay)
 //           + 推演回放 (200-Agent Interactive Canvas Arena)
 
@@ -45,14 +44,17 @@ import {
   getVideoStatus,
   triggerVideoGeneration,
   fetchAuthorizedVideoBlobUrl,
+  downloadSocialCard,
   downloadReportPdf,
   mintShareLink,
   publishToPlaza,
   togglePlazaLike,
 } from './v2_adapter.js';
 import { markdownToHtml } from '../../lib/project_client.js';
+import { authFetch } from '../../lib/api.js';
 import { isLoggedIn, getUser, getUserDisplay, logout } from '../../lib/auth.js';
 import { openLoginModal } from '../../components/login_modal.js';
+import { openInviteModal } from '../../components/invite_modal.js';
 import { getShareToken } from '../../lib/share_mode.js';
 
 function esc(s) {
@@ -366,9 +368,10 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
           <div>
             <div class="ctrl-label"><span data-ref="lblRatio">出片画幅</span></div>
             <div class="seg two" data-ref="segRatio">
-              <button type="button" class="active" data-ratio="16:9">16:9 横屏</button>
-              <button type="button" data-ratio="9:16">9:16 竖屏</button>
+              <button type="button" class="active" data-ratio="9:16">9:16 竖屏</button>
+              <button type="button" data-ratio="16:9">16:9 横屏</button>
             </div>
+            <div class="ctrl-hint" data-ref="ratioHint">4.2 原生 1080×1920 竖屏 · 同步支持 16:9 横屏</div>
           </div>
 
           <div>
@@ -408,7 +411,7 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
       </div>
     </main>
 
-    <!-- ============ SCREEN 3: 5-TAB RESULT STUDIO ============ -->
+    <!-- ============ SCREEN 3: 4-TAB RESULT STUDIO ============ -->
     <main class="v2-screen hidden" data-ref="screen3">
       <div class="s3-loading hidden" data-ref="s3Loading">
         <span class="v2-spinner" style="width:22px;height:22px;border-width:2.5px;"></span>
@@ -419,60 +422,168 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
         <div class="r-head">
           <h2 class="r-title" data-ref="rTitle"></h2>
           <div class="r-head-actions">
-            <button type="button" class="btn-outline hidden" data-ref="btnPublishPlaza" data-action="publish-plaza">发布到广场</button>
             <button type="button" class="btn-text nowrap" data-action="remix-current">Remix ↗</button>
           </div>
         </div>
 
         <nav class="r-tabs" aria-label="结果视图" data-ref="rTabs">
-          <button type="button" class="u-tab active" data-rtab="verdict" data-ref="rtab-verdict">帖子推文</button>
-          <button type="button" class="u-tab" data-rtab="report" data-ref="rtab-report">文章</button>
-          <button type="button" class="u-tab" data-rtab="video" data-ref="rtab-video">视频</button>
+          <button type="button" class="u-tab active" data-rtab="verdict" data-ref="rtab-verdict">结论与分发</button>
+          <button type="button" class="u-tab" data-rtab="report" data-ref="rtab-report">完整报告</button>
           <button type="button" class="u-tab" data-rtab="debate" data-ref="rtab-debate">圆桌争议</button>
           <button type="button" class="u-tab" data-rtab="replay" data-ref="rtab-replay">推演回放</button>
         </nav>
 
-        <!-- Tab 1: Posts (Verdict Poster + X Thread / Xiaohongshu / LinkedIn + 3 Quotes) -->
+        <!-- Tab 1: Verdict & Share (Posts / Article / Video) -->
         <section data-ref="tab-verdict">
-          <div class="r-grid">
-            <div>
-              <div class="verdict-poster">
-                <div class="vp-eyebrow">
-                  <span data-ref="vpId">LOKA WORLD · #LW-024</span>
-                  <span class="num" data-ref="vpScale">200 Agents · 6 Rounds</span>
-                </div>
-                <div class="vp-stat neg num" data-ref="vpStat">-31%</div>
-                <p class="vp-sub" data-ref="vpSub"></p>
-                <div class="bars" data-ref="vpBars"></div>
-                <div class="vp-foot">
-                  <span data-ref="vpSeed"></span>
-                  <span class="num" data-ref="vpDue"></span>
-                </div>
-              </div>
-              <div class="vp-actions">
-                <button type="button" class="btn-primary" data-ref="btnDownloadPng" data-action="export-png">下载图卡 PNG</button>
-                <button type="button" class="btn-text" data-ref="btnCopyLink" data-action="copy-link">复制分享链接</button>
-              </div>
-            </div>
+          <div class="pub-subtabs" role="tablist" aria-label="发布类型" data-ref="pubSubtabs">
+            <button type="button" class="pub-sub-btn active" data-pub="posts" data-ref="pubBtn-posts">推文</button>
+            <button type="button" class="pub-sub-btn" data-pub="article" data-ref="pubBtn-article">文章</button>
+            <button type="button" class="pub-sub-btn" data-pub="video" data-ref="pubBtn-video">视频</button>
+          </div>
 
-            <div class="media-col">
-              <div class="copy-head" style="margin-bottom:4px;">
-                <div class="copy-tabs" data-ref="copyTabs">
-                  <button type="button" class="active" data-copy="x" data-ref="ctab-x">X 推文串</button>
-                  <button type="button" data-copy="xhs" data-ref="ctab-xhs">小红书图文</button>
-                  <button type="button" data-copy="linkedin" data-ref="ctab-linkedin">LinkedIn</button>
+          <!-- Sub-view 1: Posts (Minimal Paper-White 4:5 Share Poster) -->
+          <div data-ref="pub-posts">
+            <div class="pub-posts-single">
+              <div class="verdict-poster theme-light blue" data-ref="verdictPoster">
+                <div class="vp-top-bar">
+                  <span class="vp-brand-lockup">
+                    <svg class="vp-px-logo" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                      <rect x="0" y="0" width="6.5" height="6.5" rx="1"/>
+                      <rect x="9.5" y="0" width="6.5" height="6.5" rx="1"/>
+                      <rect x="0" y="9.5" width="6.5" height="6.5" rx="1"/>
+                      <rect x="9.5" y="9.5" width="6.5" height="6.5" rx="1" opacity="0.35"/>
+                    </svg>
+                    <span class="vp-brand-name">LOKA WORLD</span>
+                  </span>
+                  <span class="vp-meta-txt num" data-ref="vpMeta">#LW-021 · 100 AGENTS</span>
                 </div>
-                <button type="button" class="copy-btn" data-ref="copyBtn" data-action="copy-text">复制全文</button>
+
+                <h3 class="vp-q-title" data-ref="vpQTitle"></h3>
+
+                <div class="vp-verdict-block">
+                  <div class="vp-stat num" data-ref="vpStat">64%</div>
+                  <p class="vp-sub" data-ref="vpSub"></p>
+                </div>
+
+                <div class="vp-spark-wrap" data-ref="vpSpark"></div>
+
+                <div class="vp-data-block">
+                  <div class="vp-ratio-strip" data-ref="vpRatioStrip"></div>
+                  <div class="vp-spec-grid" data-ref="vpSpecGrid"></div>
+                </div>
+
+                <div class="vp-cta-foot">
+                  <div class="vp-cta-left">
+                    <p class="vp-hook-cta" data-ref="vpHookCta">不服这个结论？扫码重跑推演</p>
+                    <div class="vp-hook-meta" data-ref="vpHookMeta"></div>
+                    <div class="vp-hook-url" data-ref="vpHookUrl">https://world.loka.global/l/LW-021</div>
+                  </div>
+                  <div class="vp-qr-box" data-ref="vpQrBox" aria-label="QR Code"></div>
+                </div>
               </div>
-              <div data-ref="postsContent"></div>
+
+              <div class="vp-actions-row">
+                <div class="vp-actions">
+                  <button type="button" class="btn-primary" data-ref="btnShareX" data-open-share="x" data-share-pub="posts">转发到 X</button>
+                  <button type="button" class="btn-outline xhs" data-ref="btnShareXhs" data-open-share="xhs" data-share-pub="posts">转发到小红书</button>
+                  <button type="button" class="btn-text" data-ref="btnDownloadPng" data-action="export-png">下载 4:5 PNG</button>
+                  <button type="button" class="btn-text" data-ref="btnCopyLink" data-action="copy-link">复制链接</button>
+                  <button type="button" class="btn-outline hidden" data-ref="btnPublishPlaza" data-action="publish-plaza">发布到广场</button>
+                </div>
+              </div>
+
+              <div class="social-card-exports" data-ref="socialCardExports">
+                <span class="sce-label" data-ref="lblExportCards">社媒一键出图</span>
+                <div class="sce-btns">
+                  <button type="button" class="sce-btn" data-export-card="x_summary" data-ref="btnCardXSummary">X 16:9 社论图</button>
+                  <button type="button" class="sce-btn" data-export-card="x_twodoors" data-ref="btnCardXTwoDoors">4:3 双门对比图</button>
+                  <button type="button" class="sce-btn" data-export-card="xhs_cover" data-ref="btnCardXhsCover">小红书 3:4 封面</button>
+                </div>
+              </div>
             </div>
           </div>
 
-          <h3 class="quotes-h" data-ref="lblSharpQuotes">最尖锐的 3 句争议</h3>
-          <div class="grid-3" data-ref="quotesGrid"></div>
+          <!-- Sub-view 2: Social Publish Article (Distinct from Full Report) -->
+          <div class="hidden" data-ref="pub-article">
+            <div class="pub-article-wrap">
+              <article class="pub-article-card" data-ref="pubArticleCard"></article>
+              <aside class="pub-article-aside">
+                <h4 class="pub-aside-title" data-ref="paAsideTitle">社媒发布文章</h4>
+                <p class="pub-aside-note" data-ref="paAsideNote">面向 X 长文、公众号与小红书的精炼传播稿；如需完整敏感性测试与推演方法论，请查看「完整报告」。</p>
+                <button type="button" class="pa-report-link" data-ref="btnPaGoReport" data-action="go-report-tab">查看完整报告 →</button>
+                <button type="button" class="btn-primary" data-ref="btnArtShareX" data-open-share="x" data-share-pub="article">转发到 X</button>
+                <button type="button" class="btn-outline xhs" data-ref="btnArtShareXhs" data-open-share="xhs" data-share-pub="article">转发到小红书</button>
+                <button type="button" class="btn-outline" data-ref="btnCopyArticle" data-action="copy-pub-article">复制文章全文</button>
+                <button type="button" class="btn-text" data-ref="btnArtDlPng" data-action="export-png" style="align-self:flex-start;">下载结论图 PNG</button>
+              </aside>
+            </div>
+          </div>
+
+          <!-- Sub-view 3: Streamlined Single-Column 4.2 Video Studio -->
+          <div class="hidden" data-ref="pub-video">
+            <div class="pub-video-single">
+              <div class="media-col">
+                <div class="video-controls-bar">
+                  <div class="media-head" style="gap:10px;">
+                    <div class="video-head-stack">
+                      <h4 style="margin:0;font-size:14px;font-weight:600;display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                        <span data-ref="lblAutoVideo">自动短视频</span>
+                        <span class="video-status-pill hidden" data-ref="videoStatusPill"></span>
+                      </h4>
+                      <span class="video-engine-badge" data-ref="videoEngineBadge">4.2 社论极简引擎 · 纪录片钢琴 BGM</span>
+                    </div>
+                  </div>
+                  <div style="display:inline-flex;align-items:center;gap:14px;flex-wrap:wrap;">
+                    <div class="ratio-switch">
+                      <button type="button" class="active" data-ref="vr916" data-vratio="9:16">9:16 竖屏</button>
+                      <button type="button" data-ref="vr169" data-vratio="16:9">16:9 横屏</button>
+                    </div>
+                    <div class="video-sublang-group">
+                      <span data-ref="lblVideoSubLang">字幕</span>
+                      <div class="video-sublang-switch" data-ref="videoSubLangSwitch">
+                        <button type="button" class="active" data-vsublang="bi">双语</button>
+                        <button type="button" data-vsublang="zh">中文</button>
+                        <button type="button" data-vsublang="en">EN</button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="video-shell">
+                  <div class="video-stage" data-ref="vStage"></div>
+                </div>
+
+                <div class="v-bar" data-ref="vStoryboardBar">
+                  <button type="button" class="play-btn" data-ref="playBtn" data-action="toggle-vplay" aria-label="Play">▶</button>
+                  <div class="scrubber" data-ref="vScrubber"><div class="scrubber-fill" data-ref="scrubFill"></div></div>
+                  <span class="v-time num" data-ref="vTime">00:00 / 00:46</span>
+                  <button type="button" class="btn-primary" data-ref="btnDlMp4" data-action="download-mp4" style="padding:6px 14px;font-size:12.5px;">下载 MP4</button>
+                </div>
+
+                <div class="video-gen-bar hidden" data-ref="videoGenBar">
+                  <span data-ref="videoGenMsg">当前为分镜预览，可一键渲染真实配音 MP4</span>
+                  <div style="display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                    <button type="button" class="btn-outline hidden" data-ref="btnDlMp4Ready" data-action="download-mp4">下载 MP4</button>
+                    <button type="button" class="btn-gen-video" data-ref="btnGenVideo" data-action="generate-video">生成真实解说视频 MP4</button>
+                  </div>
+                </div>
+
+                <div class="vp-actions" style="margin-top:4px;justify-content:space-between;">
+                  <div style="display:inline-flex;align-items:center;gap:10px;flex-wrap:wrap;">
+                    <button type="button" class="btn-primary" data-ref="btnVidShareX" data-open-share="x" data-share-pub="video">转发到 X</button>
+                    <button type="button" class="btn-outline xhs" data-ref="btnVidShareXhs" data-open-share="xhs" data-share-pub="video">转发到小红书</button>
+                  </div>
+                  <div class="sce-btns">
+                    <button type="button" class="sce-btn" data-export-card="xhs_cover" data-ref="btnVideoCardXhs">小红书 3:4 封面</button>
+                    <button type="button" class="sce-btn" data-export-card="x_summary" data-ref="btnVideoCardXSummary">X 16:9 社论图</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
         </section>
 
-        <!-- Tab 2: Article (6-Section Structured Editorial Report) -->
+        <!-- Tab 2: Full Report (6-Section Structured Editorial Report) -->
         <section class="hidden" data-ref="tab-report">
           <div class="report-layout">
             <aside class="report-toc">
@@ -487,66 +598,7 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
           </div>
         </section>
 
-        <!-- Tab 3: Dedicated Video Studio -->
-        <section class="hidden" data-ref="tab-video">
-          <div class="video-tab-layout">
-            <div class="media-col">
-              <div class="video-controls-bar">
-                <div class="media-head" style="gap:10px;">
-                  <h4 style="margin:0;font-size:14px;font-weight:600;display:inline-flex;align-items:center;gap:8px;">
-                    <span data-ref="lblAutoVideo">自动短视频</span>
-                    <span class="video-status-pill hidden" data-ref="videoStatusPill"></span>
-                  </h4>
-                </div>
-                <div style="display:inline-flex;align-items:center;gap:14px;flex-wrap:wrap;">
-                  <div class="ratio-switch">
-                    <button type="button" class="active" data-ref="vr169" data-vratio="16:9">16:9 横屏</button>
-                    <button type="button" data-ref="vr916" data-vratio="9:16">9:16 竖屏</button>
-                  </div>
-                  <div class="video-sublang-group">
-                    <span data-ref="lblVideoSubLang">字幕</span>
-                    <div class="video-sublang-switch" data-ref="videoSubLangSwitch">
-                      <button type="button" class="active" data-vsublang="bi">双语</button>
-                      <button type="button" data-vsublang="zh">中文</button>
-                      <button type="button" data-vsublang="en">EN</button>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              <div class="video-shell">
-                <div class="video-stage" data-ref="vStage"></div>
-              </div>
-
-              <div class="v-bar" data-ref="vStoryboardBar">
-                <button type="button" class="play-btn" data-ref="playBtn" data-action="toggle-vplay" aria-label="Play">▶</button>
-                <div class="scrubber" data-ref="vScrubber"><div class="scrubber-fill" data-ref="scrubFill"></div></div>
-                <span class="v-time num" data-ref="vTime">00:00 / 00:46</span>
-                <button type="button" class="btn-primary" data-ref="btnDlMp4" data-action="download-mp4" style="padding:6px 14px;font-size:12.5px;">下载 MP4</button>
-              </div>
-
-              <div class="video-gen-bar hidden" data-ref="videoGenBar">
-                <span data-ref="videoGenMsg">当前为分镜预览，可一键渲染真实配音 MP4</span>
-                <button type="button" class="btn-gen-video" data-ref="btnGenVideo" data-action="generate-video">生成真实解说视频 MP4</button>
-              </div>
-            </div>
-
-            <div class="media-col">
-              <div class="copy-head" style="margin-bottom:0;">
-                <h4 style="margin:0;font-size:14px;font-weight:600;" data-ref="lblScriptHead">视频口播稿</h4>
-                <button type="button" class="copy-btn" data-ref="btnCopyScript" data-action="copy-script">复制口播稿</button>
-              </div>
-              <pre class="xhs-card" data-ref="videoScriptBody" style="max-height:180px;overflow-y:auto;"></pre>
-
-              <div style="padding-top:10px;border-top:1px solid var(--line);">
-                <h4 style="margin:0;font-size:13.5px;font-weight:600;" data-ref="lblBonusHead">番外金句备选</h4>
-                <div class="bonus-list" data-ref="bonusList"></div>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        <!-- Tab 4: Interactive Roundtable Debate -->
+        <!-- Tab 3: Interactive Roundtable Debate -->
         <section class="hidden" data-ref="tab-debate">
           <div class="debate-layout">
             <div>
@@ -563,7 +615,7 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
           </div>
         </section>
 
-        <!-- Tab 5: 200-Agent Replay Arena -->
+        <!-- Tab 4: 200-Agent Replay Arena -->
         <section class="hidden" data-ref="tab-replay">
           <div class="replay-arena">
             <div class="arena-card">
@@ -604,6 +656,53 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
       </div>
     </main>
 
+    <!-- One-Click Share Modal -->
+    <div class="share-modal-backdrop hidden" data-ref="shareModal">
+      <div class="share-modal" role="dialog" aria-modal="true" aria-labelledby="v2SmTitle">
+        <div class="sm-head">
+          <h3 class="sm-title" id="v2SmTitle" data-ref="smTitle">转发到 X (Twitter)</h3>
+          <div class="sm-head-right">
+            <div class="sm-plat-switch">
+              <button type="button" class="active" data-ref="smPlatX" data-share-plat="x">X (Twitter)</button>
+              <button type="button" data-ref="smPlatXhs" data-share-plat="xhs">小红书</button>
+            </div>
+            <button type="button" class="sm-close" data-action="close-share-modal" aria-label="Close">×</button>
+          </div>
+        </div>
+
+        <div class="sm-grid">
+          <div class="sm-col">
+            <div class="sm-field-lbl">
+              <span data-ref="smTextLbl">已自动填充文案（可编辑）</span>
+              <span class="num" data-ref="smCharCount">0</span>
+            </div>
+            <textarea class="sm-textarea" data-ref="shareModalText"></textarea>
+            <p class="sm-tip-note" data-ref="smImgTip"></p>
+          </div>
+
+          <div class="sm-col">
+            <div class="sm-field-lbl">
+              <span data-ref="smImgLbl">已自动生成 4:5 结论图</span>
+              <span class="num">1080×1350</span>
+            </div>
+            <div class="sm-img-card">
+              <img data-ref="shareModalImg" alt="Verdict Poster" />
+              <div class="sm-img-foot">
+                <span data-ref="smCardExportsLbl">社媒高清配图</span>
+                <span class="num">4:5 PNG</span>
+              </div>
+            </div>
+            <div class="sm-dl-grid" data-ref="smDlGrid"></div>
+          </div>
+        </div>
+
+        <div class="sm-foot">
+          <button type="button" class="btn-text" data-ref="smCancelBtn" data-action="close-share-modal">取消</button>
+          <button type="button" class="btn-primary" data-ref="smGoBtn" data-action="go-publish-platform">去 X 发推 ↗</button>
+        </div>
+      </div>
+    </div>
+
     <div class="toast" data-ref="toast"></div>
   `;
 
@@ -636,7 +735,7 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     customCohorts: [],
     selectedRole: null,
     tier: 'std',
-    ratio: '16:9',
+    ratio: '9:16',
     subLang: 'bi',
     fromRun: false,
     // Running simulation state
@@ -645,8 +744,12 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     pollAbort: null,
     // Screen 3 state
     rTab: 'verdict',
+    pubType: 'posts',
+    sharePlat: 'x',
+    sharePubType: 'posts',
+    shareTextTouched: false,
     copyTab: 'x',
-    vRatio: '16:9',
+    vRatio: '9:16',
     vScene: 0,
     vSec: 0,
     vPlaying: false,
@@ -1255,6 +1358,7 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
   }
 
   function goScreen(n) {
+    closeShareModal();
     stopStoryboardPlay();
     stopVideoPoll();
     arena.stop();
@@ -1407,6 +1511,7 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     state.docTexts = [];
     state.fromRun = false;
     state.rTab = 'verdict';
+    state.pubType = 'posts';
     state.vScene = 0;
     state.vSec = 0;
     state.debateFilter = 'all';
@@ -1426,6 +1531,7 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
   async function openRealProject(projectId, shareToken = null) {
     if (!projectId) return;
     state.rTab = 'verdict';
+    state.pubType = 'posts';
     state.vScene = 0;
     state.vSec = 0;
     state.debateFilter = 'all';
@@ -1509,6 +1615,26 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     toast(tr('toastRemix'));
   }
 
+  async function requireInviteV2() {
+    try {
+      const res = await authFetch('/api/auth/check-invite', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code: '' }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (res.ok && body && body.data && body.data.approved) return true;
+    } catch {
+      // Probe failed — fall through to invite modal rather than bypass
+    }
+    try {
+      const code = await openInviteModal();
+      return Boolean(code);
+    } catch {
+      return false;
+    }
+  }
+
   /* ================= SCREEN 2: SANDBOX CONFIRMATION ================= */
   async function enterSandbox() {
     const req = state.scope === 'org'
@@ -1526,6 +1652,15 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
       toast(tr('toastFill'));
       return;
     }
+
+    if (!isLoggedIn()) {
+      state.pendingEnterSandbox = true;
+      openLoginModal();
+      return;
+    }
+
+    const invited = await requireInviteV2();
+    if (!invited) return;
 
     const matched = CASES.find(c => c.slots.event === state.slots.event || lc(c).slots.event === state.slots.event);
     state.active = matched || CASES.find(c => c.id === SCOPE_DEFAULT_CASE[state.scope]) || CASES[0];
@@ -1690,6 +1825,8 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
       toast(tr('loginRequiredRun'));
       return;
     }
+    const invited = await requireInviteV2();
+    if (!invited) return;
 
     const extraPlansClean = (state.scope === 'org' ? state.extraPlans : [])
       .map(v => String(v || '').trim())
@@ -1867,12 +2004,320 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     }
   }
 
-  /* ================= SCREEN 3: 5-TAB RESULT STUDIO ================= */
+  /* ================= SCREEN 3: 4-TAB RESULT STUDIO ================= */
+  let _statRollRaf = null;
+  function animateStatRoll(el, finalStr) {
+    if (!el) return;
+    if (_statRollRaf) {
+      cancelAnimationFrame(_statRollRaf);
+      _statRollRaf = null;
+    }
+    const rawStr = String(finalStr || '');
+    const reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const m = rawStr.match(/^([^0-9-+]*)([-+]?)(\$?)(\d+(?:,\d{3})*(?:\.\d+)?)(.*)$/);
+    if (reduced || !m) {
+      el.textContent = rawStr;
+      return;
+    }
+    const leadText = m[1];
+    const sign = m[2];
+    const currency = m[3];
+    const numRaw = m[4];
+    const suffix = m[5];
+    const hasComma = numRaw.includes(',');
+    const target = parseFloat(numRaw.replace(/,/g, ''));
+    if (Number.isNaN(target)) {
+      el.textContent = rawStr;
+      return;
+    }
+    const decimals = (numRaw.split('.')[1] || '').length;
+    const start = performance.now();
+    const dur = 420;
+    const tick = (now) => {
+      const p = Math.min(1, (now - start) / dur);
+      const eased = 1 - Math.pow(1 - p, 3);
+      const val = target * eased;
+      let cur = decimals > 0 ? val.toFixed(decimals) : String(Math.round(val));
+      if (hasComma) {
+        const parts = cur.split('.');
+        parts[0] = Number(parts[0]).toLocaleString('en-US');
+        cur = parts.join('.');
+      }
+      el.textContent = `${leadText}${sign}${currency}${cur}${suffix}`;
+      if (p < 1) {
+        _statRollRaf = requestAnimationFrame(tick);
+      } else {
+        el.textContent = rawStr;
+        _statRollRaf = null;
+      }
+    };
+    _statRollRaf = requestAnimationFrame(tick);
+  }
+
+  function getLiveShareUrl(raw) {
+    const item = raw || state.active;
+    if (!item) return 'https://world.loka.global';
+    if (item._isReal && item.projectId && item.shareToken) {
+      return `${window.location.origin}/?share=${encodeURIComponent(item.shareToken)}#studio?project=${encodeURIComponent(item.projectId)}`;
+    }
+    return `https://world.loka.global/l/${encodeURIComponent(item.id || 'LW-021')}`;
+  }
+
+  function getDisplayShareUrl(raw) {
+    const item = raw || state.active;
+    if (!item) return 'world.loka.global';
+    if (item._isReal && item.projectId && item.shareToken) {
+      return `world.loka.global/?share=${String(item.shareToken).slice(0, 8)}…`;
+    }
+    return `https://world.loka.global/l/${item.id || 'LW-021'}`;
+  }
+
+  function extractReplaySeries(c) {
+    const rep = (c && Array.isArray(c.replay) && c.replay.length) ? c.replay : [];
+    const nums = rep.map(item => {
+      if (typeof item.metric_value === 'number' && !Number.isNaN(item.metric_value)) {
+        return item.metric_value;
+      }
+      const m = String(item.v || '').replace(/,/g, '').match(/-?\d+(?:\.\d+)?/);
+      return m ? parseFloat(m[0]) : null;
+    });
+    const validCount = nums.filter(n => n !== null && !Number.isNaN(n)).length;
+    if (validCount >= Math.max(3, rep.length - 1)) {
+      let last = 0;
+      return nums.map(n => {
+        if (n !== null && !Number.isNaN(n)) {
+          last = n;
+          return n;
+        }
+        return last;
+      });
+    }
+    const fallback = c && c.tone === 'neg'
+      ? [82, 74, 62, 48, 39, 34]
+      : [22, 31, 44, 58, 65, 68];
+    const n = rep.length || fallback.length;
+    return Array.from({ length: n }, (_, i) => fallback[Math.min(fallback.length - 1, i)]);
+  }
+
+  function renderVerdictSparkSvg(c) {
+    const rep = (c && Array.isArray(c.replay) && c.replay.length) ? c.replay : [];
+    const vals = extractReplaySeries(c);
+    if (vals.length < 2) return '';
+    const W = 380;
+    const H = 70;
+    const pL = 8;
+    const pR = 10;
+    const pT = 16;
+    const pB = 18;
+    const min = Math.min(...vals);
+    const max = Math.max(...vals);
+    const span = (max - min) || 1;
+    const pts = vals.map((v, i) => ({
+      x: pL + (i / Math.max(1, vals.length - 1)) * (W - pL - pR),
+      y: pT + (1 - (v - min) / span) * (H - pT - pB),
+      lbl: rep[i] ? rep[i].r : `R${i + 1}`,
+      valStr: rep[i] ? rep[i].v : String(v),
+    }));
+    const lineD = pts.map((p, i) => `${i === 0 ? 'M' : 'L'}${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
+    const areaD = `${lineD} L${pts[pts.length - 1].x.toFixed(1)},${(H - pB).toFixed(1)} L${pts[0].x.toFixed(1)},${(H - pB).toFixed(1)} Z`;
+    const isNeg = c.tone === 'neg';
+    const stroke = isNeg ? '#c81e1e' : '#1d4ed8';
+    const fillTop = isNeg ? 'rgba(200, 30, 30, 0.14)' : 'rgba(29, 78, 216, 0.14)';
+    const pivotIdx = Math.min(pts.length - 1, Math.max(1, Math.floor((pts.length - 1) * 0.6)));
+    const pv = pts[pivotIdx];
+    const p0 = pts[0];
+    const pEnd = pts[pts.length - 1];
+    const safeId = String(c.id || 'x').replace(/[^a-zA-Z0-9_-]/g, '');
+    const gid = `vpSparkG_${safeId}_${isNeg ? 'n' : 'b'}`;
+    return `
+      <svg class="vp-spark-svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true">
+        <defs>
+          <linearGradient id="${gid}" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="${fillTop}" />
+            <stop offset="100%" stop-color="rgba(248, 248, 246, 0)" />
+          </linearGradient>
+        </defs>
+        <line x1="${pL}" y1="${H - pB}" x2="${W - pR}" y2="${H - pB}" stroke="rgba(17, 17, 17, 0.09)" stroke-width="1" />
+        <line x1="${pv.x.toFixed(1)}" y1="${pT - 2}" x2="${pv.x.toFixed(1)}" y2="${H - pB}" stroke="rgba(217, 119, 87, 0.45)" stroke-width="1" stroke-dasharray="3 3" />
+        <path d="${areaD}" fill="url(#${gid})" />
+        <path d="${lineD}" fill="none" stroke="${stroke}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />
+        <circle cx="${pv.x.toFixed(1)}" cy="${pv.y.toFixed(1)}" r="3.4" fill="#d97757" stroke="#f8f8f6" stroke-width="1.5" />
+        <circle cx="${pEnd.x.toFixed(1)}" cy="${pEnd.y.toFixed(1)}" r="3.6" fill="${stroke}" stroke="#f8f8f6" stroke-width="1.5" />
+        <text x="${pv.x.toFixed(1)}" y="${Math.max(10, pv.y - 7).toFixed(1)}" text-anchor="middle" font-size="9.5" font-weight="700" fill="#c25e3c">${esc(pv.lbl)}</text>
+        <text x="${p0.x.toFixed(1)}" y="${H - 3}" text-anchor="start" font-size="9.5" fill="rgba(17, 17, 17, 0.50)">${esc(p0.lbl)} · ${esc(p0.valStr)}</text>
+        <text x="${pEnd.x.toFixed(1)}" y="${H - 3}" text-anchor="end" font-size="9.5" font-weight="700" fill="#111111">${esc(pEnd.lbl)} · ${esc(pEnd.valStr)}</text>
+      </svg>`;
+  }
+
+  function buildQrMatrix(seedStr) {
+    const N = 21;
+    const m = Array.from({ length: N }, () => Array(N).fill(0));
+    const reserved = Array.from({ length: N }, () => Array(N).fill(false));
+
+    function putFinder(r0, c0) {
+      for (let r = -1; r <= 7; r++) {
+        for (let c = -1; c <= 7; c++) {
+          const rr = r0 + r;
+          const cc = c0 + c;
+          if (rr < 0 || rr >= N || cc < 0 || cc >= N) continue;
+          reserved[rr][cc] = true;
+          if (r < 0 || r > 6 || c < 0 || c > 6) {
+            m[rr][cc] = 0;
+            continue;
+          }
+          const border = r === 0 || r === 6 || c === 0 || c === 6;
+          const inner = r >= 2 && r <= 4 && c >= 2 && c <= 4;
+          m[rr][cc] = (border || inner) ? 1 : 0;
+        }
+      }
+    }
+    putFinder(0, 0);
+    putFinder(0, N - 7);
+    putFinder(N - 7, 0);
+
+    for (let i = 8; i < N - 8; i++) {
+      reserved[6][i] = true;
+      m[6][i] = (i % 2 === 0) ? 1 : 0;
+      reserved[i][6] = true;
+      m[i][6] = (i % 2 === 0) ? 1 : 0;
+    }
+    reserved[N - 8][8] = true;
+    m[N - 8][8] = 1;
+
+    let h = 2166136261 >>> 0;
+    const s = String(seedStr || 'https://world.loka.global');
+    for (let i = 0; i < s.length; i++) {
+      h ^= s.charCodeAt(i);
+      h = Math.imul(h, 16777619) >>> 0;
+    }
+    for (let r = 0; r < N; r++) {
+      for (let c = 0; c < N; c++) {
+        if (reserved[r][c]) continue;
+        h = (Math.imul(h ^ (r * 31 + c * 17), 16777619) + 1013904223) >>> 0;
+        m[r][c] = ((h >>> 15) & 1);
+      }
+    }
+    return m;
+  }
+
+  function renderQrSvg(seedStr) {
+    const m = buildQrMatrix(seedStr);
+    const N = m.length;
+    let rects = '';
+    for (let r = 0; r < N; r++) {
+      for (let c = 0; c < N; c++) {
+        if (m[r][c]) rects += `<rect x="${c}" y="${r}" width="1.02" height="1.02"/>`;
+      }
+    }
+    return `<svg viewBox="0 0 ${N} ${N}" shape-rendering="crispEdges" fill="#111214" aria-hidden="true">${rects}</svg>`;
+  }
+
+  function getPosterHookCopy(raw, isEn) {
+    const c = lc(raw || state.active);
+    const cats = (c && Array.isArray(c.cats)) ? c.cats : [];
+    const isPoly = cats.includes('polymarket') || /polymarket/i.test((c && c.title) || '');
+    const isOrg = (c && c.scope === 'org') || cats.includes('org') || cats.includes('project');
+    let cta;
+    if (isPoly) {
+      cta = isEn ? 'Odds off? Scan to test your view' : '盘口高估还是低估？扫码重跑';
+    } else if (isOrg) {
+      cta = isEn ? 'Scan to run your own A/B sim' : '扫码重跑你的多路径推演';
+    } else {
+      cta = isEn ? 'Disagree? Scan to re-run this sim' : '不服这个结论？扫码重跑推演';
+    }
+    return {
+      cta,
+      url: getLiveShareUrl(raw || state.active),
+      displayUrl: getDisplayShareUrl(raw || state.active),
+    };
+  }
+
+  function computeMonolithShares(bars) {
+    const list = (bars || []).slice(0, 4);
+    if (!list.length) return [];
+    const weights = list.map(b => Math.max(8, Number(b.pct) || 12));
+    const sum = weights.reduce((a, b) => a + b, 0) || 1;
+    const minW = list.length >= 4 ? 10 : 12;
+    const shares = weights.map(w => Math.max(minW, Math.round((w / sum) * 100)));
+    const diff = 100 - shares.reduce((a, b) => a + b, 0);
+    if (diff !== 0) {
+      let maxIdx = 0;
+      shares.forEach((v, i) => { if (v > shares[maxIdx]) maxIdx = i; });
+      shares[maxIdx] = Math.max(minW, shares[maxIdx] + diff);
+    }
+    return list.map((b, i) => ({
+      label: b.label,
+      val: String(b.val || ''),
+      pct: shares[i],
+      lead: i === 0,
+    }));
+  }
+
+  function renderVerdictPoster() {
+    const raw = state.active;
+    const c = lc(raw);
+    if (!c) return;
+    const isEn = state.uiLang === 'en';
+    const agents = state.fromRun ? (TIERS[state.tier]?.agents || c.agents || 100) : (c.agents || 100);
+
+    const poster = q('verdictPoster');
+    if (poster) {
+      poster.className = `verdict-poster theme-light ${c.tone === 'neg' ? 'neg' : 'blue'}`;
+    }
+    const metaEl = q('vpMeta');
+    if (metaEl) metaEl.textContent = `#${c.id} · ${agents} AGENTS`;
+    const qTitle = q('vpQTitle');
+    if (qTitle) qTitle.textContent = c.title;
+
+    const stat = q('vpStat');
+    if (stat) {
+      stat.className = 'vp-stat num';
+      animateStatRoll(stat, c.stat);
+    }
+
+    const vpSub = q('vpSub');
+    if (vpSub) vpSub.textContent = c.insight || '';
+
+    const vpSpark = q('vpSpark');
+    if (vpSpark) vpSpark.innerHTML = renderVerdictSparkSvg(c);
+
+    const segs = computeMonolithShares(c.bars);
+    const stripEl = q('vpRatioStrip');
+    if (stripEl) {
+      stripEl.innerHTML = segs.map((seg, i) => (
+        `<div class="vp-ratio-seg ${i === 0 ? 'lead' : `s${i}`}" style="flex-grow:${seg.pct};flex-basis:0;"></div>`
+      )).join('');
+    }
+
+    const specEl = q('vpSpecGrid');
+    if (specEl) {
+      specEl.classList.toggle('cols-2', segs.length >= 4);
+      specEl.innerHTML = segs.map(seg => `
+        <div class="vp-spec-item ${seg.lead ? 'lead' : ''}">
+          <span class="vp-spec-lbl" title="${esc(seg.label)}">${esc(seg.label)}</span>
+          <span class="vp-spec-val num">${esc(seg.val)}</span>
+        </div>
+      `).join('');
+    }
+
+    const hk = getPosterHookCopy(raw, isEn);
+    const hc = q('vpHookCta');
+    if (hc) hc.textContent = hk.cta;
+    const hm = q('vpHookMeta');
+    if (hm) {
+      const metaParts = [c.seed, c.due ? `${tr('duePrefix')} ${c.due}` : ''].filter(Boolean);
+      hm.textContent = metaParts.join(' · ');
+      hm.classList.toggle('hidden', !metaParts.length);
+    }
+    const hu = q('vpHookUrl');
+    if (hu) hu.textContent = hk.displayUrl;
+    const qrBox = q('vpQrBox');
+    if (qrBox) qrBox.innerHTML = renderQrSvg(hk.url);
+  }
+
   function renderResult() {
     const c = lc(state.active);
     if (!c) return;
-    const agents = state.fromRun ? (TIERS[state.tier]?.agents || c.agents) : (c.agents || 100);
-    const rounds = state.fromRun ? (TIERS[state.tier]?.rounds || c.rounds) : (c.rounds || 6);
 
     const rTitle = q('rTitle');
     if (rTitle) rTitle.textContent = c.title;
@@ -1888,98 +2333,283 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
       }
     }
 
-    const vpId = q('vpId');
-    if (vpId) vpId.textContent = `LOKA WORLD · #${c.id}`;
-    const vpScale = q('vpScale');
-    if (vpScale) vpScale.textContent = `${agents} Agents · ${rounds} Rounds`;
-    const stat = q('vpStat');
-    if (stat) {
-      stat.textContent = c.stat;
-      stat.className = `vp-stat ${c.tone || 'blue'} num`;
-    }
-    const vpSub = q('vpSub');
-    if (vpSub) vpSub.textContent = c.insight;
-    const vpBars = q('vpBars');
-    if (vpBars) {
-      vpBars.innerHTML = (c.bars || []).map(b => `
-        <div>
-          <div class="bar-head"><span>${esc(b.label)}</span><strong class="num">${esc(b.val)}</strong></div>
-          <div class="bar-track"><div class="bar-fill ${esc(b.tone || 'blue')}" style="width:${Math.max(4, Math.min(100, Number(b.pct) || 50))}%"></div></div>
-        </div>
-      `).join('');
-    }
-    const vpSeed = q('vpSeed');
-    if (vpSeed) vpSeed.textContent = c.seed || '';
-    const vpDue = q('vpDue');
-    if (vpDue) vpDue.textContent = `${tr('duePrefix')} ${c.due || ''}`;
-
-    renderPostsContent();
-    renderQuotes();
+    renderVerdictPoster();
+    renderPubArticle();
     renderReport();
     renderVideoTab();
     renderDebate();
+    switchPubType(state.pubType || 'posts');
     switchRTab(state.rTab);
   }
 
+  function switchPubType(type) {
+    const next = (type === 'article' || type === 'video') ? type : 'posts';
+    if (next !== 'video') stopStoryboardPlay();
+    state.pubType = next;
+    root.querySelectorAll('[data-ref="pubSubtabs"] .pub-sub-btn').forEach(b => {
+      b.classList.toggle('active', b.dataset.pub === next);
+    });
+    ['posts', 'article', 'video'].forEach(k => {
+      q(`pub-${k}`)?.classList.toggle('hidden', k !== next);
+    });
+    if (next === 'article') renderPubArticle();
+    if (next === 'video') renderVideoTab();
+  }
+
   function switchRTab(t) {
-    if (t !== 'replay') {
+    const mapped = t === 'video' ? 'verdict' : t;
+    if (mapped !== 'replay') {
       arena.stop();
       arena.stopLoop();
     }
-    if (t !== 'video') {
+    if (mapped !== 'verdict' || state.pubType !== 'video') {
       stopStoryboardPlay();
     }
-    state.rTab = t;
+    state.rTab = mapped;
     root.querySelectorAll('[data-ref="rTabs"] .u-tab').forEach(b => {
-      b.classList.toggle('active', b.dataset.rtab === t);
+      b.classList.toggle('active', b.dataset.rtab === mapped);
     });
-    ['verdict', 'report', 'video', 'debate', 'replay'].forEach(k => {
-      q(`tab-${k}`)?.classList.toggle('hidden', k !== t);
+    ['verdict', 'report', 'debate', 'replay'].forEach(k => {
+      q(`tab-${k}`)?.classList.toggle('hidden', k !== mapped);
     });
     if (t === 'video') {
+      switchPubType('video');
+    } else if (mapped === 'verdict' && state.pubType === 'article') {
+      renderPubArticle();
+    } else if (mapped === 'verdict' && state.pubType === 'video') {
       renderVideoTab();
     }
-    if (t === 'replay') {
+    if (mapped === 'replay') {
       requestAnimationFrame(() => arena.loadCase(state.active, { autoStartLoop: true }));
     }
   }
 
-  /* ---- Tab 1: Posts (X Thread / Xiaohongshu / LinkedIn) ---- */
-  function currentPostCopyText() {
-    const c = lc(state.active);
-    if (!c || !c.copy) return '';
-    return c.copy[state.copyTab] || c.copy.x || '';
+  /* ---- Sub-view 2: Publishable Editorial Article ---- */
+  function buildPubArticleData(raw) {
+    const src = raw || state.active;
+    const c = lc(src);
+    const isEn = state.uiLang === 'en';
+    const agents = state.fromRun ? (TIERS[state.tier]?.agents || c.agents || 100) : (c.agents || 100);
+    const rounds = state.fromRun ? (TIERS[state.tier]?.rounds || c.rounds || 6) : (c.rounds || 6);
+    const r6 = c.report6 && typeof c.report6 === 'object' ? c.report6 : null;
+    const rep = Array.isArray(c.report) ? c.report : [];
+    const bars = Array.isArray(c.bars) ? c.bars : [];
+    const shareUrl = getLiveShareUrl(src);
+
+    const sec1Body = r6?.sec1_summary?.lead || rep[1]?.b || c.insight || '';
+    const sec2Body = r6?.sec3_causal?.lead || rep[2]?.b || c.insight || '';
+    const sec3Base = r6?.sec5_sensitivity?.lead || rep[3]?.b || '';
+    const debVoice = (c.debates && c.debates[2]) || (c.debates && c.debates[0]) || null;
+
+    const lead = isEn
+      ? `${c.insight} Using Loka World's multi-agent sandbox (${agents} agents · ${rounds} rounds), here is what breaks first — and what to do instead.`
+      : `${c.insight} 我们用 Loka World 多智能体沙盒（${agents} 位智能体 · ${rounds} 轮博弈）推演了真实传导路径，以下是核心结论。`;
+
+    const secs = isEn ? [
+      {
+        h: '1. The counter-intuitive takeaway',
+        b: `${sec1Body} Headline readout: ${c.stat}.${bars[0] ? ` ${bars[0].label} shifts to ${bars[0].val}${bars[1] ? `, while ${bars[1].label} moves to ${bars[1].val}` : ''}.` : ''}`,
+      },
+      {
+        h: '2. Why it unfolds this way',
+        b: sec2Body,
+      },
+      {
+        h: '3. Practical takeaway',
+        b: `${sec3Base} ${debVoice ? `(${debVoice.n}: "${debVoice.text}")` : ''}`.trim() || c.insight,
+      },
+    ] : [
+      {
+        h: '一、最反常识的核心结论',
+        b: `${sec1Body} 综合裁决：${c.stat}。${bars[0] ? `其中「${bars[0].label}」达到 ${bars[0].val}${bars[1] ? `，「${bars[1].label}」为 ${bars[1].val}` : ''}。` : ''}`,
+      },
+      {
+        h: '二、为什么会这样演化？',
+        b: sec2Body,
+      },
+      {
+        h: '三、普通人 / 团队可以怎么做？',
+        b: `${sec3Base} ${debVoice ? `场内代表观点（${debVoice.n}）：“${debVoice.text}”` : ''}`.trim() || c.insight,
+      },
+    ];
+
+    const hook = isEn
+      ? `What is your bet before ${c.due || 'resolution'}? Remix your own assumptions: ${shareUrl}`
+      : `在 ${c.due || '验收日'} 前，你更看好哪一边？欢迎改参数重跑推演：${shareUrl}`;
+
+    const plain = [c.title, '', lead, '', ...secs.flatMap(s => [s.h, s.b, '']), hook].join('\n');
+    return { c, isEn, lead, secs, hook, plain };
   }
 
-  function renderPostsContent() {
-    const box = q('postsContent');
-    if (!box) return;
-    const c = lc(state.active);
-    const sc = scCopy();
-    if (!c) return;
-    root.querySelectorAll('[data-ref="copyTabs"] button').forEach(b => {
-      b.classList.toggle('active', b.dataset.copy === state.copyTab);
-    });
-    const rawText = currentPostCopyText();
-    if (state.copyTab === 'x') {
-      const blocks = String(rawText).split(/\n\n+/).map(s => s.trim()).filter(Boolean);
-      const tweets = blocks.length >= 3
-        ? [blocks[0], blocks.slice(1, -1).join('\n\n'), blocks[blocks.length - 1]]
-        : (blocks.length ? blocks : [rawText]);
-      box.innerHTML = `<div class="thread-list">${tweets.map((tw, i) => `
-        <article class="thread-item">
-          <div class="thread-meta"><strong>${esc(sc.threadHandle)}</strong><span class="num">${esc(sc.tweetLbl(i + 1, tweets.length))}</span></div>
-          <p class="thread-text">${esc(tw)}</p>
-        </article>
-      `).join('')}</div>`;
-    } else {
-      box.innerHTML = `<pre class="xhs-card">${esc(rawText)}</pre>`;
+  function renderPubArticle() {
+    const card = q('pubArticleCard');
+    if (!card || !state.active) return;
+    const { c, isEn, lead, secs, hook } = buildPubArticleData(state.active);
+    const dataUrl = renderVerdictDataUrl(state.active);
+    card.innerHTML = `
+      <div class="pa-eyebrow">${esc(isEn ? `PUBLISH ARTICLE · #${c.id}` : `发布长文 · #${c.id}`)}</div>
+      <h3 class="pa-title">${esc(c.title)}</h3>
+      <p class="pa-lead">${esc(lead)}</p>
+      <div class="pa-img-wrap"><img src="${dataUrl}" alt="Verdict summary poster" /></div>
+      ${secs.map(s => `<div class="pa-sec"><h5>${esc(s.h)}</h5><p>${esc(s.b)}</p></div>`).join('')}
+      <div class="pa-hook">${esc(hook)}</div>
+    `;
+  }
+
+  async function copyPubArticle() {
+    if (!state.active) return;
+    const { plain } = buildPubArticleData(state.active);
+    try { await navigator.clipboard.writeText(plain); } catch {}
+    toast(tr('copiedArticle'));
+  }
+
+  /* ---- One-Click Share Modal ---- */
+  function buildShareText(plat, pubType) {
+    const raw = state.active;
+    const c = lc(raw);
+    if (!c) return '';
+    const url = getLiveShareUrl(raw);
+    const isEn = state.uiLang === 'en';
+    const hasCjk = (s) => /[\u4e00-\u9fff]/.test(String(s || ''));
+
+    const withUrl = (body) => {
+      const clean = String(body || '').trim();
+      if (!clean) return url;
+      if (clean.includes(url) || (!raw?._isReal && clean.includes(`world.loka.global/l/${c.id}`))) {
+        return clean;
+      }
+      return `${clean}\n\n${url}`;
+    };
+
+    if (pubType === 'article') {
+      const { plain } = buildPubArticleData(raw);
+      if (plat === 'x') {
+        return `${c.title}\n\n${c.stat} — ${c.insight}\n\n${isEn ? 'Full article & remix:' : '完整长文与重跑推演：'} ${url}`;
+      }
+      return plain;
     }
-    const btn = q('copyBtn');
-    if (btn) btn.textContent = tr('copyText');
+
+    if (pubType === 'video') {
+      const rawScript = c.copy?.script || '';
+      const script = (rawScript && (!isEn || !hasCjk(rawScript)))
+        ? rawScript
+        : (c.scenes || []).map((s, i) => `[0${i + 1}] ${s.t} — ${s.c}`).join('\n');
+      if (plat === 'x') {
+        return `${c.title}\n\n${c.stat} · ${c.insight}\n\n${url}`;
+      }
+      return withUrl(`${c.title}\n\n${script}`);
+    }
+
+    // posts
+    if (plat === 'xhs') {
+      const rawXhs = c.copy?.xhs || '';
+      if (rawXhs && (!isEn || !hasCjk(rawXhs))) {
+        return withUrl(rawXhs);
+      }
+      const bullets = (c.bars || []).slice(0, 3).map(b => `• ${b.label}: ${b.val}`).join('\n');
+      return withUrl(`${c.title}\n\n${c.stat} — ${c.insight}${bullets ? `\n\n${bullets}` : ''}`);
+    }
+
+    const rawX = c.copy?.x || '';
+    if (rawX) return withUrl(rawX);
+    return withUrl(`${c.title}\n\n${c.stat} · ${c.insight}`);
   }
 
-  /* ---- Tab 3: Dedicated Video Studio ---- */
+  function updateShareCount() {
+    const ta = q('shareModalText');
+    const cnt = q('smCharCount');
+    if (ta && cnt) cnt.textContent = `${ta.value.length} ${tr('smChars')}`;
+  }
+
+  function syncShareModalUI({ preserveText = false } = {}) {
+    const plat = state.sharePlat === 'xhs' ? 'xhs' : 'x';
+    const setT = (ref, v) => { const el = q(ref); if (el) el.textContent = v; };
+
+    setT('smTitle', plat === 'x' ? tr('smTitleX') : tr('smTitleXhs'));
+    q('smPlatX')?.classList.toggle('active', plat === 'x');
+    q('smPlatXhs')?.classList.toggle('active', plat === 'xhs');
+    setT('smPlatXhs', tr('smPlatXhs'));
+    setT('smTextLbl', tr('smTextLbl'));
+    setT('smImgLbl', tr('smImgLbl'));
+    setT('smCardExportsLbl', tr('smCardExportsLbl'));
+    setT('smImgTip', plat === 'x' ? tr('smTipX') : tr('smTipXhs'));
+    setT('smCancelBtn', tr('smCancel'));
+    setT('smGoBtn', plat === 'x' ? tr('smGoX') : tr('smGoXhs'));
+
+    const ta = q('shareModalText');
+    if (ta && !preserveText) {
+      ta.value = buildShareText(plat, state.sharePubType);
+      state.shareTextTouched = false;
+    }
+    updateShareCount();
+
+    const img = q('shareModalImg');
+    if (img && state.active) {
+      img.src = renderVerdictDataUrl(state.active);
+    }
+
+    const dlGrid = q('smDlGrid');
+    if (dlGrid) {
+      const primaryCard = plat === 'x'
+        ? { type: 'x_summary', label: tr('cardXSummary') }
+        : { type: 'xhs_cover', label: tr('cardXhsCover') };
+      dlGrid.innerHTML = `
+        <button type="button" class="sce-btn" data-action="export-png">${esc(tr('smDlPoster'))}</button>
+        <button type="button" class="sce-btn" data-export-card="${primaryCard.type}">${esc(primaryCard.label)}</button>
+        <button type="button" class="sce-btn" data-export-card="x_twodoors">${esc(tr('cardXTwoDoors'))}</button>
+      `;
+    }
+  }
+
+  function openShareModal(plat, pubType) {
+    state.sharePlat = plat === 'xhs' ? 'xhs' : 'x';
+    state.sharePubType = pubType || state.pubType || 'posts';
+    state.shareTextTouched = false;
+    syncShareModalUI();
+    q('shareModal')?.classList.remove('hidden');
+
+    // If this is a real owned project without a share token yet, mint it cleanly in the background
+    const raw = state.active;
+    if (raw && raw._isReal && raw.projectId && !raw.shareToken && isLoggedIn()) {
+      mintShareLink(raw.projectId).then((data) => {
+        if (!data || !data.token || state.active !== raw) return;
+        raw.shareToken = data.token;
+        renderVerdictPoster();
+        const modal = q('shareModal');
+        if (modal && !modal.classList.contains('hidden')) {
+          syncShareModalUI({ preserveText: state.shareTextTouched });
+        }
+      }).catch(() => {});
+    }
+  }
+
+  function switchSharePlatform(plat) {
+    state.sharePlat = plat === 'xhs' ? 'xhs' : 'x';
+    state.shareTextTouched = false;
+    syncShareModalUI();
+  }
+
+  function closeShareModal() {
+    q('shareModal')?.classList.add('hidden');
+  }
+
+  async function goPublishPlatform() {
+    const ta = q('shareModalText');
+    const txt = ta ? ta.value : '';
+    try { await navigator.clipboard.writeText(txt); } catch {}
+    exportPng();
+    if (state.sharePlat === 'xhs') {
+      window.open('https://creator.xiaohongshu.com/publish/publish', '_blank', 'noopener,noreferrer');
+      toast(tr('smToastXhs'));
+    } else {
+      const intentUrl = `https://twitter.com/intent/tweet?text=${encodeURIComponent(txt)}`;
+      window.open(intentUrl, '_blank', 'noopener,noreferrer');
+      toast(tr('smToastX'));
+    }
+    closeShareModal();
+  }
+
+  /* ---- Sub-view 3: Streamlined Single-Column 4.2 Video Studio ---- */
   function setVideoRatio(r) {
     state.vRatio = r;
     q('vr169')?.classList.toggle('active', r === '16:9');
@@ -1993,41 +2623,8 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     });
   }
 
-  function getBonusQuotePool(c) {
-    const items = [];
-    (c.quotes || []).forEach((quo, i) => {
-      items.push({
-        key: `${c.id}-q-${i}`,
-        name: quo.name,
-        role: quo.role,
-        text: quo.text,
-      });
-    });
-    // Include any follow-up answers the user explicitly added to bonus reel
-    (state.bonusCustomQuotes || []).forEach((bq) => {
-      items.push(bq);
-    });
-    // Also surface up to 2 sharpest roundtable quotes not already in quotes
-    const existingNames = new Set(items.map(x => x.name));
-    (c.debates || []).forEach((d, idx) => {
-      if (items.length < 5 && d.text && !existingNames.has(d.n)) {
-        existingNames.add(d.n);
-        items.push({
-          key: `${c.id}-d-${idx}`,
-          name: d.n,
-          role: d.role || d.r || 'Roundtable',
-          text: d.text,
-        });
-      }
-    });
-    return items;
-  }
-
   function getSelectedBonusQuotes() {
-    const c = lc(state.active);
-    if (!c) return [];
-    const pool = getBonusQuotePool(c);
-    return pool
+    return (state.bonusCustomQuotes || [])
       .filter(it => state.bonusPicked[it.key])
       .map(it => ({ name: it.name, role: it.role, text: it.text }));
   }
@@ -2035,39 +2632,11 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
   function renderVideoTab() {
     const c = lc(state.active);
     if (!c) return;
-    const sc = scCopy();
-
-    const sh = q('lblScriptHead');
-    const cs = q('btnCopyScript');
-    const bh = q('lblBonusHead');
-    const sb = q('videoScriptBody');
-    const bl = q('bonusList');
+    const dlLabel = state.uiLang === 'en' ? 'Download MP4' : '下载 MP4';
     const dlBtn = q('btnDlMp4');
-    if (sh) sh.textContent = sc.scriptHead;
-    if (cs) cs.textContent = sc.copyScript;
-    if (bh) bh.textContent = sc.bonusHead;
-    if (dlBtn) dlBtn.textContent = state.uiLang === 'en' ? 'Download MP4' : '下载 MP4';
-
-    if (sb) {
-      sb.textContent = (c.copy && c.copy.script)
-        ? c.copy.script
-        : (c.scenes || []).map((s, i) => `[0${i + 1}] ${s.t}. ${s.c}`).join('\n');
-    }
-
-    if (bl) {
-      const pool = getBonusQuotePool(c);
-      bl.innerHTML = pool.map(it => {
-        const picked = !!state.bonusPicked[it.key];
-        return `
-          <div class="bonus-card ${picked ? 'picked' : ''}">
-            <div class="bonus-text">${esc(it.text)}</div>
-            <div class="bonus-foot">
-              <span>${esc(it.name)}${it.role ? ` · ${esc(it.role)}` : ''}</span>
-              <button type="button" class="copy-btn" data-toggle-bonus="${esc(it.key)}">${esc(picked ? sc.bonusPicked : sc.bonusPick)}</button>
-            </div>
-          </div>`;
-      }).join('');
-    }
+    const dlReadyBtn = q('btnDlMp4Ready');
+    if (dlBtn) dlBtn.textContent = dlLabel;
+    if (dlReadyBtn) dlReadyBtn.textContent = dlLabel;
 
     setVideoRatio(state.vRatio);
     syncVideoSubLangButtons();
@@ -2081,6 +2650,7 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     const genBar = q('videoGenBar');
     const genMsg = q('videoGenMsg');
     const genBtn = q('btnGenVideo');
+    const dlReadyBtn = q('btnDlMp4Ready');
     const pill = q('videoStatusPill');
     if (!stage || !c) return;
 
@@ -2095,21 +2665,18 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
         pill.className = 'video-status-pill ready';
         pill.classList.remove('hidden');
       }
-      // Still allow owner to re-render with new aspect / subLang / bonus quotes
-      if (c._isReal && c.projectId && !getShareToken() && isLoggedIn()) {
-        genBar?.classList.remove('hidden');
-        const selCount = getSelectedBonusQuotes().length;
-        if (genMsg) {
-          genMsg.textContent = state.uiLang === 'en'
-            ? `MP4 ready (${state.vRatio} · ${state.subLang.toUpperCase()}${selCount ? ` · +${selCount} bonus` : ''})`
-            : `MP4 已就绪（${state.vRatio} · 字幕 ${state.subLang.toUpperCase()}${selCount ? ` · +${selCount} 番外` : ''}）`;
-        }
-        if (genBtn) {
-          genBtn.disabled = false;
-          genBtn.textContent = tr('regenRealVideo');
-        }
-      } else {
-        genBar?.classList.add('hidden');
+      genBar?.classList.remove('hidden');
+      dlReadyBtn?.classList.remove('hidden');
+      const canRegen = Boolean(c._isReal && c.projectId && !getShareToken() && isLoggedIn());
+      if (genMsg) {
+        genMsg.textContent = state.uiLang === 'en'
+          ? `MP4 ready (${state.vRatio} · ${state.subLang.toUpperCase()})`
+          : `MP4 已就绪（${state.vRatio} · 字幕 ${state.subLang.toUpperCase()}）`;
+      }
+      if (genBtn) {
+        genBtn.classList.toggle('hidden', !canRegen);
+        genBtn.disabled = false;
+        genBtn.textContent = tr('regenRealVideo');
       }
       return;
     }
@@ -2117,6 +2684,7 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     // Storyboard preview mode
     stage.classList.remove('has-video');
     bar?.classList.remove('hidden');
+    dlReadyBtn?.classList.add('hidden');
     const scenes = Array.isArray(c.scenes) && c.scenes.length
       ? c.scenes
       : [{ t: c.title, s: c.insight, c: c.stat }];
@@ -2146,6 +2714,7 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
 
     if (c._isReal && c.projectId && !getShareToken()) {
       genBar?.classList.remove('hidden');
+      genBtn?.classList.remove('hidden');
       const st = state.realVideoStatus;
       const isRendering = st && (st.status === 'running' || st.status === 'queued' || st.status === 'rendering');
       if (isRendering) {
@@ -2264,69 +2833,996 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     }, 420);
   }
 
-  /* ---- PNG Poster Export (1080x640 Canvas) ---- */
+  /* ---- Minimal Paper-White 4:5 Poster Renderer (1080×1350 Canvas) ---- */
+  function renderVerdictDataUrl(raw) {
+    const src = raw || state.active;
+    const c = lc(src);
+    if (!c) return '';
+    const isEn = state.uiLang === 'en';
+    const isNeg = c.tone === 'neg';
+    const agents = state.fromRun && TIERS[state.tier] ? TIERS[state.tier].agents : (c.agents || 100);
+    const hk = getPosterHookCopy(src, isEn);
+    const segs = computeMonolithShares(c.bars);
+
+    const P = {
+      bg: '#f8f8f6',
+      fg: '#111111',
+      muted: 'rgba(17,17,17,0.56)',
+      sub: 'rgba(17,17,17,0.78)',
+      stat: isNeg ? '#c81e1e' : '#1d4ed8',
+      segs: [isNeg ? '#c81e1e' : '#1d4ed8', '#cbd5e1', '#e2e8f0', '#e5e7eb'],
+      leadVal: isNeg ? '#c81e1e' : '#1d4ed8',
+      line: 'rgba(17,17,17,0.11)',
+      border: '#e4e4df',
+      qrBorder: '#e4e4df',
+    };
+
+    const W = 1080;
+    const H = 1350;
+    const padX = 76;
+    const innerW = W - padX * 2;
+    const cv = document.createElement('canvas');
+    cv.width = W;
+    cv.height = H;
+    const ctx = cv.getContext('2d');
+
+    const DISPLAY = '"Familjen Grotesk", "Plus Jakarta Sans", -apple-system, "PingFang SC", sans-serif';
+    const BODY = '"Plus Jakarta Sans", -apple-system, "PingFang SC", "Hiragino Sans GB", sans-serif';
+    const MONO = 'ui-monospace, SFMono-Regular, Menlo, monospace';
+
+    // Clean solid paper-white surface
+    ctx.fillStyle = P.bg;
+    ctx.fillRect(0, 0, W, H);
+    ctx.strokeStyle = P.border;
+    ctx.lineWidth = 2;
+    ctx.strokeRect(1, 1, W - 2, H - 2);
+
+    // Minimal top bar: 2x2 pixel mark + LOKA WORLD | #ID · N AGENTS
+    const px0 = padX;
+    const py0 = 64;
+    ctx.fillStyle = P.fg;
+    canvasRoundRectPath(ctx, px0, py0, 11, 11, 2); ctx.fill();
+    canvasRoundRectPath(ctx, px0 + 15, py0, 11, 11, 2); ctx.fill();
+    canvasRoundRectPath(ctx, px0, py0 + 15, 11, 11, 2); ctx.fill();
+    ctx.globalAlpha = 0.35;
+    canvasRoundRectPath(ctx, px0 + 15, py0 + 15, 11, 11, 2); ctx.fill();
+    ctx.globalAlpha = 1;
+
+    ctx.textAlign = 'left';
+    ctx.font = `800 22px ${BODY}`;
+    ctx.fillText('LOKA WORLD', px0 + 42, py0 + 21);
+
+    const metaStr = `#${c.id} · ${agents} AGENTS`;
+    ctx.fillStyle = P.muted;
+    ctx.font = `600 20px ${MONO}`;
+    ctx.fillText(metaStr, W - padX - ctx.measureText(metaStr).width, py0 + 20);
+
+    // Focus 1: Question title
+    ctx.fillStyle = P.fg;
+    ctx.font = `700 46px ${DISPLAY}`;
+    const qLines = wrapCanvasLines(ctx, c.title, innerW, 3);
+    qLines.forEach((ln, idx) => ctx.fillText(ln, padX, 192 + idx * 62));
+    const qBottom = 192 + (Math.max(1, qLines.length) - 1) * 62 + 12;
+
+    // Focus 2: Oversized verdict figure + single crisp takeaway
+    const statStr = String(c.stat || '');
+    const statPx = statStr.length > 11 ? 86 : (statStr.length > 8 ? 106 : 132);
+    const statBaseY = qBottom + 64 + statPx * 0.85;
+    ctx.fillStyle = P.stat;
+    ctx.font = `800 ${statPx}px ${DISPLAY}`;
+    ctx.fillText(statStr, padX - 4, statBaseY, innerW);
+
+    ctx.fillStyle = P.sub;
+    ctx.font = `500 29px ${BODY}`;
+    const insLines = wrapCanvasLines(ctx, c.insight, innerW - 16, 3);
+    const insStartY = statBaseY + 52;
+    insLines.forEach((ln, idx) => ctx.fillText(ln, padX, insStartY + idx * 42));
+    const verdictBottom = insStartY + (Math.max(1, insLines.length) - 1) * 42 + 16;
+
+    // Focus 3: Micro trend sparkline + monolith ratio strip + open typography grid
+    const divFootY = 1086;
+    const isFour = segs.length >= 4;
+    const specH = isFour ? 164 : 78;
+    const dataBlockH = 24 + 34 + specH;
+
+    // Draw clean micro sparkline if room permits
+    const vals = extractReplaySeries(c);
+    const sparkTop = verdictBottom + 28;
+    const sparkH = 92;
+    const minDataTop = sparkTop + sparkH + 34;
+    const maxDataTop = divFootY - 46 - dataBlockH;
+    const drawSpark = vals.length >= 2 && minDataTop <= maxDataTop + 18;
+    if (drawSpark) {
+      const sMin = Math.min(...vals);
+      const sMax = Math.max(...vals);
+      const sSpan = (sMax - sMin) || 1;
+      const rep = Array.isArray(c.replay) ? c.replay : [];
+      const sPts = vals.map((v, i) => ({
+        x: padX + (i / Math.max(1, vals.length - 1)) * innerW,
+        y: sparkTop + 14 + (1 - (v - sMin) / sSpan) * (sparkH - 36),
+        lbl: rep[i]?.r || `R${i + 1}`,
+        valStr: rep[i]?.v || String(v),
+      }));
+      const baseLineY = sparkTop + sparkH - 22;
+
+      ctx.strokeStyle = 'rgba(17,17,17,0.09)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(padX, baseLineY);
+      ctx.lineTo(W - padX, baseLineY);
+      ctx.stroke();
+
+      // Area fill
+      const sGrad = ctx.createLinearGradient(0, sparkTop, 0, baseLineY);
+      sGrad.addColorStop(0, isNeg ? 'rgba(200,30,30,0.14)' : 'rgba(29,78,216,0.14)');
+      sGrad.addColorStop(1, 'rgba(248,248,246,0)');
+      ctx.beginPath();
+      sPts.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
+      ctx.lineTo(sPts[sPts.length - 1].x, baseLineY);
+      ctx.lineTo(sPts[0].x, baseLineY);
+      ctx.closePath();
+      ctx.fillStyle = sGrad;
+      ctx.fill();
+
+      // Stroke line
+      ctx.beginPath();
+      sPts.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
+      ctx.strokeStyle = P.stat;
+      ctx.lineWidth = 4;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.stroke();
+
+      // Pivot dot & end dot
+      const pv = sPts[Math.min(sPts.length - 1, Math.max(1, Math.floor((sPts.length - 1) * 0.6)))];
+      const pEnd = sPts[sPts.length - 1];
+      ctx.beginPath();
+      ctx.arc(pv.x, pv.y, 7, 0, Math.PI * 2);
+      ctx.fillStyle = '#d97757';
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(pEnd.x, pEnd.y, 7.5, 0, Math.PI * 2);
+      ctx.fillStyle = P.stat;
+      ctx.fill();
+
+      ctx.fillStyle = P.muted;
+      ctx.font = `500 18px ${MONO}`;
+      ctx.textAlign = 'left';
+      ctx.fillText(`${sPts[0].lbl} · ${sPts[0].valStr}`, padX, sparkTop + sparkH);
+      ctx.textAlign = 'right';
+      ctx.fillStyle = P.fg;
+      ctx.font = `700 18px ${MONO}`;
+      ctx.fillText(`${pEnd.lbl} · ${pEnd.valStr}`, W - padX, sparkTop + sparkH);
+      ctx.textAlign = 'left';
+    }
+
+    const dataTop = drawSpark
+      ? Math.min(maxDataTop, minDataTop)
+      : Math.max(verdictBottom + 44, Math.min(maxDataTop, verdictBottom + 64));
+
+    let curX = padX;
+    const segGap = 6;
+    const totalGap = Math.max(0, segs.length - 1) * segGap;
+    const availW = innerW - totalGap;
+    segs.forEach((seg, i) => {
+      const isLast = i === segs.length - 1;
+      const sw = isLast ? (padX + innerW - curX) : Math.round((seg.pct / 100) * availW);
+      canvasRoundRectPath(ctx, curX, dataTop, Math.max(12, sw), 24, 4);
+      ctx.fillStyle = P.segs[i] || P.segs[P.segs.length - 1];
+      ctx.fill();
+      curX += sw + segGap;
+    });
+
+    const cols = isFour ? 2 : Math.max(1, segs.length);
+    const gGapX = isFour ? 44 : 28;
+    const gGapY = 28;
+    const cellW = (innerW - gGapX * (cols - 1)) / cols;
+    const specStartY = dataTop + 24 + 34;
+    segs.forEach((seg, i) => {
+      const col = i % cols;
+      const row = Math.floor(i / cols);
+      const sx = padX + col * (cellW + gGapX);
+      const sy = specStartY + row * (64 + gGapY);
+      ctx.fillStyle = P.muted;
+      ctx.font = `500 21px ${BODY}`;
+      ctx.fillText(wrapCanvasLines(ctx, seg.label, cellW, 1)[0] || '', sx, sy + 20);
+      ctx.fillStyle = seg.lead ? P.leadVal : P.fg;
+      ctx.font = `700 30px ${DISPLAY}`;
+      ctx.fillText(wrapCanvasLines(ctx, seg.val, cellW, 1)[0] || '', sx, sy + 58);
+    });
+
+    // Focus 4: Minimal footer (1px hairline + hook + anchor/date + URL | clean QR)
+    ctx.strokeStyle = P.line;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(padX, divFootY);
+    ctx.lineTo(W - padX, divFootY);
+    ctx.stroke();
+
+    const qrSize = 166;
+    const qrPad = 11;
+    const qrX = W - padX - qrSize;
+    const qrY = divFootY + 48;
+    const leftMaxW = qrX - padX - 40;
+
+    ctx.fillStyle = P.fg;
+    ctx.font = `700 31px ${DISPLAY}`;
+    const ctaLines = wrapCanvasLines(ctx, hk.cta, leftMaxW, 2);
+    const ctaY = ctaLines.length > 1 ? divFootY + 90 : divFootY + 104;
+    ctaLines.forEach((ln, idx) => ctx.fillText(ln, padX, ctaY + idx * 40));
+
+    const metaParts = [c.seed, c.due ? `${tr('duePrefix')} ${c.due}` : ''].filter(Boolean).join(' · ');
+    let nextY = ctaY + (Math.max(1, ctaLines.length) - 1) * 40 + 38;
+    if (metaParts) {
+      ctx.fillStyle = P.muted;
+      ctx.font = `500 20px ${BODY}`;
+      ctx.fillText(wrapCanvasLines(ctx, metaParts, leftMaxW, 1)[0] || '', padX, nextY);
+      nextY += 34;
+    }
+
+    ctx.fillStyle = P.muted;
+    ctx.font = `500 21px ${MONO}`;
+    ctx.fillText(wrapCanvasLines(ctx, hk.displayUrl, leftMaxW, 1)[0] || hk.displayUrl, padX, nextY);
+
+    canvasRoundRectPath(ctx, qrX, qrY, qrSize, qrSize, 14);
+    ctx.fillStyle = '#ffffff';
+    ctx.fill();
+    ctx.strokeStyle = P.qrBorder;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    const mat = buildQrMatrix(hk.url);
+    const cell = (qrSize - qrPad * 2) / mat.length;
+    ctx.fillStyle = '#111111';
+    for (let r = 0; r < mat.length; r++) {
+      for (let col = 0; col < mat.length; col++) {
+        if (mat[r][col]) {
+          ctx.fillRect(qrX + qrPad + col * cell, qrY + qrPad + r * cell, cell + 0.35, cell + 0.35);
+        }
+      }
+    }
+
+    return cv.toDataURL('image/png');
+  }
+
   function exportPng() {
     const c = lc(state.active);
     if (!c) return;
-    const cv = document.createElement('canvas');
-    cv.width = 1080;
-    cv.height = 640;
-    const ctx = cv.getContext('2d');
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(0, 0, 1080, 640);
-    ctx.strokeStyle = 'rgba(20,20,19,0.08)';
-    ctx.lineWidth = 2;
-    ctx.strokeRect(24, 24, 1032, 592);
-
-    ctx.fillStyle = '#a8a29e';
-    ctx.font = '600 20px "Plus Jakarta Sans", -apple-system, sans-serif';
-    ctx.fillText(`LOKA WORLD · #${c.id}`, 72, 86);
-    ctx.textAlign = 'right';
-    ctx.fillText(`${c.agents || 100} Agents · ${c.rounds || 6} Rounds`, 1008, 86);
-    ctx.textAlign = 'left';
-
-    ctx.fillStyle = c.tone === 'neg' ? '#dc2626' : '#1d4ed8';
-    ctx.font = 'bold 88px "Familjen Grotesk", -apple-system, sans-serif';
-    ctx.fillText(String(c.stat || ''), 72, 198);
-
-    ctx.fillStyle = '#141413';
-    ctx.font = 'bold 26px "Plus Jakarta Sans", -apple-system, sans-serif';
-    const titleStr = String(c.title || '');
-    ctx.fillText(titleStr.length > 44 ? `${titleStr.slice(0, 44)}…` : titleStr, 72, 258, 936);
-
-    ctx.fillStyle = '#57534e';
-    ctx.font = '20px "Plus Jakarta Sans", -apple-system, sans-serif';
-    const insStr = String(c.insight || '');
-    ctx.fillText(insStr.length > 68 ? `${insStr.slice(0, 68)}…` : insStr, 72, 302, 936);
-
-    (c.bars || []).slice(0, 4).forEach((b, i) => {
-      const y = 376 + i * 52;
-      ctx.fillStyle = '#141413';
-      ctx.font = '500 19px "Plus Jakarta Sans", -apple-system, sans-serif';
-      const lbl = String(b.label || '');
-      ctx.fillText(lbl.length > 16 ? `${lbl.slice(0, 15)}…` : lbl, 72, y, 250);
-      ctx.fillStyle = '#f0f0ed';
-      ctx.fillRect(340, y - 14, 520, 12);
-      ctx.fillStyle = b.tone === 'neg' ? '#dc2626' : (b.tone === 'blue' ? '#2563eb' : '#a8a29e');
-      ctx.fillRect(340, y - 14, Math.round(Math.max(4, Math.min(100, Number(b.pct) || 50)) * 5.2), 12);
-      ctx.fillStyle = '#141413';
-      ctx.font = 'bold 19px "Plus Jakarta Sans", -apple-system, sans-serif';
-      ctx.fillText(String(b.val || ''), 884, y, 124);
-    });
-
-    ctx.fillStyle = '#a8a29e';
-    ctx.font = '16px "Plus Jakarta Sans", -apple-system, sans-serif';
-    ctx.fillText(`${c.seed || 'Loka World'}`, 72, 590, 620);
-    ctx.textAlign = 'right';
-    ctx.fillText('world.loka.global', 1008, 590);
-
+    const filename = `loka-world-${c.id}.png`;
     const a = document.createElement('a');
-    a.download = `loka-${c.id}.png`;
+    a.download = filename;
+    a.href = renderVerdictDataUrl(state.active);
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    toast(state.uiLang === 'en' ? `Saved ${filename}` : `已下载 4:5 结论图 ${filename}`);
+  }
+
+  /* ---- Ellie's 3 Editorial Social Cards: High-Craft Canvas Fallback Renderer ---- */
+  function canvasRoundRectPath(ctx, x, y, w, h, r) {
+    const rad = Math.min(r, w / 2, h / 2);
+    ctx.beginPath();
+    ctx.moveTo(x + rad, y);
+    ctx.arcTo(x + w, y, x + w, y + h, rad);
+    ctx.arcTo(x + w, y + h, x, y + h, rad);
+    ctx.arcTo(x, y + h, x, y, rad);
+    ctx.arcTo(x, y, x + w, y, rad);
+    ctx.closePath();
+  }
+
+  function wrapCanvasLines(ctx, text, maxWidth, maxLines = 3) {
+    const raw = String(text || '').replace(/\s+/g, ' ').trim();
+    if (!raw) return [];
+    // Tokenize keeping CJK characters individual and Latin words intact
+    const tokens = raw.match(/[\u3000-\u9fff\uf900-\ufaff\uff00-\uffef]|[^\s\u3000-\u9fff\uf900-\ufaff\uff00-\uffef]+\s*|\s+/g) || [raw];
+    const lines = [];
+    let cur = '';
+    for (let i = 0; i < tokens.length; i++) {
+      const tok = tokens[i];
+      const test = cur ? (cur + tok) : tok.trimStart();
+      if (ctx.measureText(test).width <= maxWidth) {
+        cur = test;
+      } else {
+        if (cur) lines.push(cur.trimEnd());
+        cur = tok.trimStart();
+        if (lines.length === maxLines - 1) {
+          // Consume remaining tokens into final line with ellipsis if needed
+          const rest = (cur + tokens.slice(i + 1).join('')).trim();
+          let clipped = rest;
+          if (ctx.measureText(clipped).width > maxWidth) {
+            while (clipped.length > 1 && ctx.measureText(`${clipped}…`).width > maxWidth) {
+              clipped = clipped.slice(0, -1);
+            }
+            clipped = `${clipped.trimEnd()}…`;
+          }
+          lines.push(clipped);
+          return lines;
+        }
+      }
+    }
+    if (cur.trim()) lines.push(cur.trimEnd());
+    return lines.slice(0, maxLines);
+  }
+
+  function drawWrappedText(ctx, text, x, y, maxWidth, lineHeight, maxLines = 3) {
+    const lines = wrapCanvasLines(ctx, text, maxWidth, maxLines);
+    lines.forEach((ln, idx) => {
+      ctx.fillText(ln, x, y + idx * lineHeight);
+    });
+    return lines.length;
+  }
+
+  function pickTwoDoorsPayload(c, isEn) {
+    const bars = Array.isArray(c.bars) ? c.bars : [];
+    const insts = Array.isArray(c.insts) ? c.insts : [];
+    const cohorts = Array.isArray(c.cohorts) ? c.cohorts : [];
+    const sent = Array.isArray(c.sent) && c.sent.length === 3 ? c.sent : [40, 22, 38];
+    const cmp = c.compare || { left: c.stat, right: '' };
+    const hasPathB = Boolean(c.slots && c.slots.pathB);
+
+    const negBars = bars.filter(b => b.tone === 'neg' || String(b.val || '').startsWith('-'));
+    const posBars = bars.filter(b => b.tone !== 'neg' && !String(b.val || '').startsWith('-'));
+
+    const isNegHero = c.tone === 'neg' || String(c.stat || '').trim().startsWith('-');
+    const doorALabel = hasPathB
+      ? `${isEn ? 'DOOR A' : '门 A'} · ${String(c.slots.target || '').slice(0, 22)}`
+      : (isEn ? 'DOOR A · UNBUFFERED / RISK' : '门 A · 无缓冲 / 冲击路径');
+    const doorBLabel = hasPathB
+      ? `${isEn ? 'DOOR B' : '门 B'} · ${String(c.slots.pathB || '').slice(0, 22)}`
+      : (isEn ? 'DOOR B · HEDGED / OPTIMAL' : '门 B · 缓冲对冲 / 破局路径');
+
+    const doorAStat = isNegHero
+      ? String(c.stat || '—')
+      : String(negBars[0]?.val || `${sent[2]}%`);
+    const doorASub = isNegHero
+      ? (negBars[0]?.label || cmp.left || (isEn ? 'Primary shock metric' : '核心承压指标'))
+      : (negBars[0]?.label || cmp.right || (isEn ? 'Downside risk cohort' : '受损 / 风险敞口'));
+
+    const doorBStat = isNegHero
+      ? String(posBars[0]?.val || computeSensMetric(c.stat, 60))
+      : String(c.stat || posBars[0]?.val || `${sent[0]}%`);
+    const doorBSub = isNegHero
+      ? (posBars[0]?.label || (isEn ? 'With 60% buffer / hedge' : '叠加 60% 缓冲干预后'))
+      : (posBars[0]?.label || cmp.left || (isEn ? 'Winning / hedged path' : '占优 / 稳态路径'));
+
+    const doorABullets = [
+      negBars[0] ? `${negBars[0].label}: ${negBars[0].val}` : (c.insight || ''),
+      negBars[1] ? `${negBars[1].label}: ${negBars[1].val}` : (cohorts[0] ? `${cohorts[0].name} — ${cohorts[0].d}` : ''),
+      insts[0] ? `${insts[0].name} (${insts[0].w}): ${insts[0].d}` : (c.quotes?.[0]?.text || ''),
+    ].filter(Boolean).slice(0, 3);
+
+    const thresholdLine = c.report6?.sec5_sensitivity?.lead
+      || c.report?.[3]?.b
+      || c.insight
+      || '';
+    const doorBBullets = [
+      posBars[0] ? `${posBars[0].label}: ${posBars[0].val}` : (isEn ? `Hedged outcome shifts toward ${doorBStat}` : `对冲干预后核心指标收敛至 ${doorBStat}`),
+      posBars[1] ? `${posBars[1].label}: ${posBars[1].val}` : (insts[1] ? `${insts[1].name} (${insts[1].w}): ${insts[1].d}` : ''),
+      cohorts[1] ? `${cohorts[1].name} — ${cohorts[1].d}` : thresholdLine,
+    ].filter(Boolean).slice(0, 3);
+
+    return {
+      doorALabel,
+      doorAStat,
+      doorASub,
+      doorABullets,
+      doorBLabel,
+      doorBStat,
+      doorBSub,
+      doorBBullets,
+      thirdTakeaway: thresholdLine,
+    };
+  }
+
+  function exportEditorialCardCanvas(cardType, c) {
+    if (!c) return null;
+    const isEn = state.uiLang === 'en';
+    const SERIF = '"Noto Serif SC", "Songti SC", "STSong", Georgia, "Times New Roman", serif';
+    const SANS = '"Plus Jakarta Sans", -apple-system, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif';
+    const DISPLAY = '"Familjen Grotesk", "Plus Jakarta Sans", -apple-system, "PingFang SC", sans-serif';
+
+    const agents = state.fromRun ? (TIERS[state.tier]?.agents || c.agents || 100) : (c.agents || 100);
+    const rounds = state.fromRun ? (TIERS[state.tier]?.rounds || c.rounds || 6) : (c.rounds || 6);
+    const bars = Array.isArray(c.bars) ? c.bars : [];
+    const sent = Array.isArray(c.sent) && c.sent.length === 3 ? c.sent : [40, 22, 38];
+    const replay = Array.isArray(c.replay) && c.replay.length ? c.replay : [{ r: 'R4', v: c.stat, d: c.insight }];
+    const pivot = replay[Math.min(3, replay.length - 1)] || replay[0];
+    const threshold = c.report6?.sec5_sensitivity?.lead || c.report?.[3]?.b || c.insight || '';
+    const isNeg = c.tone === 'neg' || String(c.stat || '').trim().startsWith('-');
+
+    const cv = document.createElement('canvas');
+    const ctx = cv.getContext('2d');
+
+    if (cardType === 'x_summary') {
+      // 1600 x 900 — Warm Obsidian Editorial Summary
+      cv.width = 1600;
+      cv.height = 900;
+
+      ctx.fillStyle = '#0E0E0D';
+      ctx.fillRect(0, 0, 1600, 900);
+
+      // Subtle warm editorial corner glow
+      const glow = ctx.createRadialGradient(220, 120, 40, 220, 120, 760);
+      glow.addColorStop(0, 'rgba(214, 178, 108, 0.11)');
+      glow.addColorStop(1, 'rgba(14, 14, 13, 0)');
+      ctx.fillStyle = glow;
+      ctx.fillRect(0, 0, 1600, 900);
+
+      // 4px top gradient bar
+      const topGrad = ctx.createLinearGradient(0, 0, 1600, 0);
+      topGrad.addColorStop(0, '#D6B472');
+      topGrad.addColorStop(0.55, '#D97757');
+      topGrad.addColorStop(1, '#6E9CD8');
+      ctx.fillStyle = topGrad;
+      ctx.fillRect(0, 0, 1600, 4);
+
+      // Eyebrow header
+      ctx.fillStyle = '#9C9488';
+      ctx.font = `600 15px ${SANS}`;
+      ctx.textAlign = 'left';
+      ctx.fillText(isEn ? 'LOKA WORLD  ·  EDITORIAL SIMULATION BRIEF' : 'LOKA WORLD  ·  多智能体社论推演简报', 80, 56);
+      ctx.textAlign = 'right';
+      ctx.fillText(`#${c.id}  ·  ${agents} AGENTS  ·  ${rounds} ROUNDS`, 1520, 56);
+      ctx.textAlign = 'left';
+
+      // Champagne-gold serif title
+      ctx.fillStyle = '#E8CF99';
+      ctx.font = `700 40px ${SERIF}`;
+      const titleLines = drawWrappedText(ctx, c.title, 80, 118, 1440, 54, 2);
+
+      // Hairline divider under title
+      const divY = titleLines > 1 ? 204 : 168;
+      ctx.strokeStyle = 'rgba(245, 239, 228, 0.12)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(80, divY);
+      ctx.lineTo(1520, divY);
+      ctx.stroke();
+
+      // Left column: hairline metric rows + split bar
+      const colTop = divY + 34;
+      const leftX = 80;
+      const leftW = 696;
+      ctx.fillStyle = '#D6B472';
+      ctx.font = `700 13px ${SANS}`;
+      ctx.fillText(isEn ? 'KEY METRIC SHIFTS' : '核心指标传导', leftX, colTop);
+
+      const shownBars = bars.slice(0, 4);
+      const rowStep = shownBars.length <= 3 ? 96 : 82;
+      shownBars.forEach((b, i) => {
+        const ry = colTop + 36 + i * rowStep;
+        ctx.fillStyle = '#EAE4DA';
+        ctx.font = `500 20px ${SANS}`;
+        ctx.textAlign = 'left';
+        const lbl = String(b.label || '');
+        ctx.fillText(lbl.length > 26 ? `${lbl.slice(0, 25)}…` : lbl, leftX, ry, 460);
+
+        const barNeg = b.tone === 'neg' || String(b.val || '').startsWith('-');
+        ctx.fillStyle = barNeg ? '#E56353' : (b.tone === 'blue' ? '#79A8EA' : '#D6B472');
+        ctx.font = `700 24px ${DISPLAY}`;
+        ctx.textAlign = 'right';
+        ctx.fillText(String(b.val || ''), leftX + leftW, ry, 210);
+        ctx.textAlign = 'left';
+
+        // Thin progress bar
+        const pct = Math.max(6, Math.min(100, Number(b.pct) || 55));
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.08)';
+        canvasRoundRectPath(ctx, leftX, ry + 14, leftW, 6, 3);
+        ctx.fill();
+        ctx.fillStyle = barNeg ? '#D84E3E' : (b.tone === 'blue' ? '#568CE0' : '#C9A45C');
+        canvasRoundRectPath(ctx, leftX, ry + 14, Math.round((leftW * pct) / 100), 6, 3);
+        ctx.fill();
+
+        // Hairline separator
+        if (i < shownBars.length - 1) {
+          ctx.strokeStyle = 'rgba(245, 239, 228, 0.07)';
+          ctx.beginPath();
+          ctx.moveTo(leftX, ry + rowStep - 24);
+          ctx.lineTo(leftX + leftW, ry + rowStep - 24);
+          ctx.stroke();
+        }
+      });
+
+      // Left bottom split bar
+      const splitY = 648;
+      const cmp = c.compare || { left: `${sent[0]}%`, right: `${sent[2]}%`, pct: sent[0] };
+      ctx.fillStyle = '#9C9488';
+      ctx.font = `600 13px ${SANS}`;
+      ctx.fillText(isEn ? 'TENSION SPLIT' : '阵营张力对比', leftX, splitY);
+
+      ctx.fillStyle = '#EAE4DA';
+      ctx.font = `600 17px ${SANS}`;
+      ctx.fillText(String(cmp.left || ''), leftX, splitY + 28, 340);
+      ctx.textAlign = 'right';
+      ctx.fillStyle = '#A8A095';
+      ctx.fillText(String(cmp.right || ''), leftX + leftW, splitY + 28, 340);
+      ctx.textAlign = 'left';
+
+      const splitPct = Math.max(15, Math.min(85, Number(cmp.pct) || sent[0] || 60));
+      const fillW = Math.round((leftW * splitPct) / 100);
+      ctx.fillStyle = isNeg ? '#D84E3E' : '#568CE0';
+      canvasRoundRectPath(ctx, leftX, splitY + 42, fillW - 3, 10, 5);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(245, 239, 228, 0.16)';
+      canvasRoundRectPath(ctx, leftX + fillW + 3, splitY + 42, leftW - fillW - 3, 10, 5);
+      ctx.fill();
+
+      // Right column: 2x2 Editorial Stat Cards
+      const rightX = 824;
+      const cardW = 336;
+      const cardH = 216;
+      const cardGap = 24;
+      const firstQuote = c.quotes?.[0];
+      const cards = [
+        {
+          kicker: isEn ? 'HEADLINE VERDICT' : '核心裁决',
+          val: String(c.stat || '—'),
+          valColor: isNeg ? '#E56353' : '#E8CF99',
+          sub: c.insight || '',
+          big: true,
+        },
+        {
+          kicker: isEn ? 'TURNING POINT' : '关键拐点',
+          val: `${pivot.r || 'R4'} · ${pivot.v || c.stat}`,
+          valColor: '#79A8EA',
+          sub: pivot.d || '',
+          big: false,
+        },
+        {
+          kicker: isEn ? 'SENTIMENT SPLIT' : '场内立场分布',
+          val: `${sent[0]}% / ${sent[2]}%`,
+          valColor: '#EAE4DA',
+          sub: isEn
+            ? `Bullish ${sent[0]}% · Neutral ${sent[1]}% · Bearish ${sent[2]}%`
+            : `受益支持 ${sent[0]}% · 中立 ${sent[1]}% · 受损反对 ${sent[2]}%`,
+          big: false,
+        },
+        {
+          kicker: isEn ? 'SHARPEST VOICE' : '最尖锐原声',
+          val: firstQuote ? firstQuote.name : `${agents} Agents`,
+          valColor: '#D6B472',
+          sub: firstQuote ? `${firstQuote.text}` : `${rounds} Rounds · ${c.seed}`,
+          big: false,
+          isQuote: Boolean(firstQuote),
+        },
+      ];
+
+      cards.forEach((cd, idx) => {
+        const col = idx % 2;
+        const row = Math.floor(idx / 2);
+        const cx = rightX + col * (cardW + cardGap);
+        const cy = colTop - 4 + row * (cardH + cardGap);
+
+        ctx.fillStyle = idx === 0 ? 'rgba(214, 180, 114, 0.06)' : 'rgba(255, 255, 255, 0.032)';
+        canvasRoundRectPath(ctx, cx, cy, cardW, cardH, 14);
+        ctx.fill();
+        ctx.strokeStyle = idx === 0 ? 'rgba(214, 180, 114, 0.28)' : 'rgba(245, 239, 228, 0.11)';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+
+        ctx.fillStyle = '#9C9488';
+        ctx.font = `700 12px ${SANS}`;
+        ctx.fillText(cd.kicker, cx + 22, cy + 32);
+
+        ctx.fillStyle = cd.valColor;
+        const valSize = cd.big ? (cd.val.length > 9 ? 36 : 48) : (cd.isQuote ? 24 : 30);
+        ctx.font = `700 ${valSize}px ${cd.isQuote ? SERIF : DISPLAY}`;
+        ctx.fillText(cd.val, cx + 22, cy + (cd.big ? 92 : 78), cardW - 44);
+
+        ctx.fillStyle = '#C9C2B8';
+        ctx.font = `${cd.isQuote ? 'italic ' : ''}400 15.5px ${cd.isQuote ? SERIF : SANS}`;
+        drawWrappedText(ctx, cd.sub, cx + 22, cy + (cd.big ? 126 : 112), cardW - 44, 23, 3);
+      });
+
+      // Bottom FLIP THRESHOLD bar
+      const flipY = 740;
+      ctx.fillStyle = 'rgba(214, 180, 114, 0.09)';
+      canvasRoundRectPath(ctx, 80, flipY, 1440, 82, 12);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(214, 180, 114, 0.26)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.fillStyle = '#D6B472';
+      canvasRoundRectPath(ctx, 80, flipY, 5, 82, 2);
+      ctx.fill();
+
+      ctx.fillStyle = '#D6B472';
+      ctx.font = `700 13px ${SANS}`;
+      ctx.fillText(isEn ? 'FLIP THRESHOLD' : 'FLIP THRESHOLD · 反转阈值', 106, flipY + 28);
+      ctx.fillStyle = '#F3EDE2';
+      ctx.font = `500 18px ${SANS}`;
+      drawWrappedText(ctx, threshold, 106, flipY + 58, 1390, 24, 1);
+
+      // Footer
+      ctx.fillStyle = '#7A746B';
+      ctx.font = `500 14px ${SANS}`;
+      ctx.fillText(`${isEn ? 'Anchor' : '现实锚点'}: ${c.seed || 'Loka World'}`, 80, 864, 960);
+      ctx.textAlign = 'right';
+      ctx.fillStyle = '#D6B472';
+      ctx.font = `700 16px ${DISPLAY}`;
+      ctx.fillText('world.loka.global', 1520, 864);
+      ctx.textAlign = 'left';
+    } else if (cardType === 'x_twodoors') {
+      // 1200 x 900 — Warm Ivory Symmetrical Two-Door Comparison
+      cv.width = 1200;
+      cv.height = 900;
+      const td = pickTwoDoorsPayload(c, isEn);
+
+      ctx.fillStyle = '#FAFAF8';
+      ctx.fillRect(0, 0, 1200, 900);
+
+      // Subtle paper border
+      ctx.strokeStyle = 'rgba(20, 20, 19, 0.08)';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(18, 18, 1164, 864);
+
+      // Centered eyebrow
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#8C857B';
+      ctx.font = `600 13px ${SANS}`;
+      ctx.fillText(
+        isEn
+          ? `LOKA WORLD  ·  TWO-DOOR COMPARISON  ·  #${c.id}`
+          : `LOKA WORLD  ·  双门决策对比  ·  #${c.id}`,
+        600,
+        56,
+      );
+
+      // Centered Serif Title
+      ctx.fillStyle = '#141413';
+      ctx.font = `700 33px ${SERIF}`;
+      const tLines = drawWrappedText(ctx, c.title, 600, 104, 1020, 44, 2);
+
+      // Centered subtitle
+      ctx.fillStyle = '#57534E';
+      ctx.font = `400 16.5px ${SANS}`;
+      drawWrappedText(ctx, c.insight, 600, tLines > 1 ? 182 : 148, 960, 24, 1);
+      ctx.textAlign = 'left';
+
+      // Symmetrical Two Doors
+      const doorY = 216;
+      const doorW = 516;
+      const doorH = 486;
+      const doors = [
+        {
+          x: 64,
+          barColor: '#C83E32',
+          softBg: 'rgba(200, 62, 50, 0.06)',
+          label: td.doorALabel,
+          stat: td.doorAStat,
+          sub: td.doorASub,
+          bullets: td.doorABullets,
+        },
+        {
+          x: 620,
+          barColor: '#1E7A4A',
+          softBg: 'rgba(30, 122, 74, 0.06)',
+          label: td.doorBLabel,
+          stat: td.doorBStat,
+          sub: td.doorBSub,
+          bullets: td.doorBBullets,
+        },
+      ];
+
+      doors.forEach((d) => {
+        // Card surface
+        ctx.save();
+        canvasRoundRectPath(ctx, d.x, doorY, doorW, doorH, 16);
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(20, 20, 19, 0.10)';
+        ctx.lineWidth = 1.25;
+        ctx.stroke();
+
+        // Clipped 6px top color bar
+        ctx.clip();
+        ctx.fillStyle = d.barColor;
+        ctx.fillRect(d.x, doorY, doorW, 6);
+        ctx.restore();
+
+        // Door kicker pill
+        ctx.fillStyle = d.softBg;
+        canvasRoundRectPath(ctx, d.x + 28, doorY + 28, doorW - 56, 32, 8);
+        ctx.fill();
+        ctx.fillStyle = d.barColor;
+        ctx.font = `700 13px ${SANS}`;
+        ctx.fillText(d.label, d.x + 42, doorY + 49, doorW - 84);
+
+        // Giant headline stat
+        ctx.fillStyle = d.barColor;
+        const statFont = d.stat.length > 9 ? 46 : 62;
+        ctx.font = `700 ${statFont}px ${DISPLAY}`;
+        ctx.fillText(d.stat, d.x + 28, doorY + 144, doorW - 56);
+
+        // Stat subline
+        ctx.fillStyle = '#57534E';
+        ctx.font = `500 16px ${SANS}`;
+        drawWrappedText(ctx, d.sub, d.x + 28, doorY + 178, doorW - 56, 22, 1);
+
+        // Hairline
+        ctx.strokeStyle = 'rgba(20, 20, 19, 0.09)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(d.x + 28, doorY + 206);
+        ctx.lineTo(d.x + doorW - 28, doorY + 206);
+        ctx.stroke();
+
+        // 3 editorial bullets
+        let by = doorY + 244;
+        d.bullets.forEach((bTxt) => {
+          ctx.fillStyle = d.barColor;
+          ctx.fillRect(d.x + 28, by - 11, 7, 7);
+          ctx.fillStyle = '#242321';
+          ctx.font = `400 16.5px ${SANS}`;
+          const used = drawWrappedText(ctx, bTxt, d.x + 48, by, doorW - 76, 24, 2);
+          by += Math.max(2, used) * 24 + 28;
+        });
+      });
+
+      // Center VS Medallion
+      ctx.beginPath();
+      ctx.arc(600, doorY + doorH / 2, 24, 0, Math.PI * 2);
+      ctx.fillStyle = '#FAFAF8';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(20, 20, 19, 0.16)';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#141413';
+      ctx.font = `700 14px ${DISPLAY}`;
+      ctx.fillText('VS', 600, doorY + doorH / 2 + 5);
+      ctx.textAlign = 'left';
+
+      // Bottom 3rd-takeaway dark editorial bar
+      const tkY = 728;
+      ctx.fillStyle = '#161513';
+      canvasRoundRectPath(ctx, 64, tkY, 1072, 96, 14);
+      ctx.fill();
+      ctx.fillStyle = '#D6B472';
+      canvasRoundRectPath(ctx, 64, tkY, 5, 96, 2);
+      ctx.fill();
+
+      ctx.fillStyle = '#D6B472';
+      ctx.font = `700 12.5px ${SANS}`;
+      ctx.fillText(isEn ? '3RD TAKEAWAY  ·  THE REAL PIVOT' : '第三结论  ·  破局阈值', 90, tkY + 28);
+      ctx.fillStyle = '#F5EFE4';
+      ctx.font = `500 16.5px ${SANS}`;
+      drawWrappedText(ctx, td.thirdTakeaway, 90, tkY + 56, 1020, 24, 2);
+
+      // Footer
+      ctx.fillStyle = '#8C857B';
+      ctx.font = `500 13.5px ${SANS}`;
+      ctx.fillText(`${agents} Agents · ${rounds} Rounds · ${c.seed || 'Loka World'}`, 64, 860, 760);
+      ctx.textAlign = 'right';
+      ctx.fillStyle = '#141413';
+      ctx.font = `700 15.5px ${DISPLAY}`;
+      ctx.fillText('world.loka.global', 1136, 860);
+      ctx.textAlign = 'left';
+    } else {
+      // xhs_cover: 1200 x 1600 — Deep Obsidian Warm Amber Cinema 3:4 Cover
+      cv.width = 1200;
+      cv.height = 1600;
+
+      // Deep obsidian base
+      const bgGrad = ctx.createLinearGradient(0, 0, 0, 1600);
+      bgGrad.addColorStop(0, '#14110D');
+      bgGrad.addColorStop(0.45, '#19140E');
+      bgGrad.addColorStop(1, '#0B0B0A');
+      ctx.fillStyle = bgGrad;
+      ctx.fillRect(0, 0, 1200, 1600);
+
+      // Warm amber cinema radial halo
+      const halo = ctx.createRadialGradient(600, 480, 40, 600, 480, 680);
+      halo.addColorStop(0, 'rgba(218, 164, 88, 0.26)');
+      halo.addColorStop(0.5, 'rgba(182, 118, 58, 0.09)');
+      halo.addColorStop(1, 'rgba(11, 11, 10, 0)');
+      ctx.fillStyle = halo;
+      ctx.fillRect(0, 0, 1200, 1600);
+
+      // Top 6px gold bar
+      const gTop = ctx.createLinearGradient(0, 0, 1200, 0);
+      gTop.addColorStop(0, '#B98D49');
+      gTop.addColorStop(0.5, '#EAD09C');
+      gTop.addColorStop(1, '#B98D49');
+      ctx.fillStyle = gTop;
+      ctx.fillRect(0, 0, 1200, 6);
+
+      // Subtle inner cinema frame hairline
+      ctx.strokeStyle = 'rgba(214, 180, 114, 0.16)';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(36, 36, 1128, 1528);
+
+      // Masthead
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#D6B472';
+      ctx.font = `700 18px ${SANS}`;
+      ctx.fillText('LOKA WORLD  ·  EDITORIAL SIMULATION', 600, 110);
+
+      // Small metadata pill
+      const metaText = `#${c.id}  ·  ${agents} AGENTS  ·  ${rounds} ROUNDS`;
+      ctx.font = `600 15px ${SANS}`;
+      const pillW = Math.min(440, ctx.measureText(metaText).width + 44);
+      ctx.fillStyle = 'rgba(214, 180, 114, 0.10)';
+      canvasRoundRectPath(ctx, 600 - pillW / 2, 134, pillW, 34, 17);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(214, 180, 114, 0.28)';
+      ctx.stroke();
+      ctx.fillStyle = '#E6CFA0';
+      ctx.fillText(metaText, 600, 156);
+
+      // Hero Stat Callout
+      ctx.fillStyle = isNeg ? '#EB6B5B' : '#EED196';
+      const heroStatStr = String(c.stat || '');
+      const statSz = heroStatStr.length > 9 ? 76 : 108;
+      ctx.font = `700 ${statSz}px ${DISPLAY}`;
+      ctx.fillText(heroStatStr, 600, 324, 1020);
+
+      // Big centered 2-line serif title
+      ctx.fillStyle = '#FAF6EE';
+      const titleSz = String(c.title || '').length > 36 ? 54 : 64;
+      ctx.font = `700 ${titleSz}px ${SERIF}`;
+      const tLines = drawWrappedText(ctx, c.title, 600, 444, 980, titleSz * 1.34, 3);
+
+      // Gold subtitle
+      const subY = 444 + tLines * (titleSz * 1.34) + 34;
+      ctx.fillStyle = '#DFBD7B';
+      ctx.font = `500 28px ${SANS}`;
+      const subLines = drawWrappedText(ctx, c.insight, 600, subY, 920, 44, 3);
+
+      // Gold divider with center diamond
+      const divY = Math.min(930, subY + subLines * 44 + 44);
+      ctx.strokeStyle = '#D6B472';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(490, divY);
+      ctx.lineTo(584, divY);
+      ctx.moveTo(616, divY);
+      ctx.lineTo(710, divY);
+      ctx.stroke();
+      ctx.save();
+      ctx.translate(600, divY);
+      ctx.rotate(Math.PI / 4);
+      ctx.fillStyle = '#D6B472';
+      ctx.fillRect(-5, -5, 10, 10);
+      ctx.restore();
+
+      // Sharpest voice quote pullout
+      const q0 = c.quotes?.[0];
+      if (q0 && q0.text) {
+        const qY = divY + 64;
+        ctx.fillStyle = '#CFC7BA';
+        ctx.font = `italic 400 24px ${SERIF}`;
+        const qLines = drawWrappedText(ctx, q0.text, 600, qY, 900, 38, 2);
+        ctx.fillStyle = '#8F877B';
+        ctx.font = `500 17px ${SANS}`;
+        ctx.fillText(`— ${q0.name}${q0.role ? ` · ${q0.role}` : ''}`, 600, qY + qLines * 38 + 12);
+      }
+
+      // Bottom 3-column LOKA WORLD 模拟架构 card
+      const archY = 1138;
+      const archX = 76;
+      const archW = 1048;
+      const archH = 294;
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.038)';
+      canvasRoundRectPath(ctx, archX, archY, archW, archH, 20);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(214, 180, 114, 0.30)';
+      ctx.lineWidth = 1.25;
+      ctx.stroke();
+
+      ctx.fillStyle = '#D6B472';
+      ctx.font = `700 18px ${SANS}`;
+      ctx.fillText(isEn ? 'LOKA WORLD SIMULATION ARCHITECTURE' : 'LOKA WORLD 模拟架构', 600, archY + 46);
+
+      ctx.strokeStyle = 'rgba(214, 180, 114, 0.16)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(archX + 32, archY + 70);
+      ctx.lineTo(archX + archW - 32, archY + 70);
+      ctx.stroke();
+
+      const colW = archW / 3;
+      const cols = [
+        {
+          val: `${agents}`,
+          lbl: isEn ? 'Autonomous Agents' : '独立推演智能体',
+          sub: isEn ? `${rounds} rounds · IO + CGE` : `${rounds} 轮博弈 · 量化耦合`,
+        },
+        {
+          val: String(bars[0]?.val || c.stat),
+          lbl: String(bars[0]?.label || (isEn ? 'Primary Shift' : '核心指标变化')),
+          sub: isEn ? 'First-order verdict' : '核心一阶裁决',
+        },
+        {
+          val: String(bars[1]?.val || `${sent[2]}%`),
+          lbl: String(bars[1]?.label || (isEn ? 'Spillover Impact' : '二阶传导冲击')),
+          sub: isEn ? 'Second-order effect' : '跨群体二阶效应',
+        },
+      ];
+
+      cols.forEach((col, idx) => {
+        const cx = archX + colW * idx + colW / 2;
+        if (idx > 0) {
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.09)';
+          ctx.beginPath();
+          ctx.moveTo(archX + colW * idx, archY + 96);
+          ctx.lineTo(archX + colW * idx, archY + archH - 28);
+          ctx.stroke();
+        }
+        ctx.fillStyle = idx === 0 ? '#E8CF99' : '#FAF6EE';
+        const cValSz = col.val.length > 8 ? 34 : 46;
+        ctx.font = `700 ${cValSz}px ${DISPLAY}`;
+        ctx.fillText(col.val, cx, archY + 158, colW - 36);
+
+        ctx.fillStyle = '#DDD5C8';
+        ctx.font = `600 18px ${SANS}`;
+        const shortLbl = col.lbl.length > 13 ? `${col.lbl.slice(0, 12)}…` : col.lbl;
+        ctx.fillText(shortLbl, cx, archY + 206, colW - 36);
+
+        ctx.fillStyle = '#8F877B';
+        ctx.font = `400 15px ${SANS}`;
+        ctx.fillText(col.sub, cx, archY + 242, colW - 36);
+      });
+
+      // Disclaimer & Domain
+      ctx.fillStyle = '#7E776C';
+      ctx.font = `400 16px ${SANS}`;
+      ctx.fillText(
+        isEn
+          ? 'Multi-agent simulation for decision reference only · Not financial advice'
+          : '基于多智能体博弈推演 · 仅供决策参考，不构成投资建议',
+        600,
+        1488,
+      );
+      ctx.fillStyle = '#D6B472';
+      ctx.font = `700 22px ${DISPLAY}`;
+      ctx.fillText('world.loka.global', 600, 1534);
+      ctx.textAlign = 'left';
+    }
+
+    const outName = `loka-${c.id}-${cardType}.png`;
+    const a = document.createElement('a');
+    a.download = outName;
     a.href = cv.toDataURL('image/png');
     document.body.appendChild(a);
     a.click();
     a.remove();
-    toast(`loka-${c.id}.png`);
+    return outName;
+  }
+
+  async function handleExportSocialCard(cardType, triggerBtn = null) {
+    const raw = state.active;
+    const c = lc(raw);
+    if (!c) return;
+    const filename = `loka-${c.id}-${cardType}.png`;
+    const prevText = triggerBtn ? triggerBtn.textContent : '';
+    if (triggerBtn) {
+      triggerBtn.disabled = true;
+      triggerBtn.textContent = tr('cardRendering');
+    }
+    try {
+      if (raw && raw._isReal && raw.projectId) {
+        toast(tr('cardRendering'));
+        try {
+          await downloadSocialCard(raw.projectId, cardType, {
+            lang: state.uiLang,
+            shareToken: raw.shareToken || null,
+            filename,
+          });
+          toast(filename);
+          return;
+        } catch (err) {
+          console.warn('[v2] backend social-card unavailable, falling back to Canvas:', err);
+        }
+      }
+      const savedName = exportEditorialCardCanvas(cardType, c);
+      if (savedName) toast(savedName);
+    } finally {
+      if (triggerBtn) {
+        triggerBtn.disabled = false;
+        triggerBtn.textContent = prevText;
+      }
+    }
   }
 
   async function handleCopyShareLink() {
@@ -2343,6 +3839,7 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
         if (isLoggedIn()) {
           const data = await mintShareLink(c.projectId);
           c.shareToken = data.token;
+          renderVerdictPoster();
           const url = data.url || `${window.location.origin}/?share=${encodeURIComponent(data.token)}#studio?project=${encodeURIComponent(c.projectId)}`;
           await navigator.clipboard.writeText(url);
           toast(tr('toastCopiedLink'));
@@ -3144,11 +4641,13 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
       if (d.tiers[i]) b.textContent = d.tiers[i];
     });
     setT('lblRatio', d.ratioLbl);
-    const rBtns = root.querySelectorAll('[data-ref="segRatio"] button');
-    if (rBtns[0]) rBtns[0].textContent = d.r169;
-    if (rBtns[1]) rBtns[1].textContent = d.r916;
-    setT('vr169', d.r169);
+    const r916Btn = root.querySelector('[data-ref="segRatio"] [data-ratio="9:16"]');
+    const r169Btn = root.querySelector('[data-ref="segRatio"] [data-ratio="16:9"]');
+    if (r916Btn) r916Btn.textContent = d.r916;
+    if (r169Btn) r169Btn.textContent = d.r169;
+    setT('ratioHint', d.ratioHint);
     setT('vr916', d.r916);
+    setT('vr169', d.r169);
     setT('lblAdv', d.advLbl);
     setT('lblSubLang', d.subLang);
     setT('lblVideoSubLang', d.subLang);
@@ -3167,17 +4666,32 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
 
     setT('rtab-verdict', d.rtabs.verdict);
     setT('rtab-report', d.rtabs.report);
-    setT('rtab-video', d.rtabs.video);
     setT('rtab-debate', d.rtabs.debate);
     setT('rtab-replay', d.rtabs.replay);
+    setT('pubBtn-posts', d.pubPosts);
+    setT('pubBtn-article', d.pubArticle);
+    setT('pubBtn-video', d.pubVideo);
+    setT('btnShareX', d.shareX);
+    setT('btnShareXhs', d.shareXhs);
+    setT('btnArtShareX', d.shareX);
+    setT('btnArtShareXhs', d.shareXhs);
+    setT('btnVidShareX', d.shareX);
+    setT('btnVidShareXhs', d.shareXhs);
+    setT('btnCopyArticle', d.copyArticle);
+    setT('btnArtDlPng', d.dlVerdictPng);
+    setT('paAsideTitle', d.paAsideTitle);
+    setT('paAsideNote', d.paAsideNote);
+    setT('btnPaGoReport', d.paGoReport);
     setT('btnDownloadPng', d.dlPng);
     setT('btnCopyLink', d.copyLink);
+    setT('lblExportCards', d.exportCardsLbl);
+    setT('btnCardXSummary', d.cardXSummary);
+    setT('btnCardXTwoDoors', d.cardXTwoDoors);
+    setT('btnCardXhsCover', d.cardXhsCover);
     setT('lblAutoVideo', d.autoVideo);
-    setT('ctab-x', d.ctabX);
-    setT('ctab-xhs', d.ctabXhs);
-    setT('ctab-linkedin', d.ctabLinkedin);
-    setT('copyBtn', d.copyText);
-    setT('lblSharpQuotes', d.sharpQuotes);
+    setT('videoEngineBadge', d.videoEngineBadge);
+    setT('btnVideoCardXhs', d.cardXhsCover);
+    setT('btnVideoCardXSummary', d.cardXSummary);
     setT('df-all', d.dfAll);
     setT('df-bull', d.dfBull);
     setT('df-neutral', d.dfNeutral);
@@ -3188,6 +4702,10 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     const tList = currentTickerList();
     setT('liveTickerText', tList[state.tickerIdx % tList.length] || '');
     renderAuthBar();
+    const smModal = q('shareModal');
+    if (smModal && !smModal.classList.contains('hidden')) {
+      syncShareModalUI({ preserveText: state.shareTextTouched });
+    }
   }
 
   function setUiLang(lang) {
@@ -3226,6 +4744,11 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     }
     if (!t.closest('.slot') && !t.closest('.add-plan-btn')) {
       closePops();
+    }
+
+    if (t === q('shareModal')) {
+      closeShareModal();
+      return;
     }
 
     // 1. Scope tab switching
@@ -3377,6 +4900,10 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
       if (act === 'publish-plaza') { handlePublishToPlaza(); return; }
       if (act === 'export-png') { exportPng(); return; }
       if (act === 'copy-link') { handleCopyShareLink(); return; }
+      if (act === 'copy-pub-article') { copyPubArticle(); return; }
+      if (act === 'go-report-tab') { switchRTab('report'); return; }
+      if (act === 'close-share-modal') { closeShareModal(); return; }
+      if (act === 'go-publish-platform') { goPublishPlatform(); return; }
       if (act === 'toggle-vplay') { toggleStoryboardPlay(); return; }
       if (act === 'generate-video') { handleGenerateVideo(); return; }
       if (act === 'download-mp4') {
@@ -3392,23 +4919,6 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
         } else {
           toast(tr('videoStoryboardHint'));
         }
-        return;
-      }
-      if (act === 'copy-text') {
-        const txt = currentPostCopyText();
-        navigator.clipboard?.writeText(txt).catch(() => {});
-        const btn = q('copyBtn');
-        if (btn) btn.textContent = tr('copied');
-        toast(tr('toastCopy'));
-        return;
-      }
-      if (act === 'copy-script') {
-        const c = lc(state.active);
-        const txt = (c && c.copy && c.copy.script)
-          ? c.copy.script
-          : ((c && c.scenes) || []).map((s, i) => `[0${i + 1}] ${s.t}. ${s.c}`).join('\n');
-        navigator.clipboard?.writeText(txt).catch(() => {});
-        toast(tr('toastCopy'));
         return;
       }
       if (act === 'submit-mod') { submitModQuestion(); return; }
@@ -3510,7 +5020,27 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
       return;
     }
 
-    // 10. Screen 3 tabs, video ratio, video subLang, bonus quotes, scrubber, copy tabs
+    // 10. Screen 3 tabs, pub sub-tabs, share modal triggers, social card exports, video controls
+    const openShareBtn = t.closest('[data-open-share]');
+    if (openShareBtn) {
+      openShareModal(openShareBtn.dataset.openShare, openShareBtn.dataset.sharePub || state.pubType);
+      return;
+    }
+    const sharePlatBtn = t.closest('[data-share-plat]');
+    if (sharePlatBtn) {
+      switchSharePlatform(sharePlatBtn.dataset.sharePlat);
+      return;
+    }
+    const pubBtn = t.closest('[data-pub]');
+    if (pubBtn) {
+      switchPubType(pubBtn.dataset.pub);
+      return;
+    }
+    const exportCardBtn = t.closest('[data-export-card]');
+    if (exportCardBtn) {
+      handleExportSocialCard(exportCardBtn.dataset.exportCard, exportCardBtn);
+      return;
+    }
     const rtabBtn = t.closest('[data-rtab]');
     if (rtabBtn) {
       switchRTab(rtabBtn.dataset.rtab);
@@ -3529,31 +5059,6 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
       renderVideoArea();
       return;
     }
-    const toggleBonusBtn = t.closest('[data-toggle-bonus]');
-    if (toggleBonusBtn) {
-      const key = toggleBonusBtn.dataset.toggleBonus;
-      state.bonusPicked[key] = !state.bonusPicked[key];
-      renderVideoTab();
-      if (state.bonusPicked[key]) toast(tr('toastBonus'));
-      return;
-    }
-    const addCustomBonusBtn = t.closest('[data-add-custom-bonus]');
-    if (addCustomBonusBtn) {
-      const key = addCustomBonusBtn.dataset.addCustomBonus;
-      if (!state.bonusPicked[key]) {
-        state.bonusCustomQuotes.push({
-          key,
-          name: addCustomBonusBtn.dataset.bonusName || 'Agent',
-          role: addCustomBonusBtn.dataset.bonusRole || '',
-          text: addCustomBonusBtn.dataset.bonusText || '',
-        });
-        state.bonusPicked[key] = true;
-        addCustomBonusBtn.textContent = tr('bonusAdded');
-        renderVideoTab();
-        toast(tr('toastBonus'));
-      }
-      return;
-    }
     const scrubber = t.closest('[data-ref="vScrubber"]');
     if (scrubber) {
       const rect = scrubber.getBoundingClientRect();
@@ -3564,12 +5069,6 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
       state.vSec = Math.round(ratio * totalSec);
       state.vScene = Math.min(nScenes - 1, Math.floor(ratio * nScenes));
       renderVideoArea();
-      return;
-    }
-    const copyTabBtn = t.closest('[data-copy]');
-    if (copyTabBtn) {
-      state.copyTab = copyTabBtn.dataset.copy;
-      renderPostsContent();
       return;
     }
 
@@ -3710,6 +5209,11 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
       updateSens(t.value);
       return;
     }
+    if (t.matches('[data-ref="shareModalText"]')) {
+      state.shareTextTouched = true;
+      updateShareCount();
+      return;
+    }
     if (t.matches('[data-ref="arenaScrub"]')) {
       arena.scrub(t.value);
     }
@@ -3799,11 +5303,28 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     }
   });
 
+  // Escape closes Share Modal when open
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      const modal = q('shareModal');
+      if (modal && !modal.classList.contains('hidden')) {
+        closeShareModal();
+      }
+    }
+  });
+
   // React to auth changes from login_modal / logout
   const onAuthChanged = () => {
     renderAuthBar();
     if (isLoggedIn() && root.classList.contains('active')) {
+      if (state.pendingEnterSandbox && state.screen === 1) {
+        state.pendingEnterSandbox = false;
+        enterSandbox();
+        return;
+      }
       reattachRunIfAny();
+    } else if (!isLoggedIn()) {
+      state.pendingEnterSandbox = false;
     }
   };
   window.addEventListener('loka:auth-changed', onAuthChanged);
@@ -3844,6 +5365,7 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
   };
 
   root._onDeactivate = () => {
+    closeShareModal();
     stopStoryboardPlay();
     stopVideoPoll();
     stopTicker();

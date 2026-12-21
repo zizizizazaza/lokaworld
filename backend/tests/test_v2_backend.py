@@ -866,3 +866,97 @@ def test_video_aspect_and_sub_lang_support(tmp_path):
     assert cleaned["aspect"] == "9:16"
     assert cleaned["sub_lang"] == "bi"
     assert len(cleaned["scenes"]) >= 3
+
+
+def test_editorial_42_video_engine_and_subtitles(tmp_path):
+    _stub_missing_optional_sdks()
+    from app.services.editorial_video_42 import (
+        build_42_html,
+        build_42_spec,
+        build_diorama_backdrops,
+        generate_documentary_piano_bgm,
+        split_short_subtitles,
+    )
+
+    pdir = tmp_path / "proj_v42"
+    _seed_project_files(pdir)
+
+    for aspect in ("9:16", "16:9"):
+        backs = build_diorama_backdrops(aspect)
+        assert set(backs.keys()) == {"s1", "s2", "s3", "s4", "s5", "s6"}
+        spec = build_42_spec(
+            pdir,
+            aspect=aspect,
+            sub_lang="bi",
+            bonus_quotes=[{"name": "Jay", "role": "Courier", "text": "Peak pay dropped 31%."}],
+        )
+        assert len(spec["segments"]) >= 12
+        assert all("—" not in seg["text"] for seg in spec["segments"])
+        timings = {
+            "total_duration": 60.0,
+            "speech_end": 58.0,
+            "segments": [
+                {
+                    "index": i + 1,
+                    "scene": seg["scene"],
+                    "text": seg["text"],
+                    "text_alt": seg.get("text_alt", ""),
+                    "start": i * 4.0,
+                    "end": i * 4.0 + 3.6,
+                    "duration": 3.6,
+                }
+                for i, seg in enumerate(spec["segments"])
+            ],
+        }
+        subs = split_short_subtitles(timings["segments"], sub_lang="bi")
+        assert len(subs) >= len(spec["segments"])
+        html_doc = build_42_html(spec, timings, aspect=aspect, sub_lang="bi", shot_uris=backs)
+        assert "#0E0E0D" in html_doc and "#E4C687" in html_doc
+
+    bgm_wav = tmp_path / "bgm.wav"
+    generate_documentary_piano_bgm(2.0, str(bgm_wav), seed_int=7)
+    assert bgm_wav.exists() and bgm_wav.stat().st_size > 10000
+
+
+def test_social_cards_html_and_endpoint_guards(client):
+    from app.services.social_cards import VALID_CARD_TYPES, build_card_html
+
+    sample_verdict = {
+        "id": "proj_public_1",
+        "agents": 100,
+        "rounds": 6,
+        "zh": {
+            "title": "如果出租车一夜换 Robotaxi，外卖骑手时薪会先崩吗？",
+            "stat": "-31%",
+            "tone": "neg",
+            "insight": "64% 退役司机涌入配送池，拉低骑手时薪 31%。",
+            "bars": [
+                {"label": "外卖骑手时薪", "val": "-31%", "pct": 82, "tone": "neg"},
+                {"label": "车队毛利", "val": "+29%", "pct": 64, "tone": "blue"},
+            ],
+            "sent": [24, 18, 58],
+        },
+        "en": {
+            "title": "If taxis turn into Robotaxis overnight, do couriers break first?",
+            "stat": "-31%",
+            "tone": "neg",
+            "insight": "64% of displaced drivers flood delivery apps within 90 days.",
+            "bars": [
+                {"label": "Courier hourly pay", "val": "-31%", "pct": 82, "tone": "neg"},
+                {"label": "Fleet margin", "val": "+29%", "pct": 64, "tone": "blue"},
+            ],
+            "sent": [24, 18, 58],
+        },
+    }
+    for ct in VALID_CARD_TYPES:
+        for lg in ("zh", "en"):
+            html_doc, w, h = build_card_html(ct, sample_verdict, lang=lg)
+            assert w > 0 and h > 0
+            assert "—" not in html_doc
+            if ct == "xhs_cover":
+                assert "backdrop-filter" not in html_doc
+
+    # Endpoint enforces auth (unauthenticated -> 401) and validates card_type (invalid -> 400)
+    assert client.get("/api/project/proj_public_1/social-card/x_summary.png").status_code == 401
+    tok = "tok_public_1_abcdefghijklmnopqrstuvwxyz"
+    assert client.get(f"/api/project/proj_public_1/social-card/bad_type.png?share={tok}").status_code == 400

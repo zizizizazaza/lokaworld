@@ -491,7 +491,7 @@ async function planV2Workflow({
   seedLabel = '',
   docText = '',
   topicAnalysis = null,
-  videoRatio = '16:9',
+  videoRatio = '9:16',
   subLang = 'bi',
   eagerRun = true,
 }) {
@@ -558,7 +558,7 @@ export async function executeV2Simulation(
     category = 'world',
     slots = null,
     seed = '',
-    videoRatio = '16:9',
+    videoRatio = '9:16',
     subLang = 'bi',
     remixedFrom = null,
   },
@@ -1413,7 +1413,7 @@ export async function getVideoStatus(projectId, shareToken = null) {
  */
 export async function triggerVideoGeneration(
   projectId,
-  { aspect = '16:9', subLang = 'bi', bonusQuotes = [], force = false } = {},
+  { aspect = '9:16', subLang = 'bi', bonusQuotes = [], force = false } = {},
 ) {
   if (!projectId) throw new Error('projectId is required');
   const scriptPayload = {
@@ -1480,6 +1480,66 @@ export async function fetchAuthorizedVideoBlobUrl(projectId, shareToken = null) 
   if (!res.ok) throw new Error(`MP4 fetch ${res.status}`);
   const blob = await res.blob();
   return URL.createObjectURL(blob);
+}
+
+/**
+ * Download one of Ellie's 3 editorial social cards rendered by the backend
+ * Playwright renderer:
+ *   GET /api/project/<id>/social-card/<cardType>.png?lang=<lang>&download=1
+ * Throws on non-OK (e.g. 503 if server renderer unavailable) so the caller can
+ * seamlessly fall back to client-side Canvas rendering.
+ */
+export async function downloadSocialCard(
+  projectId,
+  cardType,
+  { lang = 'zh', shareToken = null, filename = '' } = {},
+) {
+  const VALID_CARDS = new Set(['x_summary', 'x_twodoors', 'xhs_cover']);
+  if (!projectId) throw new Error('projectId is required');
+  if (!VALID_CARDS.has(cardType)) throw new Error(`Unsupported cardType: ${cardType}`);
+
+  const cleanLang = lang === 'en' ? 'en' : 'zh';
+  const rawPath = `/api/project/${encodeURIComponent(projectId)}/social-card/${encodeURIComponent(cardType)}.png?lang=${encodeURIComponent(cleanLang)}&download=1`;
+  const tok = (shareToken || '').trim() || getShareToken();
+  const useShare = Boolean(tok) && (Boolean(shareToken) || isShareMode() || !isLoggedIn());
+  const url = useShare
+    ? resolveApiUrl(appendShareParam(rawPath, tok))
+    : (isLoggedIn() ? rawPath : resolveApiUrl(rawPath));
+
+  const res = (useShare || !isLoggedIn())
+    ? await fetch(url, { headers: { Accept: 'image/png,image/*;q=0.8' } })
+    : await authFetch(url, { headers: { Accept: 'image/png,image/*;q=0.8' } });
+
+  if (!res.ok) {
+    const err = new Error(`Social card download failed (${res.status})`);
+    err.status = res.status;
+    throw err;
+  }
+
+  const ct = (res.headers.get('content-type') || '').toLowerCase();
+  if (ct && !ct.includes('image/')) {
+    const err = new Error(`Unexpected social card response type: ${ct}`);
+    err.status = 502;
+    throw err;
+  }
+
+  const blob = await res.blob();
+  if (!blob || blob.size === 0) {
+    const err = new Error('Empty social card PNG');
+    err.status = 502;
+    throw err;
+  }
+
+  const outName = filename || `loka-${String(projectId).replace(/^proj_/i, '').slice(0, 8)}-${cardType}.png`;
+  const objUrl = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = objUrl;
+  a.download = outName;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(objUrl), 5000);
+  return outName;
 }
 
 /**
