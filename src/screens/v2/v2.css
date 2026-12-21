@@ -1078,7 +1078,13 @@
   gap: 22px;
   border-bottom: 1px solid var(--line);
   overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
   padding-bottom: 0;
+}
+
+.loka-v2-root .tabs-underline::-webkit-scrollbar {
+  display: none;
 }
 
 .loka-v2-root .u-tab {
@@ -1106,7 +1112,7 @@
   position: absolute;
   left: 0;
   right: 0;
-  bottom: -1px;
+  bottom: 0;
   height: 2px;
   background: var(--ink);
   border-radius: 2px;
@@ -1761,6 +1767,12 @@
   display: flex;
   gap: 24px;
   overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+
+.loka-v2-root .r-tabs::-webkit-scrollbar {
+  display: none;
 }
 
 .loka-v2-root .r-grid {
@@ -3215,6 +3227,12 @@
   border-bottom: 1px solid var(--line);
   margin-bottom: 8px;
   overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+
+.loka-v2-root .debate-filter-bar::-webkit-scrollbar {
+  display: none;
 }
 
 .loka-v2-root .df-tab {
@@ -3241,7 +3259,7 @@
   position: absolute;
   left: 0;
   right: 0;
-  bottom: -1px;
+  bottom: 0;
   height: 2px;
   background: var(--ink);
 }
@@ -3500,6 +3518,8 @@
   grid-template-columns: 196px minmax(0, 1fr);
   gap: 32px;
   align-items: start;
+  height: auto;
+  min-height: 0;
 }
 
 .loka-v2-root .report-toc {
@@ -3565,6 +3585,8 @@
   border: 1px solid var(--line);
   border-radius: 18px;
   padding: 34px 38px;
+  max-height: none;
+  overflow: visible;
 }
 
 .loka-v2-root .rp-eyebrow {
@@ -4366,8 +4388,27 @@
 .loka-v2-root .feed-list {
   flex: 1;
   overflow-y: auto;
-  max-height: 332px;
+  max-height: 368px;
   padding: 6px 0;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(20, 20, 19, 0.16) transparent;
+}
+
+.loka-v2-root .feed-list::-webkit-scrollbar {
+  width: 5px;
+}
+
+.loka-v2-root .feed-list::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.loka-v2-root .feed-list::-webkit-scrollbar-thumb {
+  background: rgba(20, 20, 19, 0.16);
+  border-radius: 999px;
+}
+
+.loka-v2-root .feed-list::-webkit-scrollbar-thumb:hover {
+  background: rgba(20, 20, 19, 0.3);
 }
 
 .loka-v2-root .feed-item {
