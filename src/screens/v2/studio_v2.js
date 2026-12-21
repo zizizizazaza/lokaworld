@@ -2327,7 +2327,7 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     }
 
     const vpSub = q('vpSub');
-    if (vpSub) vpSub.textContent = c.insight || '';
+    if (vpSub) vpSub.textContent = stripMdHeadingPrefix(c.insight || '');
 
     const vpSpark = q('vpSpark');
     if (vpSpark) vpSpark.innerHTML = renderVerdictSparkSvg(c);
@@ -2440,9 +2440,40 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     }
   }
 
+  function stripMdHeadingPrefix(txt) {
+    return String(txt || '')
+      .replace(/^#{1,6}\s*(?:\d+\.?\s*)?(?:Conclusion|Executive Summary|Summary|结论|核心结论)\s*[:：-]?\s*/i, '')
+      .replace(/^#{1,6}\s+/gm, '')
+      .trim();
+  }
+
+  function isLegacyDummyReport6(r6) {
+    if (!r6 || typeof r6 !== 'object') return true;
+    if (r6.is_legacy_fallback) return true;
+    const s1 = String(r6.sec1_summary?.lead || '').trim();
+    const s2 = String(r6.sec2_metrics?.lead || '').trim();
+    const s3 = String(r6.sec3_causal?.lead || '').trim();
+    const hasRepeatedStub = Boolean(s1 && s1 === s2 && s1 === s3);
+    const rows = Array.isArray(r6.sec4_matrix?.rows) ? r6.sec4_matrix.rows : [];
+    const hasGenericMatrix = rows.some(r => /Core Decision Makers|Affected Cohorts/i.test(String(r?.name || '')));
+    const method = String(r6.sec6_resolution?.method || '');
+    return Boolean(hasRepeatedStub && (hasGenericMatrix || method === 'Multi-agent simulation artifacts'));
+  }
+
+  function htmlToPlainExcerpt(htmlStr, maxLen = 420) {
+    const tmp = document.createElement('div');
+    tmp.innerHTML = String(htmlStr || '');
+    const txt = (tmp.textContent || tmp.innerText || '').replace(/\s+/g, ' ').trim();
+    if (!maxLen || txt.length <= maxLen) return txt;
+    let cut = txt.slice(0, maxLen);
+    const sp = cut.lastIndexOf(' ');
+    if (sp > maxLen * 0.6) cut = cut.slice(0, sp);
+    return `${cut.replace(/[ ,;:\-]+$/, '')}…`;
+  }
+
   /* ---- Sub-view 2: Publishable Editorial Article ---- */
   function ensureSentenceEnd(txt, isEn) {
-    const s = String(txt || '').trim();
+    const s = stripMdHeadingPrefix(txt);
     if (!s) return '';
     if (/[.!?。！？…]$/.test(s)) return s;
     return isEn ? `${s}.` : `${s}。`;
@@ -2459,6 +2490,26 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     const bars = Array.isArray(c.bars) ? c.bars : [];
     const replayList = Array.isArray(c.replay) ? c.replay : [];
     const shareUrl = getLiveShareUrl(src);
+    const cleanInsight = ensureSentenceEnd(c.insight, isEn);
+
+    // If this is a legacy full-markdown project whose report6 is a generic fallback stub,
+    // extract clean, non-repeating chapters directly from the real report sections!
+    const hasRealLegacySections = Boolean(
+      c._isReal && isLegacyDummyReport6(r6) && c.rawReport && Array.isArray(c.rawReport.sections) && c.rawReport.sections.length >= 2,
+    );
+    if (hasRealLegacySections) {
+      const realSecs = c.rawReport.sections.slice(0, 4).map((s, idx) => ({
+        h: `${idx + 1}. ${stripMdHeadingPrefix(s.title || `Section ${idx + 1}`)}`,
+        b: htmlToPlainExcerpt(s.body, 520),
+        bullets: [],
+      })).filter(s => s.b);
+      const lead = cleanInsight || (realSecs[0] ? realSecs[0].b : c.title);
+      const hook = isEn
+        ? `Read the full interactive breakdown in the "Full Report" tab or remix this simulation: ${shareUrl}`
+        : `切换到「完整报告」可查看全部原始章节与对比表，或改参数重跑推演：${shareUrl}`;
+      const plain = [c.title, '', lead, '', ...realSecs.flatMap(s => [s.h, s.b, '']), hook].join('\n');
+      return { c, isEn, lead, secs: realSecs, hook, plain };
+    }
 
     const sec1Body = ensureSentenceEnd(r6?.sec1_summary?.lead || rep[1]?.b || c.insight || '', isEn);
     const sec2Lead = ensureSentenceEnd(r6?.sec3_causal?.lead || rep[2]?.b || '', isEn);
@@ -2485,7 +2536,7 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     const debVoice = (c.debates && c.debates[2]) || (c.debates && c.debates[0]) || null;
     const debName = debVoice ? localizeAgentName(debVoice.n, isEn) : '';
     const debRole = debVoice ? localizeAgentRole(debVoice.role, isEn) : '';
-    const debQuoteText = debVoice ? String(debVoice.text || '').trim() : '';
+    const debQuoteText = debVoice ? stripMdHeadingPrefix(String(debVoice.text || '').trim()) : '';
 
     const topWinner = bars.find(b => b.tone === 'blue' || String(b.val || '').startsWith('+'));
     const topLoser = bars.find(b => b.tone === 'neg' || String(b.val || '').startsWith('-'));
@@ -2497,7 +2548,6 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
           ? `重点盯紧「${topWinner.label}」（${topWinner.val}）与「${topLoser.label}」（${topLoser.val}）的剪刀差，在拐点轮次到来前提前留足安全垫。`
           : '在二阶拐点全面传导前，优先加固现金流缓冲并设定明确的切换阈值。');
 
-    const cleanInsight = ensureSentenceEnd(c.insight, isEn);
     const lead = isEn
       ? `${cleanInsight} Using Loka World's multi-agent sandbox (${agents} agents · ${rounds} rounds), here is what breaks first — and what to do instead.`
       : `${cleanInsight} 我们用 Loka World 多智能体沙盒（${agents} 位智能体 · ${rounds} 轮博弈）推演了真实传导路径，以下是核心结论。`;
@@ -4084,7 +4134,7 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     grid.innerHTML = (c.quotes || []).map((quo, i) => `
       <article class="q-card">
         <div class="q-author"><strong>${esc(quo.name)}</strong>${esc(quo.role)}</div>
-        <p class="q-text">${esc(quo.text)}</p>
+        <p class="q-text">${esc(stripMdHeadingPrefix(quo.text))}</p>
         <button type="button" class="q-ask-btn" data-toggle-fu="${i}">${esc(tr('askBtn'))}</button>
         <div class="fu-area hidden" data-ref="fu-${i}">
           <div class="fu-chips">
@@ -4197,7 +4247,7 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
         stance,
         color: AV_COLORS[idx % AV_COLORS.length],
         ref: resolvedRef,
-        text: d.text,
+        text: stripMdHeadingPrefix(String(d.text || '').replace(/^[“"]|[”"]$/g, '')),
         likes: baseLikes,
       });
     });
@@ -4217,7 +4267,7 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
           stance: quo.stance || (idx === 0 ? 'bear' : (idx === 1 ? 'bull' : 'neutral')),
           color: AV_COLORS[(idx + 3) % AV_COLORS.length],
           ref: base.length ? { name: base[base.length - 1].name, text: base[base.length - 1].text.slice(0, 32) + '…' } : null,
-          text: String(quo.text || '').replace(/^[“"]|[”"]$/g, ''),
+          text: stripMdHeadingPrefix(String(quo.text || '').replace(/^[“"]|[”"]$/g, '')),
           likes: baseLikes,
         });
       }
@@ -4273,7 +4323,8 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     if (!side) return;
     const pivot = (c.replay && c.replay[3]) || (c.replay && c.replay[c.replay.length - 1]) || { r: 'R4', d: c.insight };
     const cmp = c.compare || { left: c.stat, right: '' };
-    side.innerHTML = `
+      const cleanInsight = stripMdHeadingPrefix(c.insight);
+      side.innerHTML = `
       <div>
         <h4 class="side-title">${esc(tr('sentTitle'))}</h4>
         <div class="sent-stats" style="margin-top:12px;">
@@ -4289,8 +4340,8 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
       </div>
       <div class="clash-list">
         <h4 class="side-title">${esc(tr('clashTitle'))}</h4>
-        <div class="clash-item"><strong class="clash-head">${esc(cmp.left)} vs ${esc(cmp.right)}</strong><p class="clash-body">${esc(c.insight)}</p></div>
-        <div class="clash-item"><strong class="clash-head">${esc(tr('pivotLbl'))} · ${esc(pivot.r)}</strong><p class="clash-body">${esc(pivot.d)}</p></div>
+        <div class="clash-item"><strong class="clash-head">${esc(cmp.left)} vs ${esc(cmp.right)}</strong><p class="clash-body">${esc(cleanInsight)}</p></div>
+        <div class="clash-item"><strong class="clash-head">${esc(tr('pivotLbl'))} · ${esc(pivot.r)}</strong><p class="clash-body">${esc(stripMdHeadingPrefix(pivot.d))}</p></div>
       </div>
       <div class="mod-ask">
         <h4 class="side-title">${esc(tr('modAskTitle'))}</h4>
@@ -4519,10 +4570,10 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     const [sb, , sr] = Array.isArray(c.sent) && c.sent.length === 3 ? c.sent : [40, 24, 36];
     const ss = tr('sensScale');
 
-    // Legacy fallback ONLY if real project has rawMarkdown/rawReport AND lacks report6 completely
+    // Use full original markdown report for legacy projects that only have a generic fallback report6
     const r6 = c.report6 && typeof c.report6 === 'object' ? c.report6 : null;
     const isLegacyRawOnly = Boolean(
-      c._isReal && !r6 && ((c.rawReport && Array.isArray(c.rawReport.sections) && c.rawReport.sections.length) || c.rawMarkdown),
+      c._isReal && isLegacyDummyReport6(r6) && ((c.rawReport && Array.isArray(c.rawReport.sections) && c.rawReport.sections.length) || c.rawMarkdown),
     );
     if (isLegacyRawOnly) {
       const sections = (c.rawReport && Array.isArray(c.rawReport.sections) && c.rawReport.sections.length)
@@ -4533,7 +4584,7 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
         { id: 'rp-summary', label: state.uiLang === 'en' ? '00 Executive Verdict' : '00 核心裁决摘要' },
         ...sections.map((s, idx) => ({
           id: `rp-real-${idx}`,
-          label: `${String(s.num || idx + 1).padStart(2, '0')} ${s.title}`,
+          label: `${String(s.num || idx + 1).padStart(2, '0')} ${stripMdHeadingPrefix(s.title)}`,
         })),
         { id: 'rp-sens', label: state.uiLang === 'en' ? 'Sensitivity Test' : '敏感性测试' },
       ];
@@ -4549,7 +4600,7 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
         </div>
         <section class="rp-sec" data-rp-sec="rp-summary">
           <h3><small>00</small> ${esc(state.uiLang === 'en' ? 'Executive Verdict' : '核心裁决摘要')}</h3>
-          <p class="rp-lead">${esc(c.insight)}</p>
+          <p class="rp-lead">${esc(stripMdHeadingPrefix(c.insight))}</p>
           <div class="rp-kpis">
             <div><div class="rp-kpi-lbl">${esc(tr('kpiVerdict'))}</div><div class="rp-kpi-val ${esc(c.tone || 'blue')} num">${esc(c.stat)}</div></div>
             <div><div class="rp-kpi-lbl">${esc(tr('kpiPivot'))}</div><div class="rp-kpi-val blue num">${esc(r4.r)} · ${esc(r4.v)}</div></div>
@@ -4558,8 +4609,8 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
         </section>
         ${sections.map((s, idx) => `
           <section class="rp-sec" data-rp-sec="rp-real-${idx}">
-            <h3><small>${esc(String(s.num || idx + 1).padStart(2, '0'))}</small> ${esc(s.title)}</h3>
-            <div class="rp-markdown-body">${s.body || ''}</div>
+            <h3><small>${esc(String(s.num || idx + 1).padStart(2, '0'))}</small> ${esc(stripMdHeadingPrefix(s.title))}</h3>
+            <div class="rp-markdown-body">${/<[a-z][\s\S]*>/i.test(String(s.body || '')) ? s.body : markdownToHtml(String(s.body || ''))}</div>
           </section>
         `).join('')}
         <section class="rp-sec" data-rp-sec="rp-sens">
@@ -4774,7 +4825,7 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     if (!c) return;
     const sh = tr('secH');
     const r6 = c.report6 || null;
-    const md = (c._isReal && !r6 && c.rawMarkdown) ? c.rawMarkdown : [
+    const md = (c._isReal && isLegacyDummyReport6(r6) && c.rawMarkdown) ? c.rawMarkdown : [
       `# ${c.title}`,
       `> ID: #${c.id} | ${c.agents} Agents · ${c.rounds} Rounds | ${tr('duePrefix')}: ${c.due}`,
       `> ${tr('resSeed')}: ${c.seed}`,

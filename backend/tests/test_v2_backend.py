@@ -1040,3 +1040,31 @@ def test_en_agent_localization_and_word_boundary_clip():
         assert not re.search(r"[\u4e00-\u9fff]", p["role_en"]), p["role_en"]
 
 
+def test_clean_text_strips_markdown_headings_and_marks_legacy_fallback():
+    from app.services.verdict_extractor import _clean_text, _legacy_report6_and_langs
+
+    assert _clean_text("## 1. Conclusion\nThe choice trades monthly cost against risk.", 120) == (
+        "1. Conclusion The choice trades monthly cost against risk."
+    )
+    assert not _clean_text("### 2. Overview  Hello", 80).startswith("#")
+
+    r6, _zh, _en = _legacy_report6_and_langs(
+        title="Legacy decision",
+        stat="-$3,312",
+        neg=True,
+        sub="The choice trades monthly cost against risk.",
+        bars=[{"label": "AI all", "val": "+80%", "pct": 80, "neg": False}],
+        inst=[],
+        cohorts=[],
+        quotes=[],
+        debate=[],
+        replay={"rounds": []},
+        scenes=[],
+        copy={},
+        requirement="Should I buy AI code review?",
+        workflow_dag={},
+    )
+    assert r6["is_legacy_fallback"] is True
+
+
+

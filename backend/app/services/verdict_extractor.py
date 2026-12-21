@@ -176,6 +176,7 @@ def _clean_text(text: str, max_len: int = 0) -> str:
     s = _MD_LINK_RE.sub(r"\1", s)
     s = _URL_RE.sub("", s)
     s = re.sub(r"^\s*>\s*(?:\[(?:SIM|WEB)\]\s*)?", "", s, flags=re.M | re.I)
+    s = re.sub(r"^\s*#{1,6}\s+", "", s, flags=re.M)
     s = re.sub(r"[`*_~]+", "", s)
     s = re.sub(r"\s+", " ", s).strip()
     if max_len > 0 and len(s) > max_len:
@@ -1406,6 +1407,7 @@ def _legacy_report6_and_langs(
         for pct in (0, 25, 50, 75, 100)
     ]
     report6 = {
+        "is_legacy_fallback": True,
         "sec1_summary": {
             "lead": sub,
             "assumptions": {
