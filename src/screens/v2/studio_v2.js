@@ -705,9 +705,30 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
   // Scoped ref helper
   const q = (ref) => root.querySelector(`[data-ref="${ref}"]`);
 
+  const LANG_STORAGE_KEY = 'loka_ui_lang';
+  const GEO_CACHE_KEY = 'loka_geo_lang';
+  const getSavedManualLang = () => {
+    try {
+      const v = localStorage.getItem(LANG_STORAGE_KEY);
+      return (v === 'zh' || v === 'en') ? v : null;
+    } catch {
+      return null;
+    }
+  };
+  const getCachedGeoLang = () => {
+    try {
+      const v = sessionStorage.getItem(GEO_CACHE_KEY);
+      return (v === 'zh' || v === 'en') ? v : null;
+    } catch {
+      return null;
+    }
+  };
+  const initialLang = getSavedManualLang() || getCachedGeoLang() || 'zh';
+
   // Internal state
   const state = {
-    uiLang: 'zh',
+    uiLang: initialLang,
+    geoLangChecked: Boolean(getSavedManualLang()),
     screen: 1,
     scope: 'personal',
     topicBatchIdx: 0,
@@ -4897,8 +4918,12 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     }
   }
 
-  function setUiLang(lang) {
+  function setUiLang(lang, { persist = true } = {}) {
     if (lang !== 'zh' && lang !== 'en') return;
+    if (persist) {
+      try { localStorage.setItem(LANG_STORAGE_KEY, lang); } catch {}
+      state.geoLangChecked = true;
+    }
     const prev = state.uiLang;
     const prevCase = localizeCase(state.active, prev);
     state.uiLang = lang;
@@ -4920,6 +4945,29 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     if (state.screen === 3) {
       renderResult();
       if (state.rTab === 'replay') arena.loadCase(state.active, { autoStartLoop: true });
+    }
+  }
+
+  async function detectGeoLangIfNeeded() {
+    if (state.geoLangChecked || getSavedManualLang()) {
+      state.geoLangChecked = true;
+      return;
+    }
+    state.geoLangChecked = true;
+    try {
+      const res = await fetch('/api/geo', { cache: 'no-store' });
+      if (!res.ok) return;
+      const data = await res.json();
+      const geoLang = (data && (data.lang === 'zh' || data.lang === 'en')) ? data.lang : null;
+      if (!geoLang) return;
+      try { sessionStorage.setItem(GEO_CACHE_KEY, geoLang); } catch {}
+      // Re-check manual override in case the user toggled while /api/geo was in flight
+      if (getSavedManualLang()) return;
+      if (geoLang !== state.uiLang) {
+        setUiLang(geoLang, { persist: false });
+      }
+    } catch {
+      // Local dev or offline: keep default cleanly
     }
   }
 
@@ -5577,11 +5625,14 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
   root._goHome = () => goScreen(1);
 
   // Initial static render with clean Personal scope default
+  q('langZh')?.classList.toggle('active', state.uiLang === 'zh');
+  q('langEn')?.classList.toggle('active', state.uiLang === 'en');
   setScope('personal');
   applyStaticI18n();
   syncSlots(false);
   renderCatTabs();
   renderPlaza();
+  detectGeoLangIfNeeded();
 
   return root;
 }
