@@ -131,19 +131,197 @@
 
     /* ================= SCREEN 1 ================= */
     .hero {
-      max-width: 880px;
+      max-width: 1020px;
       margin: 0 auto;
-      padding: 34px 28px 26px;
+      padding: 20px 28px 14px;
       text-align: center;
     }
     .hero-title {
-      margin: 0 0 28px;
+      margin: 0 0 14px;
       font-family: var(--font-display);
-      font-size: clamp(44px, 5vw, 56px);
+      font-size: clamp(42px, 4.8vw, 52px);
       font-weight: 700;
       line-height: 1.02;
       letter-spacing: -0.035em;
       color: var(--ink);
+    }
+    .scope-tabs {
+      display: inline-flex;
+      align-items: center;
+      gap: 24px;
+      margin-bottom: 16px;
+      border-bottom: 1px solid var(--line);
+    }
+    .scope-btn {
+      font-size: 13.5px;
+      font-weight: 500;
+      color: var(--ink-3);
+      padding: 4px 2px 9px;
+      position: relative;
+      transition: color 0.14s ease;
+    }
+    .scope-btn:hover { color: var(--ink-2); }
+    .scope-btn.active {
+      color: var(--ink);
+      font-weight: 600;
+    }
+    .scope-btn.active::after {
+      content: '';
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: -1px;
+      height: 2px;
+      background: var(--ink);
+    }
+
+    /* Minimal One-Line Topic Recommendations */
+    .topic-recs {
+      max-width: 1020px;
+      margin: 14px auto 0;
+      text-align: left;
+      animation: rise 0.2s var(--ease);
+    }
+    .topic-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 8px;
+    }
+    .topic-label {
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--ink-3);
+      letter-spacing: 0.01em;
+    }
+    .topic-refresh {
+      font-size: 12px;
+      color: var(--ink-2);
+      font-weight: 500;
+      padding: 2px 6px;
+      border-radius: 6px;
+      transition: color 0.14s ease, background 0.14s ease;
+    }
+    .topic-refresh:hover {
+      color: var(--blue-ink);
+      background: var(--blue-soft);
+    }
+    .topic-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 10px;
+    }
+    .topic-card {
+      text-align: left;
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 12px 14px;
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 10px;
+      transition: border-color 0.15s ease, transform 0.16s var(--ease);
+    }
+    .topic-card:hover {
+      border-color: var(--blue);
+      transform: translateY(-1px);
+    }
+    .topic-q {
+      font-size: 13px;
+      font-weight: 500;
+      line-height: 1.45;
+      color: var(--ink);
+    }
+    .topic-arrow {
+      font-size: 12.5px;
+      color: var(--ink-3);
+      flex-shrink: 0;
+      line-height: 1.45;
+      transition: color 0.15s ease, transform 0.15s ease;
+    }
+    .topic-card:hover .topic-arrow {
+      color: var(--blue-ink);
+      transform: translate(1px, -1px);
+    }
+
+    /* Posts Tab: X Thread formatting */
+    .thread-list {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .thread-item {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      padding: 14px 16px;
+    }
+    .thread-meta {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11.5px;
+      color: var(--ink-3);
+      margin-bottom: 6px;
+    }
+    .thread-meta strong { color: var(--ink); font-weight: 600; }
+    .thread-text {
+      margin: 0;
+      font-size: 13.5px;
+      line-height: 1.62;
+      color: var(--ink);
+      white-space: pre-wrap;
+    }
+    .xhs-card {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      padding: 18px 20px;
+      margin: 0;
+      white-space: pre-wrap;
+      font-family: inherit;
+      font-size: 13.5px;
+      line-height: 1.72;
+      color: var(--ink);
+    }
+
+    /* Standalone Video Tab */
+    .video-tab-layout {
+      display: grid;
+      grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+      gap: 28px;
+      align-items: start;
+    }
+    .bonus-list {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      margin-top: 10px;
+    }
+    .bonus-card {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      transition: border-color 0.14s ease;
+    }
+    .bonus-card.picked { border-color: var(--blue); }
+    .bonus-text {
+      font-size: 13px;
+      line-height: 1.5;
+      color: var(--ink);
+    }
+    .bonus-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11.5px;
+      color: var(--ink-3);
     }
     .hero-title .accent {
       color: var(--orange);
@@ -167,7 +345,7 @@
       background: var(--surface);
       border: 1px solid var(--line);
       border-radius: 18px;
-      padding: 28px 30px 20px;
+      padding: 22px 28px 16px;
       text-align: left;
       transition: border-color 0.18s ease, box-shadow 0.22s ease;
     }
@@ -187,22 +365,73 @@
 
     .madlibs {
       font-size: 18.5px;
-      line-height: 2.05;
+      line-height: 1.9;
       font-weight: 500;
       letter-spacing: -0.015em;
       color: var(--ink);
     }
     .madlibs-line {
-      display: block;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      gap: 4px 6px;
     }
     .madlibs-line + .madlibs-line {
-      margin-top: 4px;
+      margin-top: 6px;
+    }
+    .ml-txt {
+      line-height: 1.5;
+    }
+    .ml-vs {
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--orange);
+      letter-spacing: 0.05em;
+      padding: 0 6px;
+      text-transform: uppercase;
+      line-height: 1.2;
     }
     .nowrap { white-space: nowrap; }
 
     .slot {
       position: relative;
-      display: inline;
+      display: inline-block;
+      max-width: 100%;
+    }
+    .extra-plans-wrap {
+      display: contents;
+    }
+    .plan-del-btn {
+      font-size: 14px;
+      line-height: 1;
+      color: var(--ink-3);
+      padding: 2px 3px;
+      margin-left: -2px;
+      margin-right: 2px;
+      border-radius: 4px;
+      transition: color 0.14s ease, background 0.14s ease;
+    }
+    .plan-del-btn:hover {
+      color: var(--ink);
+      background: rgba(20, 20, 19, 0.06);
+    }
+    .add-plan-btn {
+      display: inline-flex;
+      align-items: center;
+      font-size: 12.5px;
+      font-weight: 500;
+      color: var(--ink-2);
+      border: 1px dashed var(--line-strong);
+      border-radius: 999px;
+      padding: 2px 10px;
+      margin: 0 4px;
+      line-height: 1.5;
+      transition: color 0.14s ease, border-color 0.14s ease, background 0.14s ease;
+    }
+    .add-plan-btn:hover {
+      color: var(--blue-ink);
+      border-color: var(--blue);
+      background: var(--blue-soft);
     }
     .slot-input {
       display: inline-block;
@@ -246,10 +475,10 @@
 
     .popover {
       position: absolute;
-      top: calc(100% + 10px);
+      top: calc(100% + 8px);
       left: 0;
-      min-width: 250px;
-      max-width: 340px;
+      min-width: 260px;
+      max-width: 360px;
       background: var(--surface);
       border: 1px solid var(--line);
       border-radius: 12px;
@@ -259,6 +488,14 @@
       display: flex;
       flex-direction: column;
       gap: 2px;
+    }
+    .pop-tip {
+      font-size: 11px;
+      font-weight: 500;
+      color: var(--ink-3);
+      padding: 4px 10px 6px;
+      border-bottom: 1px solid var(--line);
+      margin-bottom: 3px;
     }
     .pop-opt {
       text-align: left;
@@ -313,8 +550,103 @@
       border-bottom-color: rgba(37, 99, 235, 0.4);
     }
 
+    /* Organization Project Context Upload Strip (clean, no nested boxes) */
+    .org-ctx {
+      margin-top: 15px;
+      padding-top: 12px;
+      border-top: 1px dashed var(--line-strong);
+      transition: background 0.15s ease, border-color 0.15s ease;
+      border-radius: 10px;
+    }
+    .org-ctx.dragover {
+      background: var(--blue-soft);
+      border-color: var(--blue);
+      padding: 12px;
+      margin-top: 12px;
+    }
+    .org-ctx-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .org-ctx-title {
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--ink-2);
+    }
+    .org-ctx-actions {
+      display: inline-flex;
+      align-items: center;
+      gap: 14px;
+      flex-wrap: wrap;
+    }
+    .ctx-btn {
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--ink-2);
+      padding: 2px 4px;
+      border-radius: 6px;
+      transition: color 0.14s ease, background 0.14s ease;
+    }
+    .ctx-btn:hover {
+      color: var(--blue-ink);
+      background: var(--blue-soft);
+    }
+    .ctx-btn.accent {
+      color: var(--blue-ink);
+    }
+    .org-ctx-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 9px;
+    }
+    .org-ctx-chips:empty { display: none; }
+    .ctx-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      max-width: 100%;
+      font-size: 12px;
+      color: var(--ink);
+      background: #fafaf9;
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      padding: 4px 10px 4px 9px;
+    }
+    .ctx-chip-txt {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      max-width: 360px;
+    }
+    .ctx-chip-meta {
+      color: var(--ink-3);
+      font-size: 11px;
+      white-space: nowrap;
+    }
+    .ctx-chip-x {
+      color: var(--ink-3);
+      font-size: 14px;
+      line-height: 1;
+      padding: 0 2px;
+    }
+    .ctx-chip-x:hover { color: var(--ink); }
+    .org-ctx-note-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-top: 10px;
+    }
+    .seed-hint-muted {
+      font-size: 12px;
+      color: var(--ink-3);
+    }
+
     .composer-foot {
-      margin-top: 22px;
+      margin-top: 14px;
       display: flex;
       align-items: center;
       justify-content: space-between;
@@ -2061,33 +2393,65 @@
         </span>
       </h1>
 
+      <div class="scope-tabs" id="scopeTabs" role="tablist" aria-label="Simulation Scope">
+        <button class="scope-btn active" data-scope="personal" id="scope-personal" onclick="setScope('personal')">个人</button>
+        <button class="scope-btn" data-scope="org" id="scope-org" onclick="setScope('org')">项目</button>
+        <button class="scope-btn" data-scope="world" id="scope-world" onclick="setScope('world')">世界</button>
+      </div>
+
       <div class="composer" id="composer">
         <div class="madlibs">
-          <div class="madlibs-line">
-            <span id="ml-if">如果</span>
-            <span class="slot" data-slot="event">
+          <div class="madlibs-line" id="mlLine1">
+            <span class="ml-txt" id="ml-if">如果</span>
+            <span class="slot" id="slot-event" data-slot="event">
               <input class="slot-input" id="in-event" type="text" placeholder="发生什么事件" oninput="onSlotChange('event', this.value)" onfocus="openPop('event')" />
               <div class="popover hidden" id="pop-event"></div>
             </span>
-            <span id="ml-comma">，</span>
+            <span class="ml-txt" id="ml-comma">，</span>
           </div>
-          <div class="madlibs-line">
-            <span id="ml-predict">预测</span>
-            <span class="slot" data-slot="target">
+          <div class="madlibs-line" id="mlLine2">
+            <span class="ml-txt" id="ml-predict">预测</span>
+            <span class="slot" id="slot-target" data-slot="target">
               <input class="slot-input" id="in-target" type="text" placeholder="具体对象或标的" oninput="onSlotChange('target', this.value)" onfocus="openPop('target')" />
               <div class="popover hidden" id="pop-target"></div>
             </span>
-            <span id="ml-of">的</span>
-            <span class="slot" data-slot="metric">
+            <span class="ml-vs hidden" id="ml-vs">VS</span>
+            <span class="ml-txt" id="ml-of">的</span>
+            <span class="slot" id="slot-metric" data-slot="metric">
               <input class="slot-input" id="in-metric" type="text" placeholder="核心指标" oninput="onSlotChange('metric', this.value)" onfocus="openPop('metric')" />
               <div class="popover hidden" id="pop-metric"></div>
             </span>
-            <span id="ml-in">在</span>
-            <span class="slot" data-slot="horizon">
+            <span class="ml-txt" id="ml-in">在</span>
+            <span class="slot" id="slot-horizon" data-slot="horizon">
               <input class="slot-input" id="in-horizon" type="text" placeholder="多久" oninput="onSlotChange('horizon', this.value)" onfocus="openPop('horizon')" />
               <div class="popover hidden" id="pop-horizon"></div>
             </span>
-            <span class="nowrap" id="ml-end">后会怎样？</span>
+            <span class="ml-txt nowrap" id="ml-end">后会怎样？</span>
+            <span class="ml-txt hidden" id="ml-pathB-lbl">方案 B</span>
+            <span class="slot hidden" id="slot-pathB" data-slot="pathB">
+              <input class="slot-input" id="in-pathB" type="text" placeholder="另一条方案" oninput="onSlotChange('pathB', this.value)" onfocus="openPop('pathB')" />
+              <div class="popover hidden" id="pop-pathB"></div>
+            </span>
+            <span class="extra-plans-wrap" id="extraPlansWrap"></span>
+            <button type="button" class="add-plan-btn hidden" id="btnAddPlan" onclick="addExtraPlan()">+ 添加方案</button>
+          </div>
+          <div class="madlibs-line hidden" id="mlLine3"></div>
+        </div>
+
+        <div class="org-ctx hidden" id="orgCtx" ondragover="onOrgDrag(event,true)" ondragleave="onOrgDrag(event,false)" ondrop="onOrgDrop(event)">
+          <input type="file" id="orgFileInput" multiple accept=".pdf,.md,.txt,.docx,.pptx,.csv" class="hidden" onchange="handleOrgFiles(this.files); this.value='';" />
+          <div class="org-ctx-head">
+            <span class="org-ctx-title" id="orgCtxTitle">项目背景（可选，越具体越准）</span>
+            <div class="org-ctx-actions">
+              <button type="button" class="ctx-btn accent" id="btnOrgUpload" onclick="document.getElementById('orgFileInput').click()">↑ 上传文档</button>
+              <button type="button" class="ctx-btn" id="btnOrgNote" onclick="toggleOrgNoteRow()">+ 贴链接 / 写现状</button>
+              <button type="button" class="ctx-btn" id="btnOrgDemo" onclick="loadDemoOrgContext()">填入示例背景</button>
+            </div>
+          </div>
+          <div class="org-ctx-chips" id="orgCtxChips"></div>
+          <div class="org-ctx-note-row hidden" id="orgNoteRow">
+            <input class="seed-url-input" id="orgNoteInput" type="text" placeholder="粘贴官网/X 链接，或直接写一句现状（如：3K 粉 · 月预算 $2K）" onkeydown="if(event.key==='Enter') addOrgNote()" />
+            <button type="button" class="btn-text" id="btnOrgNoteAdd" onclick="addOrgNote()">添加</button>
           </div>
         </div>
 
@@ -2107,6 +2471,15 @@
           <div id="seedArea"></div>
           <button class="btn-primary" id="btnEnterSandbox" onclick="enterSandbox()">推演 →</button>
         </div>
+      </div>
+
+      <!-- Minimal Recommended Topics (no Twin integration yet) -->
+      <div class="topic-recs" id="topicRecs">
+        <div class="topic-head">
+          <span class="topic-label" id="topicLabel">推荐话题</span>
+          <button class="topic-refresh" id="btnRefreshTopic" onclick="refreshTopicBatch()">换一批</button>
+        </div>
+        <div class="topic-grid" id="topicGrid"></div>
       </div>
     </section>
 
@@ -2208,13 +2581,14 @@
       </div>
 
       <nav class="r-tabs" aria-label="结果视图">
-        <button class="u-tab active" data-tab="verdict" id="rtab-verdict" onclick="switchRTab('verdict')">裁决与分发</button>
+        <button class="u-tab active" data-tab="verdict" id="rtab-verdict" onclick="switchRTab('verdict')">帖子推文</button>
+        <button class="u-tab" data-tab="report" id="rtab-report" onclick="switchRTab('report')">文章</button>
+        <button class="u-tab" data-tab="video" id="rtab-video" onclick="switchRTab('video')">视频</button>
         <button class="u-tab" data-tab="debate" id="rtab-debate" onclick="switchRTab('debate')">圆桌争议</button>
-        <button class="u-tab" data-tab="report" id="rtab-report" onclick="switchRTab('report')">完整报告</button>
         <button class="u-tab" data-tab="replay" id="rtab-replay" onclick="switchRTab('replay')">推演回放</button>
       </nav>
 
-      <!-- Verdict & Share -->
+      <!-- Tab 1: Posts (Verdict Card + X Thread / Xiaohongshu) -->
       <section id="tab-verdict">
         <div class="r-grid">
           <div>
@@ -2237,6 +2611,25 @@
             </div>
           </div>
 
+          <div class="media-col">
+            <div class="copy-head" style="margin-bottom:4px;">
+              <div class="copy-tabs">
+                <button class="active" data-copy="x" id="ctab-x" onclick="switchCopy('x')">X 推文串</button>
+                <button data-copy="xhs" id="ctab-xhs" onclick="switchCopy('xhs')">小红书图文</button>
+              </div>
+              <button class="copy-btn" id="copyBtn" onclick="copyText()">复制全文</button>
+            </div>
+            <div id="postsContent"></div>
+          </div>
+        </div>
+
+        <h3 class="quotes-h" id="lblSharpQuotes">最尖锐的 3 句争议</h3>
+        <div class="grid-3" id="quotesGrid"></div>
+      </section>
+
+      <!-- Tab 3: Video Studio -->
+      <section id="tab-video" class="hidden">
+        <div class="video-tab-layout">
           <div class="media-col">
             <div class="media-head">
               <h4 id="lblAutoVideo">自动短视频</h4>
@@ -2264,25 +2657,23 @@
               <button class="play-btn" id="playBtn" onclick="togglePlay()" aria-label="播放">▶</button>
               <div class="scrubber" onclick="seekVideo(event)"><div class="scrubber-fill" id="scrubFill"></div></div>
               <span class="v-time num" id="vTime">00:00 / 00:46</span>
-              <button class="btn-text" onclick="toast(tr('mp4Toast'))">MP4</button>
+              <button class="btn-primary" id="btnDlMp4" style="padding:6px 14px;font-size:12.5px;" onclick="toast(tr('mp4Toast'))">下载 MP4</button>
             </div>
+          </div>
 
-            <div class="copy-section">
-              <div class="copy-head">
-                <div class="copy-tabs">
-                  <button class="active" data-copy="x" id="ctab-x" onclick="switchCopy('x')">X</button>
-                  <button data-copy="xhs" id="ctab-xhs" onclick="switchCopy('xhs')">小红书</button>
-                  <button data-copy="script" id="ctab-script" onclick="switchCopy('script')">口播稿</button>
-                </div>
-                <button class="copy-btn" id="copyBtn" onclick="copyText()">复制文案</button>
-              </div>
-              <pre class="copy-body" id="copyBody"></pre>
+          <div class="media-col">
+            <div class="copy-head" style="margin-bottom:0;">
+              <h4 style="margin:0;font-size:14px;font-weight:600;" id="lblScriptHead">视频口播稿</h4>
+              <button class="copy-btn" id="btnCopyScript" onclick="copyScriptText()">复制口播稿</button>
+            </div>
+            <pre class="xhs-card" id="videoScriptBody" style="max-height:170px;overflow-y:auto;"></pre>
+
+            <div style="padding-top:10px;border-top:1px solid var(--line);">
+              <h4 style="margin:0;font-size:13.5px;font-weight:600;" id="lblBonusHead">番外金句备选</h4>
+              <div class="bonus-list" id="bonusList"></div>
             </div>
           </div>
         </div>
-
-        <h3 class="quotes-h" id="lblSharpQuotes">最尖锐的 3 句争议</h3>
-        <div class="grid-3" id="quotesGrid"></div>
       </section>
 
       <!-- Debate -->
@@ -2368,11 +2759,12 @@
   <script>
     const CATS = [
       { id: 'all', label: '全部' },
+      { id: 'personal', label: '个人' },
+      { id: 'org', label: '项目' },
+      { id: 'world', label: '世界' },
+      { id: 'polymarket', label: 'Polymarket' },
       { id: 'invest', label: '投资' },
-      { id: 'personal', label: '个人决策' },
       { id: 'cashflow', label: '现金流' },
-      { id: 'aiwork', label: 'AI 与职场' },
-      { id: 'macro', label: '宏观热点' },
       { id: 'kol', label: 'KOL' }
     ];
 
@@ -2402,7 +2794,7 @@
       },
       {
         label: 'X：12 万粉博主推 $29 付费墙',
-        slots: { event: '12 万粉博主把 70% 内容改 $29 付费墙', target: '头部科技创作者收入结构', metric: '付费转化与留存', horizon: '6 个月' }
+        slots: { event: '12 万粉内容项目变现', target: '70% 内容改 $29 付费墙', pathB: '免费结论 + 付费模板', metric: '净收与新粉增速', horizon: '6 个月' }
       },
       {
         label: 'Fed 2026-035：关税上调 15% 研报',
@@ -2413,7 +2805,7 @@
     const CASES = [
       {
         id: 'LW-024',
-        cats: ['aiwork', 'macro'],
+        cats: ['world'],
         stat: '-31%',
         tone: 'neg',
         duration: '0:46',
@@ -2559,14 +2951,14 @@
       },
       {
         id: 'LW-019',
-        cats: ['kol', 'cashflow'],
+        cats: ['org', 'kol', 'cashflow'],
         stat: '+215%',
         tone: 'blue',
         duration: '0:49',
         sec: 49,
-        title: '如果 12 万粉博主把 70% 内容改 $29 付费墙，会暴富还是掉粉？',
-        insight: '月净收暴涨 215%，但公域曝光下跌 58%，第 4 月需补免费漏斗。',
-        slots: { event: '12 万粉博主把 70% 内容改 $29 付费墙', target: '头部科技创作者收入结构', metric: '付费转化与留存', horizon: '6 个月' },
+        title: '项目变现 A/B：70% 内容改 $29 付费墙 vs 免费结论 + 付费模板，6 个月谁赚？',
+        insight: '重度付费墙短期月净收 +215% 但曝光跌 58%，免费结论 + 付费模板在第 4 月反超。',
+        slots: { event: '12 万粉内容项目变现', target: '70% 内容改 $29 付费墙', pathB: '免费结论 + 付费模板', metric: '净收与新粉增速', horizon: '6 个月' },
         seed: 'X：12 万粉博主推 $29 付费墙',
         author: '@tech_maya',
         remixes: 214,
@@ -2632,14 +3024,14 @@
       },
       {
         id: 'LW-017',
-        cats: ['aiwork', 'macro', 'cashflow'],
+        cats: ['org', 'cashflow'],
         stat: '41% 断裂',
         tone: 'neg',
         duration: '0:44',
         sec: 44,
         title: '如果全球云端 AI API 突然中断 30 天，多少套壳 SaaS 会先现金流断裂？',
         insight: '第 9 天拒付率破 1% 触发支付网关冻结，仅 23% 能切本地模型。',
-        slots: { event: '全球云端 AI API 突然中断 30 天', target: 'AI 套壳 SaaS 创业公司', metric: '12 个月存活率', horizon: '30 天' },
+        slots: { event: '全球云端 AI API 突然中断 30 天', target: 'AI 套壳 SaaS 创业公司', pathB: '预留 15% 开源回退链路', metric: '12 个月存活率', horizon: '30 天' },
         seed: 'SaaS 账期与退款压力基准模型',
         author: '@cloud_ops',
         remixes: 198,
@@ -2705,7 +3097,7 @@
       },
       {
         id: 'LW-015',
-        cats: ['invest', 'personal', 'cashflow'],
+        cats: ['personal', 'invest', 'cashflow'],
         stat: '+$41K',
         tone: 'blue',
         duration: '0:39',
@@ -2777,7 +3169,7 @@
       },
       {
         id: 'LW-012',
-        cats: ['invest', 'macro', 'cashflow'],
+        cats: ['world', 'invest', 'cashflow'],
         stat: '-$1,420',
         tone: 'neg',
         duration: '0:52',
@@ -2850,7 +3242,7 @@
       },
       {
         id: 'LW-026',
-        cats: ['invest', 'cashflow'],
+        cats: ['world', 'invest', 'cashflow'],
         stat: '71% 胜率',
         tone: 'blue',
         duration: '0:45',
@@ -2923,7 +3315,7 @@
       },
       {
         id: 'LW-025',
-        cats: ['personal', 'aiwork'],
+        cats: ['personal'],
         stat: '+68% 净收',
         tone: 'blue',
         duration: '0:47',
@@ -2996,75 +3388,294 @@
       },
       {
         id: 'LW-023',
-        cats: ['kol', 'cashflow'],
-        stat: '1.9× 变现',
+        cats: ['org', 'kol', 'cashflow'],
+        stat: '路径 A 胜率 68%',
         tone: 'blue',
-        duration: '0:41',
-        sec: 41,
-        title: '如果小红书再砍 50% 图文流量，中小博主全转短视频能活下来吗？',
-        insight: '日更口播留存仅 29%，而「数据图卡 + 45s 短视频」双发涨 1.9 倍。',
-        slots: { event: '小红书把图文自然流量再砍 50%', target: '中小博主转型短视频留存与变现', metric: '付费转化与留存', horizon: '6 个月' },
-        seed: '内容团队剪辑成本与双发实验统计',
+        duration: '0:42',
+        sec: 42,
+        title: 'X 账号增长 A/B：路径 A 矩阵号日更短视频 vs 路径 B 买 20 位 KOL 转发，90 天谁赢？',
+        insight: '路径 A 获客成本低 52% 且复利留存稳，路径 B 脉冲爆发后 72 小时衰减 79%。',
+        slots: { event: 'X 账号冷启动增长', target: '矩阵日更短视频', pathB: '买 20 位 KOL 转发', metric: '净增有效关注与获客成本', horizon: '90 天' },
+        seed: '2026 独立产品 X 增长双路径 A/B 实测样本',
         author: '@growth_momo',
         remixes: 251,
         views: '16.8K',
         likes: 152,
         crowd: [['M', '#d97757'], ['K', '#141413'], ['T', '#2563eb']],
-        compare: { left: '双发变现 1.9×', right: '纯口播掉队率 71%', pct: 66 },
+        compare: { left: '路径 A 获客成本 -52%', right: '路径 B 72h 后衰减 79%', pct: 68 },
         due: '2027-05-01',
-        agents: 100,
+        agents: 200,
         rounds: 6,
         bars: [
-          { label: '图卡 + 自动短视频双发变现', val: '1.9×', pct: 86, tone: 'blue' },
-          { label: '纯口播半年掉队停更', val: '71%', pct: 74, tone: 'neg' },
-          { label: '日更口播 6 月坚持率', val: '29%', pct: 34, tone: 'muted' },
-          { label: '自动化出片节省工时', val: '-76%', pct: 82, tone: 'blue' }
+          { label: '路径 A（矩阵日更）90 天胜率', val: '68%', pct: 84, tone: 'blue' },
+          { label: '路径 A 获客成本较 B 下降', val: '-52%', pct: 76, tone: 'blue' },
+          { label: '路径 B（KOL 转发）72h 衰减', val: '79%', pct: 80, tone: 'neg' },
+          { label: '路径 A 优质粉丝 90 天留存', val: '61%', pct: 66, tone: 'muted' }
         ],
         insts: [
-          { name: '纯手工口播', w: '29% 留存', d: '拍摄剪辑耗时高，极易断更', p: [['单条耗时', '4–6 小时'], ['停更率', '71%'], ['瓶颈', '产能枯竭']] },
-          { name: '数据图卡+视频双发', w: '1.9× 变现', d: '一次结论同步导出图文与短视频', p: [['单条耗时', '<20 分钟'], ['互动', '+54%'], ['复用率', '极高']] },
-          { name: '平台推荐引擎', w: '偏重完播', d: '前 3 秒无硬数字直接沉底', p: [['关键指标', '3s 留存'], ['加权', '收藏/转评'], ['趋势', '高密度视觉']] }
+          { name: '路径 A：矩阵号日更短视频', w: '胜率 68%', d: '一鱼多吃批量分发，第 5 周起自然搜索复利反超', p: [['单粉成本', '$0.41'], ['90d 留存', '61%'], ['拐点', '第 35 天']] },
+          { name: '路径 B：买 20 位 KOL 转发', w: '72h 衰减', d: '首周声量猛增，但泛流量退潮快且难以沉淀复用', p: [['单粉成本', '$0.86'], ['衰减', '79%'], ['适合', '新品脉冲']] },
+          { name: 'X 推荐算法引擎', w: '看持续完播', d: '连续高频互动账号权重远高于单次外链引流', p: [['核心因子', '收藏/转评'], ['惩罚', '断更掉权'], ['奖励', '系列内容']] }
         ],
         cohorts: [
-          { name: '单兵创作者', w: '54%', d: '全职拍剪迅速耗竭精力', p: [['产能', '2 条/周'], ['焦虑', '极高'], ['需求', '一键成片']] },
-          { name: '效率双发 KOL', w: '28%', d: '用工具批量把模拟结果转图卡+视频', p: [['产能', '10 条/周'], ['接单', '翻倍'], ['壁垒', '一手结论']] },
-          { name: '同质化搬运号', w: '18%', d: '被平台去重降权迅速出局', p: [['存活', '极低'], ['风险', '限流'], ['价值', '无']] }
+          { name: '目标精准用户', w: '36%', d: '因连续刷到反常识数据图卡与短视频而主动关注', p: [['关注来源', '矩阵 78%'], ['转化率', '高'], ['粘性', '强']] },
+          { name: 'KOL 泛流量读者', w: '44%', d: '好奇点进主页，72 小时内取关或不再互动', p: [['脉冲', '强'], ['留存', '低'], ['成本', '偏高']] },
+          { name: '竞品与同行观望者', w: '20%', d: '路径 A 跑通 30 天后开始跟风模仿选题', p: [['跟进滞后', '3–4 周'], ['护城河', '一手实测'], ['情绪', '焦虑']] }
         ],
         scenes: [
-          { t: '图文流量砍半，转视频就能活？', s: '100 位中小博主推演 6 个月的产能真相。', c: '杀死大多数博主的不是流量，是剪视频剪到崩溃。' },
-          { t: '纯口播 71% 掉队 · 双发 1.9×', s: '把一次结论自动拆成图卡和 45s 短视频。', c: '单条制作时间压到 20 分钟以内，产能直接翻 5 倍。' },
-          { t: '“拍完两条我就想躺平了。”', s: '模拟单兵博主 Round 2 真实吐槽。', c: '“没有自动化出片，日更根本不是普通人能干的。”' },
-          { t: '测测你的更新频率', s: '验收日 2027-05-01 · #LW-023', c: '点 Remix 改更新频次，算你的产能平衡点。' }
+          { t: '同样预算做 X 增长，走 A 还是走 B？', s: '200 位真实读者与算法节点，推演 90 天净增长。', c: '别先砸钱买转发，先看第 35 天后的真实留存曲线。' },
+          { t: '路径 A 成本 -52% vs 路径 B 衰减 79%', s: '矩阵日更在第 5 周反超 20 位 KOL 一次性转发。', c: '脉冲式曝光拉高截图数据，持续出片才沉淀真粉丝。' },
+          { t: '“转发那晚很爽，三天后掉回原形。”', s: '模拟独立开发者 Round 3 复盘原话。', c: '“反倒是每天发的 45s 实测切片，一直带来自然关注。”' },
+          { t: '测测你自己的项目 A/B', s: '验收日 2027-05-01 · #LW-023', c: '点 Remix 换成你的渠道与预算，对比两条路径后果。' }
         ],
         copy: {
-          x: `If Xiaohongshu cuts static-post reach another 50%, can small creators survive pivoting to video?\n\n6-month simulation (#LW-023):\n• Manual talking-head creators quitting: 71%\n• Dual-publishing (data card + automated 45s video): 1.9× revenue\n• Automation cuts production time by 76%`,
-          xhs: `如果图文流量再砍一半，中小博主硬转短视频能活吗？\n\n模拟 100 位博主半年后发现：\n• 纯手工日更口播，71% 在半年内崩溃停更\n• 用「数据图卡 + 自动短视频」双发，变现反涨 1.9 倍\n• 核心不是你多会拍，而是能不能把生产时间砍掉 76%。`,
-          script: `如果小红书再砍一半图文流量，硬转口播短视频真能活吗？模拟一百位博主半年后发现，纯手工口播有 71% 会累到停更；真正跑出来的是把结论一键同时生成数据图卡和短视频的双发博主，变现涨了近一倍。`
+          x: `X 账号冷启动 A/B：矩阵号日更短视频（A）vs 买 20 位 KOL 转发（B），90 天谁赢？\n\n200 位 Agent 推演结果（#LW-023）：\n• 路径 A 综合胜率 68%，获客成本比 B 低 52%\n• 路径 B 首周声量更高，但 72 小时后衰减 79%\n• 拐点在第 35 天：高频系列内容触发算法复利\n\n结论：预算有限时先跑通路径 A，再在发布节点补小规模 KOL 脉冲。`,
+          xhs: `同样的推广预算，做矩阵号日更短视频还是砸钱找 20 位 KOL 转发？\n\n模拟 90 天 A/B Test 后发现：\n• 路径 A（矩阵日更）：胜率 68%，单粉成本降 52%\n• 路径 B（KOL 转发）：72 小时后流量衰减 79%\n• 第 35 天是分水岭，持续输出才吃得到算法复利。`,
+          script: `同样的预算给 X 账号做冷启动，走路径 A 矩阵号日更短视频，还是路径 B 买二十位 KOL 转发？两百个模拟节点跑了九十天：KOL 转发首周热闹，但三天内衰减 79%；矩阵日更在第 35 天后完成反超，获客成本低了 52%。`
         },
         quotes: [
-          { name: '米拉', role: '职场干货博主', text: '“以前写篇图文 1 小时，改拍口播光是布置灯光剪字幕就花 5 小时，两周我就断更了。”', chips: ['怎么恢复更新？', '双发效果如何？'], reply: '“改成一次模拟直接出图卡和短视频，再配个口播稿，我现在每周能稳发 6 条。”' },
-          { name: '大熊', role: '效率双发 KOL', text: '“把数据图卡塞进短视频前 3 秒做视觉钩子，完播率比对着镜头干讲高了一倍多。”', chips: ['观众会嫌没真人吗？', '接单价涨了吗？'], reply: '“干货赛道观众看重的是结论有没有用和快不快，品牌反而更爱买这种可信图卡。”' },
-          { name: '内容主编', role: 'MCN 增长顾问', text: '“未来能活下来的中小博主，核心壁垒不是剪辑手艺，而是源源不断的一手测试选题。”', chips: ['最稀缺的是什么？', '怎么起步？'], reply: '“最稀缺的是反常识且可验证的真实问题，一旦模板跑通就能批量放大分发。”' }
+          { name: '米拉', role: '增长负责人', text: '“找 20 个 KOL 同天转发确实能让老板截图发群，但两周后打开后台，新增活跃几乎归零。”', chips: ['KOL 完全没用吗？', '最佳组合？'], reply: '“新品大版本发布日适合做脉冲，平时留存必须靠路径 A 的日更内容池。”' },
+          { name: '大熊', role: '独立产品主理人', text: '“我们把一次模拟结论拆成 3 个矩阵号发 45s 短视频，第 5 周开始每天自然进来 40+ 精准注册。”', chips: ['会不会很累？', '冷启动周期？'], reply: '“自动化出片把单条压到 15 分钟内，连续跑 30 天就能摸到算法拐点。”' },
+          { name: '算法观察员', role: '社交分发顾问', text: '“算法奖励的是稳定节奏和高信息密度系列感，而不是偶尔借一次别人的流量池。”', chips: ['关键指标是什么？', '怎么选钩子？'], reply: '“盯紧 90 天留存和收藏率，前 3 秒直接抛出 A/B 结论数字。”' }
         ],
-        sent: [44, 24, 32],
+        sent: [58, 18, 24],
         debates: [
-          { n: '米拉', r: 'R1', text: '拍剪成本涨 5 倍，但广告单价没涨，单兵博主根本扛不住。' },
-          { n: '大熊', r: 'R2', text: '别去卷真人演技，把结论做成高信息密度图卡和自动视频就行。' },
-          { n: '内容主编', r: 'R4', text: '用自动化消灭重复制作，把精力全砸在找爆款问题上。' }
+          { n: '米拉', r: 'R1', text: '路径 B 买声量很快，但单次点击太贵且 72h 后衰减 79%。' },
+          { n: '大熊', r: 'R3', text: '路径 A 前两周看着慢，但第 35 天后获客成本压到路径 B 的一半。' },
+          { n: '算法观察员', r: 'R5', text: '最优解是 80% 预算砸路径 A 建内容资产，20% 预算留给节点脉冲。' }
         ],
         report: [
-          { t: '1. 命题设定', b: '假设平台图文自然流量再砍 50%，对比纯手工口播与自动化双发 6 个月表现。' },
-          { t: '2. 核心裁决', b: '纯口播 6 个月留存仅 29%；图卡+自动短视频双发组变现达 1.9×。' },
-          { t: '3. 产能杠杆', b: '自动化出片将单条耗时降低 76%，直接跨过日更/周更生死线。' },
-          { t: '4. 分发建议', b: '前 3 秒直接抛出反常识数字图卡，再接争议原话提高完播与评论。' }
+          { t: '1. A/B 实验设定', b: '固定同等推广预算，对比「路径 A：矩阵号日更短视频」与「路径 B：买 20 位 KOL 转发」90 天净增长与留存。' },
+          { t: '2. 核心裁决', b: '路径 A 胜率 68%，获客成本较 B 低 52%；路径 B 首周爆发后 72 小时衰减 79%。' },
+          { t: '3. 关键拐点', b: '第 35 天是分水岭：持续系列输出触发平台推荐权重复利，彻底拉开与脉冲流量的差距。' },
+          { t: '4. 项目执行建议', b: '先以路径 A 稳定日更跑满 4 周验证高转化钩子，再用小预算挑 3–5 位垂直 KOL 放大已验证爆款。' }
         ],
         replay: [
-          { r: 'R1', v: '1.0×', d: '图文流量骤降，中小博主紧急转拍口播。' },
-          { r: 'R2', v: '0.8×', d: '剪辑耗时激增，首批 28% 博主开始断更。' },
-          { r: 'R3', v: '1.1×', d: '双发效率组开始用图卡+自动视频测试多账号。' },
-          { r: 'R4', v: '1.4×', d: '反常识数据短视频完播率领先真人干讲。' },
-          { r: 'R5', v: '1.7×', d: '纯口播累计 71% 停更，双发组承接商单。' },
-          { r: 'R6', v: '1.9×', d: '6 个月结算，效率杠杆拉开近两倍差距。' }
+          { r: 'R1', v: '路径 B 领先', d: '首周 20 位 KOL 集中转发，声量脉冲拉满。' },
+          { r: 'R2', v: '衰减 79%', d: '第 2 周泛流量退潮，B 路径新增跌回低谷。' },
+          { r: 'R3', v: '逼近持平', d: '路径 A 矩阵号日更满 30 天，开始触发自然推荐。' },
+          { r: 'R4', v: '拐点反超', d: '第 35 天 A 路径累计精准关注反超路径 B。' },
+          { r: 'R5', v: '成本 -44%', d: 'A 路径复利加速，优质粉 90 天留存稳定 61%。' },
+          { r: 'R6', v: 'A 胜率 68%', d: '90 天结算，A 路径获客成本比 B 低 52%。' }
+        ]
+      },
+      {
+        id: 'LW-027',
+        cats: ['polymarket', 'world', 'invest'],
+        stat: '61% · +23pt',
+        tone: 'blue',
+        duration: '0:44',
+        sec: 44,
+        title: 'Polymarket：美联储 2027 Q1 降息 50bp，市场给 38%，200 位 Agent 跑出多少？',
+        insight: '就业修正与信贷利差提前传导，Loka 推演概率比 Polymarket 盘口高出 23 个百分点。',
+        slots: { event: '美联储在 2027 Q1 降息 50bp', target: 'Polymarket 盘口定价与美债收益率', metric: '事件发生概率差值', horizon: '90 天' },
+        seed: 'Polymarket：Fed Q1 2027 50bp Cut · $48.2M 成交额',
+        author: '@quant_zoe',
+        remixes: 312,
+        views: '24.6K',
+        likes: 218,
+        crowd: [['Q', '#2563eb'], ['M', '#141413'], ['F', '#d97757']],
+        compare: { left: 'Loka 推演 61%', right: 'Polymarket 盘口 38%', pct: 61 },
+        due: '2027-03-31',
+        agents: 200,
+        rounds: 6,
+        bars: [
+          { label: 'Loka 200-Agent 推演概率', val: '61%', pct: 61, tone: 'blue' },
+          { label: 'Polymarket 当前盘口定价', val: '38%', pct: 38, tone: 'muted' },
+          { label: '两者隐含赔率差值（Edge）', val: '+23pt', pct: 74, tone: 'blue' },
+          { label: '区域银行信贷收紧传导率', val: '47%', pct: 58, tone: 'neg' }
+        ],
+        insts: [
+          { name: 'Polymarket 做市池', w: '38¢ YES', d: '依赖历史点阵图，对滞后就业修正反应偏慢', p: [['成交额', '$48.2M'], ['流动性', '高'], ['定价偏误', '-23pt']] },
+          { name: '美联储 FOMC 委员', w: '鸽派升温', d: '失业率连升两季后，核心委员开始松口', p: [['触发线', '失业率 4.5%'], ['节奏', '前置降息'], ['风险', '通胀反弹']] },
+          { name: '宏观对冲基金', w: '提前押注', d: '通过 2 年期美债与 SOFR 期权抢跑盘口', p: [['仓位', '加仓久期'], ['盈亏比', '1:2.6'], ['拐点', '非农夜']] }
+        ],
+        cohorts: [
+          { name: '量化交易员', w: '28%', d: '捕捉预测市场与宏观模型的定价滞后差值', p: [['策略', '买 YES 偏低'], ['止盈', '55¢'], ['胜率', '61%']] },
+          { name: '散户情绪盘', w: '46%', d: '仍锚定上月 CPI 新闻，不敢押注大幅降息', p: [['持仓', '偏 NO'], ['偏见', '近因效应'], ['翻转', '单月暴雷']] },
+          { name: '长久期资产持有者', w: '26%', d: '用小仓位 YES 期权对冲宏观硬着陆风险', p: [['目的', '尾部对冲'], ['敏感度', '中'], ['持有', '至交割']] }
+        ],
+        scenes: [
+          { t: 'Polymarket 只给 38%，错了吗？', s: '200 位宏观、做市与散户 Agent 联动 90 天。', c: '盘口成交 4820 万美元，但可能漏算了一条二阶传导。' },
+          { t: 'Loka 61% vs 盘口 38%（+23pt）', s: '区域信贷收紧推高就业修正概率。', c: '做市商锚定旧点阵图，宏观资金已提前切向 SOFR。' },
+          { t: '“等非农公布再买就晚了。”', s: '量化交易员 Round 4 原话。', c: '“预测市场最肥的差值，都在官方修正前 30 天。”' },
+          { t: '测测你盯的盘口？', s: '交割日 2027-03-31 · #LW-027', c: '点 Remix 换成任意 Polymarket 合约地址。' }
+        ],
+        copy: {
+          x: `Polymarket prices a 50bp Fed cut in Q1 2027 at just 38¢ ($48.2M vol).\n\n200-agent Loka World simulation (#LW-027):\n• Simulated probability: 61% (+23pt edge vs market)\n• Key miss: regional bank credit tightening feeds payroll revisions early\n• Quant funds front-run via 2Y Treasuries & SOFR options\n\nMarket anchors to last month's dot plot; lag opens the spread.`,
+          xhs: `Polymarket 给「美联储 Q1 降息 50bp」开价 38¢（4820 万刀盘口），是不是低估了？\n\nLoka 200 位 Agent 推演后发现：\n• 模拟概率高达 61%，比盘口高出 +23pt 差值\n• 盘口锚定旧点阵图，忽略了信贷收紧后的就业下修传导\n• 真正的赔率窗口都在官方数据修正前 30 天。`,
+          script: `Polymarket 给美联储一季度降息五十个基点只开价 38%，但两百个模拟智能体跑出了 61%，差了整整二十三个百分点。原因很简单：盘口做市还在看上个月的点阵图，没算进区域信贷收紧后触发的就业数据下修。`
+        },
+        quotes: [
+          { name: 'Zoe', role: '量化研究员', text: '“预测市场不是神谕，流动性在 38¢ 扎堆时，往往只反映了上一份 CPI 的情绪惯性。”', chips: ['何时修复差值？', '最大风险？'], reply: '“下一次非农修正或初请跳升就能快速把盘口拉过 52¢；风险是核心服务通胀黏性反弹。”' },
+          { name: 'David', role: 'Polymarket 做市商', text: '“只要美联储没明说 50bp，散户就持续卖 YES 收租，所以我们必须压低隐含概率。”', chips: ['会追单吗？', '挂单策略？'], reply: '“SOFR 期权若提前放量突破，我们会立刻上移盘口保护库存。”' },
+          { name: 'Macro_Lin', role: '固收交易员', text: '“61% 不是保证一定降，而是 38¢ 这个价格给了足够好的非对称赔率。”', chips: ['怎么控仓？', '看哪个指标？'], reply: '“盯紧信贷利差和 2 年期美债收益率，小仓位分批博弈赔率回归。”' }
+        ],
+        sent: [56, 20, 24],
+        debates: [
+          { n: 'Zoe', r: 'R1', text: '信贷与就业修正共振，38¢ 明显低估了前置降息概率。' },
+          { n: 'David', r: 'R2', text: '市场怕的是二次通胀，点阵图没改前大资金不敢推过 45¢。' },
+          { n: 'Macro_Lin', r: 'R4', text: '买的是概率错配，不是赌美联储一定照剧本走。' }
+        ],
+        report: [
+          { t: '1. 盘口锚点', b: '以 Polymarket「Fed Q1 2027 50bp Cut」（当前 38¢，$48.2M 成交额）为基准，对比 200-Agent 模拟概率。' },
+          { t: '2. 核心差值', b: 'Loka 推演概率 61%，高于盘口 23 个百分点，存在显著定价偏误窗口。' },
+          { t: '3. 传导机制', b: '中小银行信贷收紧 → 企业削减工时与招新 → 就业修正触发鸽派预期陡升。' },
+          { t: '4. 风险提示', b: '若油价冲击或核心服务通胀再度加速，模拟概率将迅速回落至 30% 下方。' }
+        ],
+        replay: [
+          { r: 'R1', v: '38%', d: '初始盘口锚定旧点阵图，市场观望为主。' },
+          { r: 'R2', v: '44%', d: '信贷收紧报告发酵，量化资金小幅试水 YES。' },
+          { r: 'R3', v: '51%', d: '初请失业金连续超预期，隐含概率突破五成。' },
+          { r: 'R4', v: '57%', d: '核心委员释放灵活降息信号，做市商上移挂单。' },
+          { r: 'R5', v: '60%', d: '2 年期美债收益率急跌，期权盘抢跑定价。' },
+          { r: 'R6', v: '61%', d: '90 天收口，较初始 Polymarket 盘口高出 +23pt。' }
+        ]
+      },
+      {
+        id: 'LW-028',
+        cats: ['polymarket', 'world', 'kol'],
+        stat: '54% · +25pt',
+        tone: 'blue',
+        duration: '0:40',
+        sec: 40,
+        title: 'Polymarket：开源模型 2027 年中登顶 Arena 榜首，市场仅给 29% 低估了吗？',
+        insight: '合成数据与后训练效率加速收敛，开源阵营追平闭源的胜率被市场低估 25pt。',
+        slots: { event: '开源权重模型在 2027 年中登顶 Arena 榜首', target: 'Polymarket 盘口与闭源实验室护城河', metric: '登顶概率差值', horizon: '6 个月' },
+        seed: 'Polymarket：Open Model #1 on Arena · $19.6M 成交额',
+        author: '@ai_odds',
+        remixes: 268,
+        views: '18.2K',
+        likes: 174,
+        crowd: [['A', '#141413'], ['O', '#2563eb'], ['K', '#d97757']],
+        compare: { left: 'Loka 推演 54%', right: 'Polymarket 盘口 29%', pct: 54 },
+        due: '2027-06-30',
+        agents: 200,
+        rounds: 6,
+        bars: [
+          { label: 'Loka 200-Agent 推演概率', val: '54%', pct: 54, tone: 'blue' },
+          { label: 'Polymarket 当前盘口定价', val: '29%', pct: 29, tone: 'muted' },
+          { label: '隐含概率差值（Edge）', val: '+25pt', pct: 76, tone: 'blue' },
+          { label: '后训练成本半年降幅', val: '-62%', pct: 68, tone: 'blue' }
+        ],
+        insts: [
+          { name: '开源模型联盟', w: '迭代 2×', d: '依托全球开发者微调与合成数据飞轮追赶', p: [['成本降幅', '-62%'], ['发版频率', '4–6 周'], ['强项', '编程/推理']] },
+          { name: '闭源头部实验室', w: '算力领先', d: '靠超大集群与私有 RL 环境保持先发优势', p: [['优势', '多模态'], ['瓶颈', '安全对齐慢'], ['定价', '溢价高']] },
+          { name: 'Arena 众包评测', w: '盲测偏好', d: '用户投票更看重即时可用性与指令遵循', p: [['样本', '数百万次'], ['噪音', '风格偏好'], ['波动', '新模型冲榜']] }
+        ],
+        cohorts: [
+          { name: 'AI 开发者与 KOL', w: '40%', d: '实测发现开源模型在日常工作流已够用且便宜 10×', p: [['迁移意愿', '高'], ['投票', '偏开源'], ['扩散', '极快']] },
+          { name: 'Polymarket 科技盘散户', w: '38%', d: '迷信闭源品牌光环，压低开源登顶赔率', p: [['定价', '29¢'], ['盲点', '盲测偏好'], ['情绪', '滞后']] },
+          { name: '企业采购方', w: '22%', d: '关注私有化与成本，间接助推开源生态投入', p: [['驱动', '降本合规'], ['采购', '混合部署'], ['影响', '长尾利好']] }
+        ],
+        scenes: [
+          { t: '开源能登顶 Arena 吗？盘口给 29%', s: '1960 万美元预测盘口的真伪检验。', c: '别忘了 Arena 是人类盲测，不是闭源发布会 PPT。' },
+          { t: 'Loka 54% vs 盘口 29%（+25pt）', s: '后训练成本半年降 62%，盲测冲榜只需一次突破。', c: '开源发版频率是闭源两倍，短窗口摸高概率被低估。' },
+          { t: '“榜单第一不等于全能第一。”', s: 'AI 评测研究员 Round 3 点破规则。', c: '“合约写的是‘任意一周登顶’，不是全年统治。”' },
+          { t: '拆解合约字面规则', s: '交割日 2027-06-30 · #LW-028', c: '点 Remix 改发版节奏或闭源延误条件。' }
+        ],
+        copy: {
+          x: `Polymarket gives open-weights models just a 29% chance to hit #1 on Arena by mid-2027 ($19.6M vol).\n\n200-agent simulation (#LW-028):\n• Simulated probability: 54% (+25pt edge)\n• Key insight: contract pays on hitting #1 at ANY snapshot, not all-year dominance\n• 62% cheaper post-training + 2× release cadence favor a short-window spike.`,
+          xhs: `开源模型 2027 年中能登顶 Arena 榜首吗？Polymarket 只给 29¢！\n\nLoka 模拟 200 位开发者与评测方发现：\n• 真实概率约 54%，比盘口高 +25pt\n• 很多人忽略了合约规则：「任意一次快照登顶」就算赢\n• 开源发版节奏是闭源 2 倍，短窗口冲榜赔率很香。`,
+          script: `开源模型明年中能不能登顶 Arena 榜首？Polymarket 只给 29%，但 Loka 两百个智能体跑出了 54%。关键不在开源全面碾压闭源，而在合约规则只要任意一次冲上第一就算赢，开源高频发版占了大便宜。`
+        },
+        quotes: [
+          { name: 'Chen', role: 'AI 评测研究员', text: '“大家把‘长期统治’和‘摸高一次榜首’搞混了，29¢ 定价显然按全年平均实力来算。”', chips: ['开源弱点？', '如何验证？'], reply: '“弱点是多模态原生能力，但只要纯文本盲测刷出一次爆款就能触发结算。”' },
+          { name: 'Aria', role: '开源维护者', text: '“合成推理数据和后训练成本跌了六成，小团队 6 周就能追平半年前的旗舰。”', chips: ['闭源如何反击？', '最大变量？'], reply: '“闭源只有靠下一代架构跨代甩开，否则会被持续追平。”' },
+          { name: 'OddsMaker', role: '事件交易员', text: '“每次闭源旗舰延期两周，开源 YES 份额就能直接跳涨 8 到 12 美分。”', chips: ['适合长拿？', '关键时间？'], reply: '“适合事件驱动波段，盯紧 Q1/Q2 开源大权重发布窗口。”' }
+        ],
+        sent: [52, 22, 26],
+        debates: [
+          { n: 'Chen', r: 'R1', text: '合约结算口径是任意快照登顶，盘口严重低估了摸高概率。' },
+          { n: 'Aria', r: 'R3', text: '后训练配方全面开源后，差距从一年压到了两个月。' },
+          { n: 'OddsMaker', r: 'R5', text: '只要闭源新旗舰稍微跳票，29¢ 很快会被推到 50¢ 上方。' }
+        ],
+        report: [
+          { t: '1. 盘口锚点', b: 'Polymarket「Open Model #1 on Arena by mid-2027」（当前 29¢，$19.6M 成交额）。' },
+          { t: '2. 核心差值', b: '200-Agent 推演概率 54%，较市场定价高出 +25pt。' },
+          { t: '3. 规则杠杆', b: '市场多按全年均势定价，低估了开源高频发版在盲测榜单触发单周冲顶的概率。' },
+          { t: '4. 风险提示', b: '若闭源实验室提前发布跨代推理架构，开源摸高概率将压缩至 25% 以内。' }
+        ],
+        replay: [
+          { r: 'R1', v: '29%', d: '市场锚定闭源旗舰压制，开源盘口冷清。' },
+          { r: 'R2', v: '35%', d: '后训练成本再降，社区开源微调爆款增多。' },
+          { r: 'R3', v: '41%', d: '合约字面规则被放大讨论，资金重估冲顶概率。' },
+          { r: 'R4', v: '47%', d: '闭源发布小幅推迟，开源 YES 盘口加速抬升。' },
+          { r: 'R5', v: '52%', d: '新开源权重盲测逼近并列第一，情绪发酵。' },
+          { r: 'R6', v: '54%', d: '6 个月结算推演，隐含 +25pt 显著偏误。' }
+        ]
+      },
+      {
+        id: 'LW-029',
+        cats: ['polymarket', 'invest', 'cashflow'],
+        stat: '34% · -18pt',
+        tone: 'neg',
+        duration: '0:45',
+        sec: 45,
+        title: 'Polymarket：BTC 本季收在 $150K 以上市场给 52%，机构获利盘会提前砸盘吗？',
+        insight: 'ETF 季末再平衡与矿工套保叠加，Loka 推演收涨概率仅 34%，盘口偏乐观 18pt。',
+        slots: { event: 'BTC 本季收盘站稳 $150K 以上', target: 'Polymarket 盘口与机构季末抛压', metric: '收盘概率差值', horizon: '90 天' },
+        seed: 'Polymarket：BTC > $150K Quarter Close · $86.4M 成交额',
+        author: '@chain_risk',
+        remixes: 389,
+        views: '31.5K',
+        likes: 264,
+        crowd: [['B', '#d97757'], ['I', '#141413'], ['Q', '#2563eb']],
+        compare: { left: 'Loka 推演 34%', right: 'Polymarket 盘口 52%', pct: 34 },
+        due: '2027-03-31',
+        agents: 200,
+        rounds: 6,
+        bars: [
+          { label: 'Loka 200-Agent 推演概率', val: '34%', pct: 34, tone: 'neg' },
+          { label: 'Polymarket 当前盘口定价', val: '52%', pct: 52, tone: 'muted' },
+          { label: '隐含高估偏误（Edge）', val: '-18pt', pct: 64, tone: 'neg' },
+          { label: '季末 ETF 获利再平衡抛压', val: '$6.8B', pct: 78, tone: 'neg' }
+        ],
+        insts: [
+          { name: '现货 ETF 再平衡盘', w: '$6.8B', d: '季末仓位超配后按风控上限机械减仓', p: [['触发线', '$148K'], ['窗口', '最后 10 天'], ['弹性', '极低']] },
+          { name: '矿工与早期鲸鱼', w: '高位套保', d: '提前在永续与季度期货锁定半年现金流', p: [['动机', '覆盖电费'], ['动作', '卖看涨期权'], ['影响', '压制突破']] },
+          { name: 'Polymarket 杠杆多头', w: '52¢ YES', d: '习惯按线性涨幅外推，低估季末收盘回踩', p: [['成交额', '$86.4M'], ['拥挤度', '偏高'], ['风险', '踩踏清算']] }
+        ],
+        cohorts: [
+          { name: '高杠杆加密多头', w: '44%', d: '重仓押注 YES，将盘中插针误当收盘站稳', p: [['误区', '混同触及/收盘'], ['回撤', '偏大'], ['情绪', 'FOMO']] },
+          { name: '期权对冲台', w: '32%', d: '在 $150K 附近卖 Call 并配合 Polymarket 买 NO', p: [['策略', '波动率套利'], ['胜率', '66%'], ['优势', '现金流稳']] },
+          { name: '长期定投党', w: '24%', d: '不参与季末短线博弈，回撤 12% 反而加仓', p: [['行为', '淡定'], ['资金', '长线'], ['影响', '托底']] }
+        ],
+        scenes: [
+          { t: 'BTC 收盘破 $150K？盘口押 52%', s: '8640 万美元 Polymarket 最大加密盘口。', c: '盘中触及很容易，但季末最后一天站稳是两回事。' },
+          { t: 'Loka 34% vs 盘口 52%（-18pt）', s: '季末最后 10 天，ETF 再平衡将带来 68 亿美元抛压。', c: '矿工和期权台都在 $150K 上方铺好了天花板。' },
+          { t: '“多头搞混了触及和收盘。”', s: '期权交易员 Round 4 复盘。', c: '“机构风控线不看情绪，只看季末快照权重。”' },
+          { t: '看清你的风险敞口', s: '交割日 2027-03-31 · #LW-029', c: '点 Remix 改 ETF 流入速度或宏观流动性。' }
+        ],
+        copy: {
+          x: `Polymarket prices BTC closing above $150K this quarter at 52¢ ($86.4M vol).\n\n200-agent Loka World stress test (#LW-029):\n• Simulated probability: 34% (-18pt vs market — overly bullish)\n• Culprit: ~$6.8B forced quarter-end ETF rebalancing + miner hedging around $148K–$150K\n• Bulls confuse "intraday touch" with "quarter-end close."`,
+          xhs: `Polymarket 给「BTC 本季收在 $150K 以上」开出 52¢（8640 万刀盘口），是不是太乐观了？\n\nLoka 模拟 200 位机构与散户后发现：\n• 真实收盘概率只有 34%，盘口高估了 18pt\n• 季末最后 10 天 ETF 机械再平衡可能砸出 68 亿美元抛压\n• 散户常把「盘中摸到」当成「季末收盘站稳」。`,
+          script: `Polymarket 给比特币本季度收盘站稳十五万美元开出 52%，但两百个模拟智能体只算出了 34%，偏乐观了整整十八个百分点。因为季末最后十天，机构 ETF 机械再平衡和矿工高位套保，很容易把盘中突破按回收盘价下方。`
+        },
+        quotes: [
+          { name: 'Victor', role: '期权交易台负责人', text: '“盘中插针摸到 $155K 和季末收盘站在 $150K 上，赔率结构完全是两个游戏。”', chips: ['阻力区在哪？', '何时转向？'], reply: '“$148K–$152K 堆积了大量季度卖 Call，除非现货买盘连续放量吞掉套保盘。”' },
+          { name: 'Mia', role: '加密散户交易员', text: '“我看资金费率和推特情绪这么热，以为 52¢ 还是捡便宜。”', chips: ['怎么避坑？', '会止盈吗？'], reply: '“下次先把‘触及’和‘收盘’合约分开看，别在高情绪处接杠杆盘。”' },
+          { name: 'ETF_Ops', role: '机构配置经理', text: '“季末最后两周我们按模型权重强行削减超额敞口，不管推特有多狂热。”', chips: ['抛压规模？', '跌完会买回？'], reply: '“预估 60–70 亿美元，新季度重置后反而会在回调区间重新配置。”' }
+        ],
+        sent: [32, 20, 48],
+        debates: [
+          { n: 'Victor', r: 'R1', text: '盘口把‘触及 $150K’的热度直接套到了‘收盘站稳’合约上。' },
+          { n: 'Mia', r: 'R2', text: '只要宏观降息预期还在，增量买盘未必接不住套保。' },
+          { n: 'ETF_Ops', r: 'R4', text: '机构风控模型是机械执行的，季末 10 天抛压最容易踩踏。' }
+        ],
+        report: [
+          { t: '1. 盘口锚点', b: 'Polymarket「BTC > $150K Quarter Close」（当前 52¢，$86.4M 成交额）。' },
+          { t: '2. 核心差值', b: 'Loka 推演收盘概率仅 34%，较市场隐含概率低 18pt，盘口明显偏乐观。' },
+          { t: '3. 压制机制', b: '季末 ETF 机械再平衡（~$6.8B）+ 矿工高位套保 + $150K 附近卖 Call 对冲。' },
+          { t: '4. 风险提示', b: '若主权或大型企业财库突发集中购入，可能击穿期权墙使概率重回 55% 以上。' }
+        ],
+        replay: [
+          { r: 'R1', v: '52%', d: '多头情绪高涨，盘口维持五成以上押注。' },
+          { r: 'R2', v: '49%', d: '矿工季度套保量放大，上方涨幅开始钝化。' },
+          { r: 'R3', v: '44%', d: '盘中冲高回落，交易员重估收盘站稳难度。' },
+          { r: 'R4', v: '39%', d: '季末再平衡窗口临近，ETF 净流入转弱。' },
+          { r: 'R5', v: '36%', d: '杠杆多头去化，期权墙在 $150K 压制明显。' },
+          { r: 'R6', v: '34%', d: '季末结算推演收口，较初始盘口低 -18pt。' }
         ]
       }
     ];
@@ -3122,8 +3733,9 @@
     }
 
     function syncSlots(flash = false) {
-      ['event', 'target', 'metric', 'horizon'].forEach(k => {
+      ['event', 'target', 'pathB', 'metric', 'horizon'].forEach(k => {
         const el = document.getElementById('in-' + k);
+        if (!el) return;
         el.value = state.slots[k] || '';
         el.classList.toggle('empty', !el.value.trim());
         sizeSlot(el);
@@ -3194,7 +3806,7 @@
       syncSlots(false);
     }
     document.addEventListener('click', e => {
-      if (!e.target.closest('.slot')) closePops();
+      if (!e.target.closest('.slot') && !e.target.closest('.add-plan-btn')) closePops();
     });
 
     function goScreen(n) {
@@ -3208,12 +3820,14 @@
     }
 
     function enterSandbox() {
-      const miss = ['event', 'target', 'metric', 'horizon'].find(k => !state.slots[k].trim());
+      const req = state.scope === 'org' ? ['event', 'target', 'pathB', 'metric', 'horizon'] : ['event', 'target', 'metric', 'horizon'];
+      const miss = req.find(k => !(state.slots[k] || '').trim());
       if (miss) {
         const c = document.getElementById('composer');
         c.classList.remove('shake'); void c.offsetWidth; c.classList.add('shake');
-        document.getElementById('in-' + miss).focus();
-        toast('请补全橙色虚线词块');
+        const el = document.getElementById('in-' + miss);
+        if (el) el.focus();
+        toast(tr('toastFill'));
         return;
       }
       state.active = CASES.find(c => c.slots.event === state.slots.event) || CASES[0];
@@ -4105,9 +4719,9 @@
         ledgerChk: '写入公开账本（返还 20%）', runBtn: '开始推演 →',
         estCost: (cr, eta) => `预计 ${cr} Credits · 约 ${eta} 秒`,
         progSteps: ['注入现实锚点…', n => `${n} 位智能体博弈中…`, '合成裁决图卡与短视频…'],
-        rtabs: { verdict: '裁决与分发', debate: '圆桌争议', report: '完整报告', replay: '推演回放' },
+        rtabs: { verdict: '帖子推文', report: '文章', video: '视频', debate: '圆桌争议', replay: '推演回放' },
         dlPng: '下载图卡 PNG', copyLink: '复制链接', autoVideo: '自动短视频', mp4Toast: '已模拟导出 MP4',
-        ctabX: 'X', ctabXhs: '小红书', ctabScript: '口播稿', copyText: '复制文案', copied: '已复制',
+        ctabX: 'X 推文串', ctabXhs: '小红书图文', ctabScript: '口播稿', copyText: '复制全文', copied: '已复制',
         sharpQuotes: '最尖锐的 3 句争议', askBtn: '追问 →', askPh: '输入追问…', askGo: '问', thinking: '思考中…',
         addBonus: '+ 加入番外', duePrefix: '验收',
         dfAll: '全部发言', dfBull: '受益 / 支持', dfNeutral: '中立 / 观察', dfBear: '受损 / 反对',
@@ -4137,8 +4751,9 @@
         toastRemix: '已回填命题，直接改蓝字即可重跑', toastFill: '请补全橙色虚线词块',
         toastSeed: '已挂载锚点并填充命题', toastLink: '已挂载链接', toastCopy: '已复制文案',
         toastCopiedLink: '已复制账本链接', toastMd: '已复制完整 Markdown 报告', toastBonus: '已加入番外脚本',
-        cats: { all: '全部', invest: '投资', personal: '个人决策', cashflow: '现金流', aiwork: 'AI 与职场', macro: '宏观热点', kol: 'KOL' },
+        cats: { all: '全部', personal: '个人', org: '项目', world: '世界', polymarket: 'Polymarket', invest: '投资', cashflow: '现金流', kol: 'KOL' },
         ticker: [
+          '刚刚 @quant_zoe 跑完「Polymarket 美联储 Q1 降息 50bp」发现 +23pt 盘口差值',
           '刚刚 @alex_chen Remix 了「Robotaxi 替换出租车」',
           '2 分钟前 @mia_fin 跑完「BTC 冲破 $150K 追高 vs 定投」',
           '今日已有 1,284 场公开推演 · 396 条自动短视频生成',
@@ -4160,9 +4775,9 @@
         ledgerChk: 'Publish to Ledger (20% rebate)', runBtn: 'Run Simulation →',
         estCost: (cr, eta) => `Est. ${cr} Credits · ~${eta}s`,
         progSteps: ['Anchoring reality seed…', n => `Simulating ${n} agents…`, 'Rendering verdict card & video…'],
-        rtabs: { verdict: 'Verdict & Share', debate: 'Roundtable', report: 'Full Report', replay: 'Replay' },
+        rtabs: { verdict: 'Posts', report: 'Article', video: 'Video', debate: 'Roundtable', replay: 'Replay' },
         dlPng: 'Download PNG Card', copyLink: 'Copy link', autoVideo: 'Auto Short Video', mp4Toast: 'MP4 export simulated',
-        ctabX: 'X', ctabXhs: 'Xiaohongshu', ctabScript: 'Script', copyText: 'Copy', copied: 'Copied',
+        ctabX: 'X Thread', ctabXhs: 'Xiaohongshu', ctabScript: 'Script', copyText: 'Copy all', copied: 'Copied',
         sharpQuotes: '3 Sharpest Quotes', askBtn: 'Ask →', askPh: 'Ask a follow-up…', askGo: 'Send', thinking: 'Thinking…',
         addBonus: '+ Add to bonus reel', duePrefix: 'Resolves',
         dfAll: 'All', dfBull: 'Bullish / Gain', dfNeutral: 'Neutral', dfBear: 'Bearish / Hurt',
@@ -4192,8 +4807,9 @@
         toastRemix: 'Template loaded — edit any blue phrase to rerun', toastFill: 'Fill the orange dashed slots first',
         toastSeed: 'Reality seed attached & slots filled', toastLink: 'Source URL attached', toastCopy: 'Copy text saved',
         toastCopiedLink: 'Ledger link copied', toastMd: 'Full Markdown report copied', toastBonus: 'Added to bonus reel script',
-        cats: { all: 'All', invest: 'Investing', personal: 'Personal', cashflow: 'Cashflow', aiwork: 'AI & Work', macro: 'Macro', kol: 'KOL' },
+        cats: { all: 'All', personal: 'Personal', org: 'Project', world: 'World', polymarket: 'Polymarket', invest: 'Investing', cashflow: 'Cashflow', kol: 'KOL' },
         ticker: [
+          '@quant_zoe just found a +23pt edge on "Polymarket Fed Q1 50bp Cut"',
           '@alex_chen just remixed "Robotaxi overnight takeover"',
           '2m ago @mia_fin finished "BTC $150K chase vs DCA"',
           '1,284 public simulations run today · 396 auto-videos generated',
@@ -4223,7 +4839,7 @@
 
     const EN_SEEDS = [
       { label: 'Reuters: Waymo hits 250K weekly SF rides', slots: { event: 'tier-1 taxis turn into Robotaxis overnight', target: 'taxi drivers & food couriers', metric: 'hourly pay', horizon: '12 months' } },
-      { label: 'X: 120K tech creator tests $29 paywall', slots: { event: 'a 120K creator paywalls 70% at $29/mo', target: 'tech creator revenue mix', metric: 'paid retention', horizon: '6 months' } },
+      { label: 'X: 120K tech creator tests $29 paywall', slots: { event: 'a 120K creator project', target: '70% behind $29 paywall', pathB: 'free verdicts + paid templates', metric: 'net revenue & growth', horizon: '6 months' } },
       { label: 'Fed 2026-035: 15% tariff household note', slots: { event: 'Fed holds rates flat with 15% tariffs', target: 'US household quarterly cashflow', metric: 'net cashflow', horizon: '90 days' } }
     ];
 
@@ -4328,11 +4944,16 @@
         ]
       },
       'LW-019': {
-        title: 'If a 120K creator paywalls 70% at $29/mo, boom or bust?',
+        title: 'Monetization A/B: 70% $29 paywall vs free verdicts + paid templates in 6m?',
         stat: '+215%',
-        insight: 'Monthly revenue jumps +215%, but reach falls -58% by Month 4.',
-        slots: { event: 'a 120K creator paywalls 70% at $29/mo', target: 'tech creator revenue mix', metric: 'paid retention', horizon: '6 months' },
+        insight: 'Heavy paywalls lift short-term cash +215% but cut reach 58%; hybrid templates catch up in Month 4.',
+        slots: { event: 'a 120K creator project', target: '70% behind $29 paywall', pathB: 'free verdicts + paid templates', metric: 'net revenue & growth', horizon: '6 months' },
         seed: 'X: 120K tech creator tests $29 paywall',
+        copy: {
+          x: `Monetization A/B for a 120K-follower project:\nPath A: 70% behind a $29/mo paywall\nPath B: Free verdicts + paid raw templates\n\n6-month simulation (#LW-019):\n• Path A lifts net revenue +215% early, but drops reach -58%\n• Path B compounds top-of-funnel and surpasses Path A in Month 4\n\nTakeaway: Keep conclusions open to grow; monetize reusable assets.`,
+          xhs: `Monetization A/B (120K creator project):\n• Path A (70% paywall): +215% revenue early, -58% public reach\n• Path B (free verdict + paid templates): stronger 6-month compounding\n\nBest split: keep verdicts free, charge for raw datasets & templates.`,
+          script: `Should a 120K creator project put 70 percent of posts behind a 29-dollar paywall, or keep verdicts free and sell templates? Six months in, heavy paywalls lift revenue 215 percent but cut public reach 58 percent—so free conclusions plus paid models wins long-term.`
+        },
         compare: { left: 'Net revenue +215%', right: 'Public reach -58%' },
         bars: [['Monthly net revenue', '+215%'], ['Public reach & new follows', '-58%'], ['Core 6-month retention', '62%'], ['Sponsor inquiries', '-34%']],
         insts: [
@@ -4380,7 +5001,7 @@
         title: 'If cloud AI APIs go dark for 30 days, how many wrapper SaaS fail?',
         stat: '41% fail',
         insight: 'Day 9 chargebacks >1% trigger payout freezes; only 23% switch to open models.',
-        slots: { event: 'cloud AI APIs go dark for 30 days', target: 'AI wrapper SaaS startups', metric: '12-month survival', horizon: '30 days' },
+        slots: { event: 'cloud AI APIs go dark for 30 days', target: 'closed API only', pathB: '15% open-model failover', metric: '12-month survival', horizon: '30 days' },
         seed: 'SaaS cash runway & chargeback stress model',
         compare: { left: 'Run out of cash 41%', right: 'Fail over open 23%' },
         bars: [['Cashflow-broken wrappers', '41%'], ['Self-hosted open failover', '23%'], ['Day 9 refund requests', '36%'], ['Spot GPU rent spike', '+310%']],
@@ -4622,52 +5243,219 @@
         ]
       },
       'LW-023': {
-        title: 'If Xiaohongshu cuts static reach 50% more, do small creators survive?',
-        stat: '1.9× rev',
-        insight: 'Solo talking-head retention is 29%, while card + auto-video hits 1.9×.',
-        slots: { event: 'Xiaohongshu cuts static reach 50%', target: 'small creator retention & revenue', metric: 'paid retention', horizon: '6 months' },
-        seed: 'Creator production cost & dual-format test data',
-        compare: { left: 'Dual-format 1.9×', right: 'Manual video quit 71%' },
-        bars: [['Card + auto-video revenue', '1.9×'], ['Manual talking-head quitters', '71%'], ['Daily video 6-mo retention', '29%'], ['Production time saved', '-76%']],
+        title: 'X Growth A/B: Path A daily matrix clips vs Path B 20 KOL reposts in 90d?',
+        stat: 'Path A 68%',
+        insight: 'Path A cuts CAC by 52% with steady compounding; Path B spikes then decays 79% in 72 hours.',
+        slots: { event: 'X account growth', target: 'daily matrix clips', pathB: '20 paid KOL reposts', metric: 'qualified followers & CAC', horizon: '90 days' },
+        seed: '2026 indie product X growth A/B benchmark',
+        compare: { left: 'Path A CAC -52%', right: 'Path B 72h decay 79%' },
+        bars: [['Path A (matrix clips) 90d win rate', '68%'], ['Path A CAC vs Path B', '-52%'], ['Path B (KOL reposts) 72h decay', '79%'], ['Path A 90d follower retention', '61%']],
         insts: [
-          { name: 'Manual Video', w: '29% stay', d: 'Filming & editing burnout causes 71% drop' },
-          { name: 'Card + Auto-Video', w: '1.9× rev', d: 'One verdict exports both formats fast' },
-          { name: 'Feed Engine', w: '3s hook', d: 'Hard numbers hold early retention' }
+          { name: 'Path A: Daily Matrix Clips', w: '68% win', d: 'Batch short clips compound past Path B by Day 35' },
+          { name: 'Path B: 20 KOL Reposts', w: '72h decay', d: 'Big launch spike, but casual readers churn fast' },
+          { name: 'X Feed Algorithm', w: 'Consistency', d: 'Rewards steady series velocity over one-off bursts' }
         ],
         cohorts: [
-          { name: 'Solo Creators', w: '54%', d: 'Burn out under 5-hr manual edits' },
-          { name: 'Dual-Format KOLs', w: '28%', d: 'Turn simulations into 10 posts/week' },
-          { name: 'Copycat Pages', w: '18%', d: 'Demoted rapidly by duplicate filters' }
+          { name: 'Target Buyers', w: '36%', d: 'Convert after seeing repeated sharp data clips' },
+          { name: 'KOL Drive-by Traffic', w: '44%', d: 'Click out of curiosity, drop off within 72 hours' },
+          { name: 'Peer Observers', w: '20%', d: 'Copy the format 3–4 weeks after Path A breaks out' }
         ],
         scenes: [
-          { t: 'Static reach halved — pivot to video?', s: '100 creators over 6 months.', c: 'Burnout kills faster than algorithm shifts.' },
-          { t: 'Manual 71% quit · Dual 1.9×', s: 'One verdict renders card + 45s clip.', c: 'Under 20 min per post unlocks 5× output.' },
-          { t: '"Two shoots and I was exhausted."', s: 'Solo creator in Round 2.', c: '"Automation makes daily posting sustainable."' },
-          { t: 'Test your posting cadence', s: 'Resolves 2027-05-01 · #LW-023', c: 'Remix frequency to find your sweet spot.' }
+          { t: 'Same budget on X: Path A or B?', s: '200 agents & feed nodes simulated for 90 days.', c: 'Do not buy reposts before checking Day-35 retention.' },
+          { t: 'Path A CAC -52% vs B decay 79%', s: 'Matrix clips overtake 20 KOL reposts by Week 5.', c: 'One-off spikes look great; daily clips compound.' },
+          { t: '"Repost night felt huge, then gone."', s: 'Indie founder in Round 3 review.', c: '"The 45s daily data clips kept bringing buyers."' },
+          { t: 'Test your own project A/B', s: 'Resolves 2027-05-01 · #LW-023', c: 'Remix your channels and budget to compare both paths.' }
         ],
+        copy: {
+          x: `X Growth A/B: Path A (daily matrix short clips) vs Path B (pay 20 KOLs to repost). Who wins in 90 days?\n\n200-agent simulation (#LW-023):\n• Path A wins 68% of runs with 52% lower CAC\n• Path B spikes on launch day, then decays 79% in 72 hours\n• Turning point hits Day 35 as daily series compound\n\nVerdict: Build Path A first, then layer 3–5 niche KOL boosts on proven hooks.`,
+          xhs: `X Growth A/B (90 days, equal budget):\n• Path A (daily matrix clips): 68% win rate, CAC -52%\n• Path B (20 KOL reposts): 79% traffic decay after 72h\n\nTurning point: Day 35. Consistency compounds; bursts fade.`,
+          script: `Same budget to grow an X account: Path A runs daily matrix short clips, while Path B pays twenty KOLs to repost. Across 200 simulated nodes over 90 days, KOL bursts decay 79 percent within 72 hours, while daily clips overtake by Day 35 with 52 percent lower acquisition cost.`
+        },
         quotes: [
-          { name: 'Mila', role: 'Career Creator', text: '"Static posts took 1 hr; lighting and editing a video took 5 hrs. I quit in two weeks."', chips: ['How restart?', 'Dual results?'], reply: '"Auto-generating both card and clip lets me ship 6 posts weekly."' },
-          { name: 'Bear', role: 'Dual-Format KOL', text: '"Opening with a crisp data card in the first 3 seconds doubled completion vs talking heads."', chips: ['Miss face-cam?', 'Rates up?'], reply: '"Brands trust sharp, repeatable data visuals over pure opinion."' },
-          { name: 'Editor Lead', role: 'MCN Growth', text: '"Tomorrow’s moat is never editing polish — it is a steady pipeline of testable questions."', chips: ['Scarcest asset?', 'Start tip?'], reply: '"Counter-intuitive, verifiable prompts scale across every channel."' }
+          { name: 'Mila', role: 'Growth Lead', text: '"Paying 20 KOLs on one day gives great screenshots, yet active signups flatline two weeks later."', chips: ['Any role for KOLs?', 'Best split?'], reply: '"Use KOLs for big launch spikes; rely on Path A daily clips for compounding."' },
+          { name: 'Bear', role: 'Indie Founder', text: '"Splitting each simulation into 3 matrix accounts brought 40+ daily signups starting Week 5."', chips: ['Burnout risk?', 'Ramp time?'], reply: '"Automated clips cut editing under 15 minutes — 30 days hits the tipping point."' },
+          { name: 'Feed Analyst', role: 'Social Strategy', text: '"Feeds reward consistent series cadence far more than borrowing someone else’s audience once."', chips: ['Top KPI?', 'Best hook?'], reply: '"Track 90-day retention and bookmarks; open with the A/B verdict number."' }
         ],
         debates: [
-          { n: 'Mila', r: 'R1', text: 'Editing cost jumped 5× while rates stayed flat.' },
-          { n: 'Bear', r: 'R2', text: 'Skip acting; turn verdicts into high-density cards and auto-clips.' },
-          { n: 'Editor Lead', r: 'R4', text: 'Automate production and pour energy into picking sharper prompts.' }
+          { n: 'Mila', r: 'R1', text: 'Path B buys fast buzz, but 79% decays within 72 hours.' },
+          { n: 'Bear', r: 'R3', text: 'Path A looks slow for two weeks, then halves CAC past Day 35.' },
+          { n: 'Feed Analyst', r: 'R5', text: 'Put 80% of budget into Path A assets and 20% into launch bursts.' }
         ],
         report: [
-          { t: '1. Premise', b: 'Static reach drops 50% more; compare manual video vs dual automation.' },
-          { t: '2. Verdict', b: 'Manual retention sinks to 29%; card + auto-video hits 1.9× revenue.' },
-          { t: '3. Leverage', b: 'Automation cuts time per post by 76%, crossing the burnout cliff.' },
-          { t: '4. Playbook', b: 'Open the first 3 seconds with a hard verdict card, then sharp quotes.' }
+          { t: '1. A/B Setup', b: 'Equal budget comparing Path A (daily matrix short clips) vs Path B (20 paid KOL reposts) over 90 days.' },
+          { t: '2. Core Verdict', b: 'Path A wins 68% of simulations with 52% lower CAC; Path B loses 79% of burst traffic within 72h.' },
+          { t: '3. Turning Point', b: 'Day 35 separates the curves as recurring series trigger algorithmic compounding.' },
+          { t: '4. Execution Playbook', b: 'Ship Path A for 4 weeks to prove winning hooks, then boost top clips with 3–5 niche KOLs.' }
         ],
         replay: [
-          { r: 'R1', v: '1.0×', d: 'Static reach drops; creators rush to video.' },
-          { r: 'R2', v: '0.8×', d: 'Edit fatigue triggers first 28% drop-off.' },
-          { r: 'R3', v: '1.1×', d: 'Dual-format teams test multi-account output.' },
-          { r: 'R4', v: '1.4×', d: 'Data-card video hooks outperform face-cam.' },
-          { r: 'R5', v: '1.7×', d: '71% of manual creators stop posting.' },
-          { r: 'R6', v: '1.9×', d: 'Automation creates nearly 2× revenue gap.' }
+          { r: 'R1', v: 'Path B leads', d: '20 KOL reposts trigger an immediate Day 1 spike.' },
+          { r: 'R2', v: '-79% decay', d: 'Casual clickers drop off sharply after 72 hours.' },
+          { r: 'R3', v: 'Gap closes', d: 'Path A hits Day 30 cadence; organic feed picks up.' },
+          { r: 'R4', v: 'Crossover', d: 'Day 35: Path A overtakes Path B on qualified followers.' },
+          { r: 'R5', v: 'CAC -44%', d: 'Matrix compounding lifts 90-day retention to 61%.' },
+          { r: 'R6', v: 'Path A 68%', d: '90-day verdict: Path A wins at 52% lower CAC.' }
+        ]
+      },
+      'LW-027': {
+        title: 'Polymarket: Fed cuts 50bp in Q1 2027 — market says 38%, what do 200 agents say?',
+        stat: '61% · +23pt',
+        insight: 'Credit tightening and payroll revisions push simulated odds 23pt above Polymarket.',
+        slots: { event: 'the Fed cuts 50bp in Q1 2027', target: 'Polymarket pricing & 2Y yields', metric: 'implied odds edge', horizon: '90 days' },
+        seed: 'Polymarket: Fed Q1 2027 50bp Cut · $48.2M vol',
+        compare: { left: 'Loka sim 61%', right: 'Polymarket 38%' },
+        bars: [['Loka 200-agent simulated odds', '61%'], ['Polymarket current price', '38%'], ['Implied edge spread', '+23pt'], ['Regional credit tightening pass-through', '47%']],
+        insts: [
+          { name: 'Polymarket Liquidity', w: '38¢ YES', d: 'Anchors to prior dot plot; lags payroll revisions' },
+          { name: 'FOMC Voters', w: 'Dovish tilt', d: 'Two weak job prints soften resistance to a 50bp cut' },
+          { name: 'Macro Hedge Funds', w: 'Front-run', d: 'Position early via 2Y Treasuries & SOFR options' }
+        ],
+        cohorts: [
+          { name: 'Quant Traders', w: '28%', d: 'Capture the lag between market odds and macro models' },
+          { name: 'Retail Crowd', w: '46%', d: 'Still anchored to last month’s CPI headlines' },
+          { name: 'Duration Holders', w: '26%', d: 'Buy cheap YES shares to hedge hard-landing risk' }
+        ],
+        scenes: [
+          { t: 'Polymarket at 38% — mispriced?', s: '200 macro, market-maker & retail agents over 90d.', c: '$48.2M traded, yet one second-order link is missing.' },
+          { t: 'Loka 61% vs Market 38% (+23pt)', s: 'Regional credit stress pulls payroll revisions forward.', c: 'MMs anchor to old dot plots; SOFR desks move first.' },
+          { t: '"Buying after payrolls is too late."', s: 'Quant trader quote in Round 4.', c: '"The fattest spread lives 30 days before revision day."' },
+          { t: 'Test any market you watch', s: 'Resolves 2027-03-31 · #LW-027', c: 'Remix with another Polymarket contract URL.' }
+        ],
+        copy: {
+          x: `Polymarket prices a 50bp Fed cut in Q1 2027 at just 38¢ ($48.2M vol).\n\n200-agent Loka World simulation (#LW-027):\n• Simulated probability: 61% (+23pt edge vs market)\n• Key miss: regional bank credit tightening feeds payroll revisions early\n• Quant funds front-run via 2Y Treasuries & SOFR options\n\nMarkets anchor to last month's dot plot; lag opens the spread.`,
+          xhs: `Polymarket: Fed Q1 2027 50bp Cut trades at 38¢ ($48.2M vol).\n\n200-agent simulation:\n• Loka probability: 61% (+23pt edge)\n• Missed driver: regional credit stress hitting payroll revisions\n• Best asymmetry opens 30 days before official revisions.`,
+          script: `Polymarket prices a 50-basis-point Fed cut in Q1 2027 at just 38 percent, while 200 simulated agents land at 61 percent—a 23-point edge. Market makers stay anchored to last month's dot plot and miss how regional credit tightening accelerates payroll revisions.`
+        },
+        quotes: [
+          { name: 'Zoe', role: 'Quant Researcher', text: '"Prediction markets are not oracles — heavy volume at 38¢ mostly reflects last month’s CPI mood."', chips: ['When does it reprice?', 'Main risk?'], reply: '"One soft payroll revision snaps the book past 52¢; sticky services inflation is the main risk."' },
+          { name: 'David', role: 'Polymarket MM', text: '"Until the Fed signals 50bp clearly, retail keeps selling YES, so we quote lower odds."', chips: ['Chase flow?', 'Quote plan?'], reply: '"If SOFR options break out first, we immediately widen and shift our book up."' },
+          { name: 'Macro_Lin', role: 'Rates Trader', text: '"61% is not a guarantee — it simply means 38¢ offers rare asymmetric risk-reward."', chips: ['Sizing tip?', 'Key signal?'], reply: '"Track credit spreads and 2Y yields; scale in gradually for mean reversion."' }
+        ],
+        debates: [
+          { n: 'Zoe', r: 'R1', text: 'Credit stress and payroll revisions push odds well above 38¢.' },
+          { n: 'David', r: 'R2', text: 'Inflation fear keeps real money capped below 45¢ for now.' },
+          { n: 'Macro_Lin', r: 'R4', text: 'Trade the mispricing spread, not certainty.' }
+        ],
+        report: [
+          { t: '1. Market Seed', b: 'Anchored on Polymarket "Fed Q1 2027 50bp Cut" (38¢, $48.2M vol) vs 200-agent simulation.' },
+          { t: '2. Edge Verdict', b: 'Loka simulated odds hit 61%, a +23pt spread above current market pricing.' },
+          { t: '3. Transmission', b: 'Regional credit tightening -> hiring/hours cut -> payroll revision sparks dovish pivot.' },
+          { t: '4. Risk Note', b: 'An oil shock or re-accelerating services CPI drops simulated odds back under 30%.' }
+        ],
+        replay: [
+          { r: 'R1', v: '38%', d: 'Book anchors to prior dot plot with calm positioning.' },
+          { r: 'R2', v: '44%', d: 'Credit stress notes lift early quant YES bids.' },
+          { r: 'R3', v: '51%', d: 'Jobless claims rise twice; odds clear 50%.' },
+          { r: 'R4', v: '57%', d: 'Key voters soften tone; market makers shift up.' },
+          { r: 'R5', v: '60%', d: '2Y yields tumble as options desks front-run.' },
+          { r: 'R6', v: '61%', d: '90-day convergence ends +23pt above initial price.' }
+        ]
+      },
+      'LW-028': {
+        title: 'Polymarket: Open-weights model tops Arena by mid-2027 — is 29% mispriced?',
+        stat: '54% · +25pt',
+        insight: 'Cheaper post-training and 2× release cadence boost single-week #1 spike odds by +25pt.',
+        slots: { event: 'an open-weights model tops Arena by mid-2027', target: 'Polymarket pricing & closed labs', metric: 'top-spot odds edge', horizon: '6 months' },
+        seed: 'Polymarket: Open Model #1 on Arena · $19.6M vol',
+        compare: { left: 'Loka sim 54%', right: 'Polymarket 29%' },
+        bars: [['Loka 200-agent simulated odds', '54%'], ['Polymarket current price', '29%'], ['Implied edge spread', '+25pt'], ['Post-training cost drop (6m)', '-62%']],
+        insts: [
+          { name: 'Open Coalition', w: '2× pace', d: 'Global fine-tuning and synthetic data flywheel' },
+          { name: 'Closed Labs', w: 'Compute lead', d: 'Frontier clusters & private RL hold overall edge' },
+          { name: 'Arena Voting', w: 'Blind preference', d: 'Rewards snappy usability and instruction polish' }
+        ],
+        cohorts: [
+          { name: 'AI Builders & KOLs', w: '40%', d: 'Already ship on open weights at 10× lower cost' },
+          { name: 'Tech Bettors', w: '38%', d: 'Over-index on closed brand prestige at 29¢' },
+          { name: 'Enterprise Buyers', w: '22%', d: 'Adopt hybrid hosting, funding open ecosystem' }
+        ],
+        scenes: [
+          { t: 'Open #1 on Arena? Market says 29%', s: '$19.6M prediction contract stress-tested.', c: 'Arena is blind human taste, not a keynote deck.' },
+          { t: 'Loka 54% vs Market 29% (+25pt)', s: 'Post-training costs fell 62% in six months.', c: '2× release cadence boosts any-week #1 odds.' },
+          { t: '"One snapshot beats full-year lead."', s: 'Eval researcher in Round 3.', c: '"Read the resolution rule — any week counts."' },
+          { t: 'Stress-test contract wording', s: 'Resolves 2027-06-30 · #LW-028', c: 'Remix release pace or flagship delays.' }
+        ],
+        copy: {
+          x: `Polymarket gives open-weights models just a 29% chance to hit #1 on Arena by mid-2027 ($19.6M vol).\n\n200-agent simulation (#LW-028):\n• Simulated probability: 54% (+25pt edge)\n• Key insight: contract pays on hitting #1 at ANY snapshot, not all-year dominance\n• 62% cheaper post-training + 2× release cadence favor a short-window spike.`,
+          xhs: `Open-weights #1 on Arena by mid-2027 trades at 29¢ ($19.6M vol).\n\n• Loka sim: 54% (+25pt edge)\n• Resolution pays on any snapshot hitting #1, not yearly dominance\n• 62% cheaper post-training keeps the gap razor-thin.`,
+          script: `Polymarket gives open-weights models only a 29 percent shot to top Arena by mid-2027, yet 200 simulated agents compute 54 percent. The contract resolves on hitting number one at any snapshot—not dominating all year—which heavily favors open models shipping twice as fast.`
+        },
+        quotes: [
+          { name: 'Chen', role: 'Eval Researcher', text: '"Bettors confuse full-year dominance with touching #1 once — 29¢ prices the wrong question."', chips: ['Open weak spot?', 'How to verify?'], reply: '"Native multimodal lags slightly, yet text-only blind preference can still spike #1."' },
+          { name: 'Aria', role: 'Open Maintainer', text: '"With synthetic reasoning data 62% cheaper, small teams match 6-month-old flagships fast."', chips: ['Closed counter?', 'Big swing?'], reply: '"Closed labs need a step-change architecture jump to stay safely ahead."' },
+          { name: 'OddsMaker', role: 'Event Trader', text: '"Every two-week flagship delay lifts open YES shares by 8 to 12 cents."', chips: ['Hold or trade?', 'Key window?'], reply: '"Trade event-driven pops around Q1 and Q2 major open-weight drops."' }
+        ],
+        debates: [
+          { n: 'Chen', r: 'R1', text: 'Any-snapshot resolution leaves 29¢ severely underpriced.' },
+          { n: 'Aria', r: 'R3', text: 'Open post-training recipes shrunk the lag from 12 months to 2.' },
+          { n: 'OddsMaker', r: 'R5', text: 'A brief closed-lab slip immediately reprices YES above 50¢.' }
+        ],
+        report: [
+          { t: '1. Market Seed', b: 'Polymarket "Open Model #1 on Arena by mid-2027" (29¢, $19.6M vol).' },
+          { t: '2. Edge Verdict', b: '200-agent simulation puts peak odds at 54%, +25pt above the book.' },
+          { t: '3. Rule Leverage', b: 'Markets price average leadership while resolution triggers on a single snapshot peak.' },
+          { t: '4. Risk Note', b: 'An early breakthrough release from a closed lab compresses odds back under 25%.' }
+        ],
+        replay: [
+          { r: 'R1', v: '29%', d: 'Closed-lab prestige keeps open odds depressed.' },
+          { r: 'R2', v: '35%', d: 'Post-training costs drop further; open hits surge.' },
+          { r: 'R3', v: '41%', d: 'Any-snapshot wording triggers smart-money buying.' },
+          { r: 'R4', v: '47%', d: 'Minor flagship slip lifts open YES aggressively.' },
+          { r: 'R5', v: '52%', d: 'New open checkpoint nears #1 tie in blind votes.' },
+          { r: 'R6', v: '54%', d: '6-month simulation closes +25pt above initial price.' }
+        ]
+      },
+      'LW-029': {
+        title: 'Polymarket: BTC closes above $150K this quarter — market 52%, too bullish?',
+        stat: '34% · -18pt',
+        insight: 'Quarter-end ETF rebalancing (~$6.8B) and miner hedging cap close odds at 34%.',
+        slots: { event: 'BTC closes above $150K this quarter', target: 'Polymarket odds & ETF rebalancing', metric: 'close odds spread', horizon: '90 days' },
+        seed: 'Polymarket: BTC > $150K Quarter Close · $86.4M vol',
+        compare: { left: 'Loka sim 34%', right: 'Polymarket 52%' },
+        bars: [['Loka 200-agent simulated odds', '34%'], ['Polymarket current price', '52%'], ['Overpriced bullish bias', '-18pt'], ['Quarter-end ETF rebalance supply', '$6.8B']],
+        insts: [
+          { name: 'Spot ETF Rebalancers', w: '$6.8B', d: 'Mechanically trim overweight crypto into quarter-end' },
+          { name: 'Miners & Whales', w: 'Hedge wall', d: 'Sell calls and futures near $148K–$152K to lock cash' },
+          { name: 'Leveraged Longs', w: '52¢ YES', d: 'Extrapolate linear rallies and crowd close contracts' }
+        ],
+        cohorts: [
+          { name: 'Crypto Perp Bulls', w: '44%', d: 'Confuse an intraday wick with a quarter-end close' },
+          { name: 'Options Desks', w: '32%', d: 'Sell $150K calls and pair with NO shares' },
+          { name: 'DCA Holders', w: '24%', d: 'Skip short-term noise and buy 12% dips calmly' }
+        ],
+        scenes: [
+          { t: 'BTC close >$150K? Market says 52%', s: '$86.4M flagship crypto market tested.', c: 'Touching $150K is easy; closing there is another game.' },
+          { t: 'Loka 34% vs Market 52% (-18pt)', s: 'Final 10 days face ~$6.8B ETF rebalancing supply.', c: 'Miner hedges build a thick ceiling near $150K.' },
+          { t: '"Bulls confuse touch with close."', s: 'Options desk lead in Round 4.', c: '"Rebalance mandates ignore Twitter euphoria."' },
+          { t: 'Check your own market thesis', s: 'Resolves 2027-03-31 · #LW-029', c: 'Remix ETF inflows or liquidity assumptions.' }
+        ],
+        copy: {
+          x: `Polymarket prices BTC closing above $150K this quarter at 52¢ ($86.4M vol).\n\n200-agent Loka World stress test (#LW-029):\n• Simulated probability: 34% (-18pt vs market — overly bullish)\n• Culprit: ~$6.8B forced quarter-end ETF rebalancing + miner hedging around $148K–$150K\n• Bulls confuse "intraday touch" with "quarter-end close."`,
+          xhs: `Polymarket: BTC > $150K Quarter Close at 52¢ ($86.4M vol).\n\n• Loka sim: 34% (-18pt overpriced)\n• Forced ~$6.8B ETF rebalancing hits the final 10 days\n• Intraday touch ≠ quarter-end close.`,
+          script: `Polymarket prices Bitcoin closing above 150K this quarter at 52 percent, while 200 simulated agents put it at just 34 percent—18 points lower. Forced quarter-end ETF rebalancing and miner hedging near 150K make holding the close far harder than touching it intraday.`
+        },
+        quotes: [
+          { name: 'Victor', role: 'Options Desk Lead', text: '"Wicking $155K intraday and closing the quarter over $150K are two totally different trades."', chips: ['Key resistance?', 'What flips it?'], reply: '"Heavy short calls sit at $148K–$152K unless steady spot bids absorb the entire hedge wall."' },
+          { name: 'Mia', role: 'Retail Trader', text: '"With funding hot and CT euphoric, 52¢ genuinely felt cheap at first glance."', chips: ['Avoid trap?', 'Take profit?'], reply: '"Always separate touch vs close contracts before leaning into peak sentiment."' },
+          { name: 'ETF_Ops', role: 'Allocator', text: '"In the last two weeks we trim overweight allocations strictly by mandate, regardless of hype."', chips: ['Supply size?', 'Re-buy later?'], reply: '"Roughly $6–7B in trimming; new-quarter resets often step back in on dips."' }
+        ],
+        debates: [
+          { n: 'Victor', r: 'R1', text: 'Bettors priced touch momentum into a quarter-end close contract.' },
+          { n: 'Mia', r: 'R2', text: 'If rate cuts accelerate, new bids could still absorb hedges.' },
+          { n: 'ETF_Ops', r: 'R4', text: 'Mechanical mandates hit hardest inside the final 10 days.' }
+        ],
+        report: [
+          { t: '1. Market Seed', b: 'Polymarket "BTC > $150K Quarter Close" (52¢, $86.4M vol).' },
+          { t: '2. Edge Verdict', b: 'Loka simulated close odds are 34%, -18pt below current market pricing.' },
+          { t: '3. Supply Wall', b: 'Quarter-end ETF rebalancing (~$6.8B) + miner hedging + short call walls near $150K.' },
+          { t: '4. Risk Note', b: 'Unexpected sovereign or corporate treasury buying could break the wall back above 55%.' }
+        ],
+        replay: [
+          { r: 'R1', v: '52%', d: 'Euphoric sentiment keeps YES above fifty cents.' },
+          { r: 'R2', v: '49%', d: 'Miner hedging picks up, slowing upside thrust.' },
+          { r: 'R3', v: '44%', d: 'Intraday rejection reminds traders close risk matters.' },
+          { r: 'R4', v: '39%', d: 'Quarter-end rebalance window cools ETF inflows.' },
+          { r: 'R5', v: '36%', d: 'Leveraged longs unwind beneath the $150K call wall.' },
+          { r: 'R6', v: '34%', d: 'Simulation closes -18pt below the initial market price.' }
         ]
       }
     };
@@ -4689,6 +5477,7 @@
         insts: c.insts.map((x, i) => ({ ...x, name: e.insts[i].name, w: e.insts[i].w, d: e.insts[i].d })),
         cohorts: c.cohorts.map((x, i) => ({ ...x, name: e.cohorts[i].name, w: e.cohorts[i].w, d: e.cohorts[i].d })),
         scenes: e.scenes,
+        copy: e.copy || c.copy,
         quotes: e.quotes,
         debates: e.debates,
         report: e.report,
@@ -4699,17 +5488,35 @@
     // Wrap key helpers for seamless bilingual switching
     const _origSizeSlot = sizeSlot;
     sizeSlot = function(el) {
-      if (state.uiLang === 'en') {
-        const v = el.value || el.placeholder || '';
-        const w = [...v].length * 9.1 + 16;
-        el.style.width = Math.max(78, Math.min(430, Math.round(w))) + 'px';
-      } else {
-        _origSizeSlot(el);
+      const v = el.value || el.placeholder || '';
+      if (!window._slotMeasureEl) {
+        const s = document.createElement('span');
+        s.style.cssText = 'position:fixed;left:-9999px;top:-9999px;visibility:hidden;white-space:pre;pointer-events:none;';
+        document.body.appendChild(s);
+        window._slotMeasureEl = s;
       }
+      const cs = getComputedStyle(el);
+      const m = window._slotMeasureEl;
+      m.style.fontFamily = cs.fontFamily;
+      m.style.fontSize = cs.fontSize;
+      m.style.fontWeight = cs.fontWeight;
+      m.style.letterSpacing = cs.letterSpacing;
+      m.textContent = v;
+      const measured = Math.ceil(m.getBoundingClientRect().width);
+      el.style.width = Math.max(66, Math.min(560, measured + 16)) + 'px';
     };
 
     renderSeedArea = function() {
       const box = document.getElementById('seedArea');
+      if (!box) return;
+      if (state.scope === 'org') {
+        const n = (state.orgContexts || []).length;
+        const msg = n > 0
+          ? (state.uiLang === 'en' ? `${n} context item${n > 1 ? 's' : ''} attached` : `已附加 ${n} 项项目背景`)
+          : (state.uiLang === 'en' ? 'Drop PDF / MD / TXT above for sharper results' : '支持拖拽 PDF / MD / TXT 到上方');
+        box.innerHTML = `<span class="seed-hint-muted">${esc(msg)}</span>`;
+        return;
+      }
       if (state.seed) {
         box.innerHTML = `<div class="seed-active"><button class="seed-action" onclick="toggleSeedDrawer()"><span>${tr('anchorPrefix')}${esc(state.seed)}</span></button><button class="seed-x" onclick="clearSeed()" title="Remove">×</button></div>`;
       } else {
@@ -4802,6 +5609,7 @@
     };
 
     remixCase = function(id) {
+      state.extraPlans = [];
       const raw = CASES.find(x => x.id === id);
       if (!raw) return;
       const c = lc(raw);
@@ -4815,17 +5623,48 @@
 
     renderSandbox = function() {
       const c = lc(state.active);
-      document.getElementById('s2Title').textContent = state.uiLang === 'en'
-        ? `If ${state.slots.event}, predict ${state.slots.target} on ${state.slots.metric} in ${state.slots.horizon}?`
-        : `如果${state.slots.event}，${state.slots.target}的${state.slots.metric}在 ${state.slots.horizon} 后会怎样？`;
+      const s2El = document.getElementById('s2Title');
+      const extraPlansValid = (state.scope === 'org' && Array.isArray(state.extraPlans))
+        ? state.extraPlans.map((v, i) => ({ letter: String.fromCharCode(67 + i), val: (v || '').trim() })).filter(x => x.val)
+        : [];
+      if (state.scope === 'org' && state.slots.pathB) {
+        if (state.uiLang === 'en') {
+          const plans = [`Plan A "${state.slots.target}"`, `Plan B "${state.slots.pathB}"`, ...extraPlansValid.map(x => `Plan ${x.letter} "${x.val}"`)];
+          const joined = plans.length > 2 ? plans.slice(0, -1).join(', ') + ' or ' + plans[plans.length - 1] : plans.join(' or ');
+          s2El.textContent = `My project goal is ${state.slots.event}, if we run ${joined}, predict ${state.slots.metric} in ${state.slots.horizon}?`;
+        } else {
+          const plans = [`方案 A「${state.slots.target}」`, `方案 B「${state.slots.pathB}」`, ...extraPlansValid.map(x => `方案 ${x.letter}「${x.val}」`)];
+          const joined = plans.length > 2 ? plans.slice(0, -1).join('、') + '或' + plans[plans.length - 1] : plans.join('或');
+          s2El.textContent = `我的项目目标是「${state.slots.event}」，如果用${joined}，预测${state.slots.metric}在 ${state.slots.horizon} 后会怎样？`;
+        }
+      } else {
+        s2El.textContent = state.uiLang === 'en'
+          ? `If ${state.slots.event}, predict ${state.slots.target} on ${state.slots.metric} in ${state.slots.horizon}?`
+          : `如果${state.slots.event}，${state.slots.target}的${state.slots.metric}在 ${state.slots.horizon} 后会怎样？`;
+      }
       const sEl = document.getElementById('s2Seed');
-      if (state.seed) {
+      const orgCtxSummary = (state.scope === 'org' && state.orgContexts && state.orgContexts.length)
+        ? state.orgContexts.map(x => x.label).join(' · ')
+        : '';
+      if (orgCtxSummary) {
+        sEl.textContent = `${state.uiLang === 'en' ? 'Project context: ' : '项目背景：'}${orgCtxSummary}`;
+        sEl.classList.remove('hidden');
+      } else if (state.seed) {
         sEl.textContent = `${tr('anchorPrefix')}${state.seed}`;
         sEl.classList.remove('hidden');
       } else {
         sEl.classList.add('hidden');
       }
-      document.getElementById('instGrid').innerHTML = c.insts.map((x, i) => `
+      const extraInsts = extraPlansValid.map(x => ({
+        name: state.uiLang === 'en' ? `Plan ${x.letter}: ${x.val}` : `方案 ${x.letter}：${x.val}`,
+        w: state.uiLang === 'en' ? 'Custom' : '自定义',
+        d: state.uiLang === 'en' ? 'Added option evaluated alongside Plans A & B' : '已纳入多路径对照推演的自定义候选方案',
+        p: state.uiLang === 'en'
+          ? [['Option', `Plan ${x.letter}`], ['Metric', state.slots.metric], ['Status', 'Ready']]
+          : [['路径', `方案 ${x.letter}`], ['核心指标', state.slots.metric], ['状态', '待对比推演']]
+      }));
+      const allInsts = [...c.insts, ...extraInsts];
+      document.getElementById('instGrid').innerHTML = allInsts.map((x, i) => `
         <button class="role-card ${state.selectedRole === 'i-' + i ? 'selected' : ''}" onclick="selectRole('i',${i})">
           <div class="role-top"><span class="role-name">${esc(x.name)}</span><span class="role-weight num">${x.w}</span></div>
           <div class="role-desc">${esc(x.d)}</div>
@@ -4842,9 +5681,11 @@
       if (!state.selectedRole) detail.classList.add('hidden');
       else {
         const [t, idx] = state.selectedRole.split('-');
-        const obj = t === 'i' ? c.insts[+idx] : allCoh[+idx];
-        detail.innerHTML = obj.p.map(([k, v]) => `<div><span>${esc(k)}</span><strong>${esc(v)}</strong></div>`).join('');
-        detail.classList.remove('hidden');
+        const obj = t === 'i' ? allInsts[+idx] : allCoh[+idx];
+        if (obj) {
+          detail.innerHTML = obj.p.map(([k, v]) => `<div><span>${esc(k)}</span><strong>${esc(v)}</strong></div>`).join('');
+          detail.classList.remove('hidden');
+        }
       }
       document.getElementById('tierHint').textContent = tr('tierHints')[state.tier];
       updateCost();
@@ -5049,9 +5890,17 @@
           </div>
           <table class="rp-assumptions">
             <tr><td>${tr('aEvent')}</td><td>${esc(c.slots.event)}</td></tr>
-            <tr><td>${tr('aTarget')}</td><td>${esc(c.slots.target)}</td></tr>
+            <tr><td>${tr('aTarget')}</td><td>${esc(c.slots.pathB ? (() => {
+              const extras = (state.scope === 'org' && Array.isArray(state.extraPlans))
+                ? state.extraPlans.map((v, i) => ({ l: String.fromCharCode(67 + i), v: (v || '').trim() })).filter(x => x.v)
+                : [];
+              return state.uiLang === 'en'
+                ? [`Plan A "${c.slots.target}"`, `Plan B "${c.slots.pathB}"`, ...extras.map(x => `Plan ${x.l} "${x.v}"`)].join(' / ')
+                : [`方案 A「${c.slots.target}」`, `方案 B「${c.slots.pathB}」`, ...extras.map(x => `方案 ${x.l}「${x.v}」`)].join(' / ');
+            })() : c.slots.target)}</td></tr>
             <tr><td>${tr('aMetric')}</td><td>${esc(c.slots.metric)}</td></tr>
             <tr><td>${tr('aHorizon')}</td><td class="num">${esc(c.slots.horizon)} (${tr('duePrefix')} ${c.due})</td></tr>
+            ${(state.scope === 'org' && state.orgContexts && state.orgContexts.length) ? `<tr><td>${state.uiLang === 'en' ? 'Project Context' : '项目背景'}</td><td>${esc(state.orgContexts.map(x => x.label).join(' · '))}</td></tr>` : ''}
           </table>
         </section>
         <section class="rp-sec" id="rp-2">
@@ -5830,6 +6679,753 @@
       }, 4000);
     };
 
+    /* ================= SCOPE (个人/组织/世界) + TOPIC RECS + ORG A/B + PROJECT CONTEXT + POSTS/ARTICLE/VIDEO ================= */
+    const SCOPE_COPY = {
+      zh: {
+        tabs: { personal: '个人', org: '项目', world: '世界' },
+        kickers: {
+          personal: ['我的关键选项', '外部影响方'],
+          org: ['方案 A / 方案 B 与项目资源', '用户与竞争市场'],
+          world: ['核心机构与路径', '受影响群体']
+        },
+        popTip: '直接打字修改，或选一个示例',
+        addPlan: '+ 添加方案',
+        orPlan: '或方案',
+        planPh: '输入候选方案',
+        topicLabel: '推荐话题',
+        topicRefresh: '换一批',
+        topicToast: '已填入推荐话题，可直接推演或改蓝字',
+        orgCtxTitle: '项目背景（可选，越具体越准）',
+        orgUpload: '↑ 上传文档',
+        orgNoteBtn: '+ 贴链接 / 写现状',
+        orgDemoBtn: '填入示例背景',
+        orgNotePh: '粘贴官网/X 链接，或直接写一句现状（如：3K 粉 · 月预算 $2K）',
+        orgNoteAdd: '添加',
+        orgDemoItems: [
+          { type: 'file', label: 'Loka_Q2_增长Brief.pdf', meta: '148 KB' },
+          { type: 'note', label: '现状：目前 3K 粉 · 月预算 $2,000 · 2 人团队', meta: '' }
+        ],
+        orgCtxAdded: name => `已附加项目背景：${name}`,
+        orgDemoToast: '已填入示例项目背景（可随时删除或上传自己的文档）',
+        scriptHead: '视频口播稿',
+        copyScript: '复制口播稿',
+        bonusHead: '番外金句备选（来自 3 句争议）',
+        bonusPick: '+ 加入番外',
+        bonusPicked: '✓ 已加入',
+        tweetLbl: (i, n) => `推文 ${i}/${n}`,
+        threadHandle: '@loka_world'
+      },
+      en: {
+        tabs: { personal: 'Personal', org: 'Project', world: 'World' },
+        kickers: {
+          personal: ['Your Options', 'External Forces'],
+          org: ['Path A / Path B & Resources', 'Users & Market'],
+          world: ['Institutions & Paths', 'Affected Cohorts']
+        },
+        popTip: 'Type freely, or pick an example',
+        addPlan: '+ Add plan',
+        orPlan: 'or Plan',
+        planPh: 'enter option',
+        topicLabel: 'Try a topic',
+        topicRefresh: 'Shuffle',
+        topicToast: 'Loaded topic — run directly or edit any blue slot',
+        orgCtxTitle: 'Project context (optional, sharper results)',
+        orgUpload: '↑ Upload docs',
+        orgNoteBtn: '+ Add link / note',
+        orgDemoBtn: 'Load sample context',
+        orgNotePh: 'Paste a website / X link or 1-line status (e.g. 3K followers · $2K/mo)',
+        orgNoteAdd: 'Add',
+        orgDemoItems: [
+          { type: 'file', label: 'Loka_Q2_Growth_Brief.pdf', meta: '148 KB' },
+          { type: 'note', label: 'Context: 3K followers · $2K/mo budget · 2-person team', meta: '' }
+        ],
+        orgCtxAdded: name => `Attached project context: ${name}`,
+        orgDemoToast: 'Loaded sample project context — replace or upload your own anytime',
+        scriptHead: 'Voiceover Script',
+        copyScript: 'Copy script',
+        bonusHead: 'Bonus Reel Quotes',
+        bonusPick: '+ Add quote',
+        bonusPicked: '✓ Added',
+        tweetLbl: (i, n) => `Tweet ${i}/${n}`,
+        threadHandle: '@loka_world'
+      }
+    };
+
+    const ORG_PRESETS = {
+      zh: {
+        event: [
+          'X 账号冷启动增长',
+          '12 万粉内容项目变现',
+          'AI SaaS 产品定价策略',
+          '新工具首周冷启动',
+          'AI 应用底层架构选型'
+        ],
+        target: [
+          '矩阵日更短视频',
+          '70% 内容改 $29 付费墙',
+          '免费增值引流',
+          '冲 Product Hunt 榜',
+          '纯闭源 API 方案'
+        ],
+        pathB: [
+          '买 20 位 KOL 转发',
+          '免费结论 + 付费模板',
+          '直接上 $29 付费墙',
+          '深耕垂直社区实测帖',
+          '预留 15% 开源回退链路'
+        ],
+        extraPlans: [
+          '投 5 篇垂类 Newsletter',
+          '做免费小工具拉自然搜索',
+          '上线社区邀请裂变',
+          '投放精准搜索关键词广告'
+        ],
+        metric: ['净增有效关注与获客成本', '净收与新粉增速', '付费转化与 90 天留存', '首月 MRR 达标率', '现金流存活率'],
+        horizon: ['30 天', '90 天', '6 个月', '12 个月']
+      },
+      en: {
+        event: [
+          'X account growth',
+          'a 120K creator project',
+          'AI SaaS pricing',
+          'new tool launch',
+          'AI stack resilience'
+        ],
+        target: [
+          'daily matrix clips',
+          '70% behind $29 paywall',
+          'freemium tier',
+          'Product Hunt push',
+          'closed API only'
+        ],
+        pathB: [
+          '20 paid KOL reposts',
+          'free verdicts + paid templates',
+          'strict $29 paywall',
+          'niche community deep-dives',
+          '15% open-model failover'
+        ],
+        extraPlans: [
+          'sponsor 5 niche newsletters',
+          'free micro-tool SEO',
+          'community referral loop',
+          'targeted search ads'
+        ],
+        metric: ['qualified followers & CAC', 'net revenue & growth', 'paid conversion & retention', '90-day MRR', 'cashflow survival'],
+        horizon: ['30 days', '90 days', '6 months', '12 months']
+      }
+    };
+
+    const TOPIC_POOL = {
+      personal: {
+        zh: [
+          [
+            { q: '拿出 $5,000 每周兼职 15h 做副业，Micro-SaaS、模板还是 SMB 定制更赚？', slots: { event: '我拿出 $5,000 每周兼职 15h 做副业', target: 'Micro-SaaS、模板与 SMB 定制', metric: '胜率对比', horizon: '12 个月' }, caseId: 'LW-021' },
+            { q: '手里有 $15,000 闲钱，提前还高息债、买标普 500 还是 Gap 半年？', slots: { event: '用 $15,000 在还债/标普/Gap 中三选一', target: '个人净资产与生活满意度', metric: '净现金流变化', horizon: '3 年' }, caseId: 'LW-015' },
+            { q: '大厂彻底停招初级程序员，应届生转 AI 全栈还是考公更稳？', slots: { event: '大厂彻底停招初级程序员', target: '应届生转 AI 全栈 vs 考公', metric: '净现金流变化', horizon: '3 年' }, caseId: 'LW-025' }
+          ],
+          [
+            { q: '辞职全职做一人公司前，需要攒够几个月生活费才不会半路崩盘？', slots: { event: '我辞职全职做一人公司并保留 6 个月积蓄', target: '个人净现金流与心理压力', metric: '12 个月存活率', horizon: '12 个月' }, caseId: 'LW-021' },
+            { q: 'BTC 如果 30 天内冲破 $150,000，一次性追高还是分批定投更划算？', slots: { event: '比特币 30 天内冲破 $150,000', target: '散户一次性追高 vs 分批定投', metric: '胜率对比', horizon: '90 天' }, caseId: 'LW-026' },
+            { q: '每周抽 10 小时学 AI 工作流并做 2 个实测作品，1 年后能换来涨薪吗？', slots: { event: '我每周投入 10h 搭建公开 AI 作品集', target: '职场跳槽议价与副业收入', metric: '净现金流变化', horizon: '12 个月' }, caseId: 'LW-025' }
+          ]
+        ],
+        en: [
+          [
+            { q: 'With $5K and 15 hrs/wk, do Micro-SaaS, templates, or SMB custom deals win?', slots: { event: 'I put $5,000 & 15 hrs/wk into a side business', target: 'Micro-SaaS vs templates vs SMB custom', metric: 'win rate', horizon: '12 months' }, caseId: 'LW-021' },
+            { q: 'Split $15K into paying high-APR debt, buying S&P 500, or a 6-month break?', slots: { event: 'I split $15K between debt, S&P 500, or a break', target: 'net worth & wellbeing', metric: 'net cashflow', horizon: '3 years' }, caseId: 'LW-015' },
+            { q: 'If Big Tech halts junior hiring, pivot to AI full-stack or safer civil exams?', slots: { event: 'Big Tech halts junior hiring', target: 'AI full-stack vs civil-service exams', metric: 'net cashflow', horizon: '3 years' }, caseId: 'LW-025' }
+          ],
+          [
+            { q: 'How many months of runway before quitting for a solo business without panic?', slots: { event: 'I quit my job to build solo with 6 mo runway', target: 'personal cashflow & stress', metric: '12-month survival', horizon: '12 months' }, caseId: 'LW-021' },
+            { q: 'If BTC breaks $150K in 30 days, lump-sum chase or weekly DCA?', slots: { event: 'BTC breaks $150K in 30 days', target: 'lump-sum chase vs weekly DCA', metric: 'win rate', horizon: '90 days' }, caseId: 'LW-026' },
+            { q: 'Ship 2 public AI tools in 6 weeks — does it beat 300 job applications?', slots: { event: 'I ship 2 live AI tools in public', target: 'remote startup offer odds', metric: 'win rate', horizon: '6 months' }, caseId: 'LW-025' }
+          ]
+        ]
+      },
+      org: {
+        zh: [
+          [
+            { q: 'X 账号冷启动：方案 A 矩阵日更短视频 vs 方案 B 买 20 位 KOL 转发？', slots: { event: 'X 账号冷启动增长', target: '矩阵日更短视频', pathB: '买 20 位 KOL 转发', metric: '净增有效关注与获客成本', horizon: '90 天' }, caseId: 'LW-023' },
+            { q: '项目变现 A/B：方案 A 70% 内容改 $29 付费墙 vs 方案 B 免费结论 + 付费模板？', slots: { event: '12 万粉内容项目变现', target: '70% 内容改 $29 付费墙', pathB: '免费结论 + 付费模板', metric: '净收与新粉增速', horizon: '6 个月' }, caseId: 'LW-019' },
+            { q: 'AI 产品容灾 A/B：方案 A 纯闭源 API vs 方案 B 预留 15% 开源回退链路？', slots: { event: 'AI 应用底层架构选型', target: '纯闭源 API 方案', pathB: '预留 15% 开源回退链路', metric: '现金流存活率', horizon: '30 天' }, caseId: 'LW-017' }
+          ],
+          [
+            { q: '新工具冷启动：方案 A 冲 Product Hunt 榜 vs 方案 B 深耕垂直社区发实测帖？', slots: { event: '新工具首周冷启动', target: '冲 Product Hunt 榜', pathB: '深耕垂直社区实测帖', metric: '首月付费转化与留存', horizon: '90 天' }, caseId: 'LW-023' },
+            { q: '内容产出 A/B：方案 A 纯真人口播日更 vs 方案 B 数据图卡 + 自动 45s 短视频？', slots: { event: '品牌短视频内容产线', target: '纯真人口播日更', pathB: '数据图卡 + 自动 45s 短视频', metric: '单条获客与完播率', horizon: '6 个月' }, caseId: 'LW-023' },
+            { q: 'SaaS 获客 A/B：方案 A 批量冷邮件触达 vs 方案 B 做免费小工具拉自然搜索？', slots: { event: 'B2B 工具获客渠道', target: '批量冷邮件触达', pathB: '免费小工具 SEO', metric: '获客成本与 90 天留存', horizon: '6 个月' }, caseId: 'LW-019' }
+          ]
+        ],
+        en: [
+          [
+            { q: 'X growth A/B: Path A daily matrix clips vs Path B 20 KOL reposts in 90d?', slots: { event: 'X account growth', target: 'daily matrix clips', pathB: '20 paid KOL reposts', metric: 'qualified followers & CAC', horizon: '90 days' }, caseId: 'LW-023' },
+            { q: 'Monetization A/B: Path A 70% $29 paywall vs Path B free verdicts + templates?', slots: { event: 'a 120K creator project', target: '70% behind $29 paywall', pathB: 'free verdicts + paid templates', metric: 'net revenue & growth', horizon: '6 months' }, caseId: 'LW-019' },
+            { q: 'AI stack A/B: Path A closed API only vs Path B 15% open-model failover?', slots: { event: 'AI stack resilience', target: 'closed API only', pathB: '15% open-model failover', metric: 'cashflow survival', horizon: '30 days' }, caseId: 'LW-017' }
+          ],
+          [
+            { q: 'Launch A/B: Path A Product Hunt push vs Path B niche community deep-dives?', slots: { event: 'new tool launch', target: 'Product Hunt push', pathB: 'niche community deep-dives', metric: 'paid conversion & retention', horizon: '90 days' }, caseId: 'LW-023' },
+            { q: 'Content A/B: Path A manual talking-head vs Path B data card + auto-video?', slots: { event: 'content pipeline', target: 'manual talking-head', pathB: 'data card + auto-video', metric: 'CAC & completion rate', horizon: '6 months' }, caseId: 'LW-023' },
+            { q: 'SaaS acquisition A/B: Path A cold email vs Path B free micro-tool SEO?', slots: { event: 'B2B growth channel', target: 'cold email outreach', pathB: 'free micro-tool SEO', metric: 'CAC & 90d retention', horizon: '6 months' }, caseId: 'LW-019' }
+          ]
+        ]
+      },
+      world: {
+        zh: [
+          [
+            { q: '如果一线城市出租车一夜全换 Robotaxi，外卖骑手时薪会不会先崩？', slots: { event: '一线城市出租车一夜全换 Robotaxi', target: '外卖骑手与出租车司机', metric: '时薪变化', horizon: '12 个月' }, caseId: 'LW-024' },
+            { q: '如果美联储维持高利率且关税再涨 15%，普通家庭现金流会缩水多少？', slots: { event: '美联储维持高利率且关税上调 15%', target: '美国家庭季度可支配现金流', metric: '净现金流变化', horizon: '90 天' }, caseId: 'LW-012' },
+            { q: '如果比特币 30 天内冲破 $150,000，散户追高与定投哪个更容易回撤？', slots: { event: '比特币 30 天内冲破 $150,000', target: '散户一次性追高 vs 分批定投', metric: '胜率对比', horizon: '90 天' }, caseId: 'LW-026' }
+          ],
+          [
+            { q: '如果全球云端 AI API 中断 30 天，多少轻度套壳应用会先触发退款冻结？', slots: { event: '全球云端 AI API 突然中断 30 天', target: 'AI 套壳 SaaS 创业公司', metric: '12 个月存活率', horizon: '30 天' }, caseId: 'LW-017' },
+            { q: '如果大厂连续两年停招初级岗，高校 CS 专业申请量与薪资怎么传导？', slots: { event: '大厂彻底停招初级程序员', target: '应届生转 AI 全栈 vs 考公', metric: '净现金流变化', horizon: '3 年' }, caseId: 'LW-025' },
+            { q: '如果一线城市把高峰时段拥堵费提高一倍，地铁和网约车供需会怎样？', slots: { event: '一线城市高峰拥堵费翻倍', target: '通勤族支出与网约车司机时薪', metric: '净现金流变化', horizon: '6 个月' }, caseId: 'LW-024' }
+          ]
+        ],
+        en: [
+          [
+            { q: 'If every city taxi becomes a Robotaxi overnight, do food couriers break first?', slots: { event: 'tier-1 taxis turn into Robotaxis overnight', target: 'taxi drivers & food couriers', metric: 'hourly pay', horizon: '12 months' }, caseId: 'LW-024' },
+            { q: 'If the Fed holds rates flat with 15% tariffs, how much household cash vanishes?', slots: { event: 'Fed holds rates flat with 15% tariffs', target: 'US household quarterly cashflow', metric: 'net cashflow', horizon: '90 days' }, caseId: 'LW-012' },
+            { q: 'If BTC breaks $150K in 30 days, how often do lump-sum chasers beat DCA?', slots: { event: 'BTC breaks $150K in 30 days', target: 'lump-sum chase vs weekly DCA', metric: 'win rate', horizon: '90 days' }, caseId: 'LW-026' }
+          ],
+          [
+            { q: 'If cloud AI APIs go dark for 30 days, how many wrapper SaaS freeze payouts?', slots: { event: 'cloud AI APIs go dark for 30 days', target: 'AI wrapper SaaS startups', metric: '12-month survival', horizon: '30 days' }, caseId: 'LW-017' },
+            { q: 'If Big Tech freezes junior hiring for two years, where do CS grads go?', slots: { event: 'Big Tech halts junior hiring', target: 'AI full-stack vs civil-service exams', metric: 'net cashflow', horizon: '3 years' }, caseId: 'LW-025' },
+            { q: 'If major cities double rush-hour congestion pricing, who pays the bill?', slots: { event: 'major cities double rush-hour congestion fees', target: 'commuters & ride-hail drivers', metric: 'hourly pay', horizon: '6 months' }, caseId: 'LW-024' }
+          ]
+        ]
+      }
+    };
+
+    const SCOPE_DEFAULT_CASE = { personal: 'LW-021', org: 'LW-023', world: 'LW-024' };
+
+    state.scope = 'personal';
+    state.topicBatchIdx = 0;
+    state.bonusPicked = {};
+    state.orgContexts = [];
+    state.extraPlans = [];
+
+    function renderExtraPlans() {
+      const wrap = document.getElementById('extraPlansWrap');
+      const addBtn = document.getElementById('btnAddPlan');
+      if (!wrap) return;
+      const sc = SCOPE_COPY[state.uiLang];
+      const isOrg = state.scope === 'org';
+      if (!isOrg) {
+        wrap.innerHTML = '';
+        if (addBtn) addBtn.classList.add('hidden');
+        return;
+      }
+      wrap.innerHTML = (state.extraPlans || []).map((val, i) => {
+        const letter = String.fromCharCode(67 + i);
+        return `
+          <span class="ml-txt">${sc.orPlan} ${letter}</span>
+          <span class="slot" data-slot="extra-${i}">
+            <input class="slot-input${(val || '').trim() ? '' : ' empty'}" id="in-extra-${i}" type="text" value="${esc(val || '')}" placeholder="${esc(sc.planPh)}" oninput="onExtraPlanInput(${i}, this.value)" onfocus="openExtraPlanPop(${i})" onclick="openExtraPlanPop(${i})" />
+            <div class="popover hidden" id="pop-extra-${i}"></div>
+          </span>
+          <button type="button" class="plan-del-btn" onclick="removeExtraPlan(${i})" title="Remove">×</button>`;
+      }).join('');
+      (state.extraPlans || []).forEach((_, i) => {
+        const el = document.getElementById('in-extra-' + i);
+        if (el) sizeSlot(el);
+      });
+      if (addBtn) {
+        addBtn.textContent = sc.addPlan;
+        addBtn.classList.toggle('hidden', state.extraPlans.length >= 2);
+      }
+    }
+
+    function addExtraPlan() {
+      if (state.scope !== 'org' || state.extraPlans.length >= 2) return;
+      state.extraPlans.push('');
+      const idx = state.extraPlans.length - 1;
+      renderExtraPlans();
+      const inp = document.getElementById('in-extra-' + idx);
+      if (inp) {
+        inp.focus();
+        openExtraPlanPop(idx);
+      }
+    }
+
+    function onExtraPlanInput(idx, val) {
+      state.extraPlans[idx] = val;
+      const el = document.getElementById('in-extra-' + idx);
+      if (el) {
+        el.classList.toggle('empty', !val.trim());
+        sizeSlot(el);
+      }
+    }
+
+    function openExtraPlanPop(idx) {
+      closePops();
+      const pop = document.getElementById('pop-extra-' + idx);
+      if (!pop) return;
+      const list = ORG_PRESETS[state.uiLang].extraPlans || [];
+      const tip = `<div class="pop-tip">${esc(SCOPE_COPY[state.uiLang].popTip)}</div>`;
+      pop.innerHTML = tip + list.map((txt, oi) => `<button class="pop-opt" onmousedown="pickExtraPlanOpt(event,${idx},${oi})">${esc(txt)}</button>`).join('');
+      pop.classList.remove('hidden');
+    }
+
+    function pickExtraPlanOpt(e, idx, oi) {
+      e.preventDefault();
+      state.extraPlans[idx] = (ORG_PRESETS[state.uiLang].extraPlans || [])[oi] || '';
+      closePops();
+      renderExtraPlans();
+    }
+
+    function removeExtraPlan(idx) {
+      state.extraPlans.splice(idx, 1);
+      renderExtraPlans();
+    }
+
+    function getPresetsForScope(k) {
+      if (state.scope === 'org') return ORG_PRESETS[state.uiLang][k] || [];
+      return (state.uiLang === 'en' ? EN_PRESETS : PRESETS)[k] || [];
+    }
+
+    openPop = function(k) {
+      closePops();
+      const pop = document.getElementById('pop-' + k);
+      if (!pop) return;
+      const list = getPresetsForScope(k);
+      const tip = `<div class="pop-tip">${esc(SCOPE_COPY[state.uiLang].popTip)}</div>`;
+      pop.innerHTML = tip + list.map((txt, i) => `<button class="pop-opt" onmousedown="pickOpt(event,'${k}',${i})">${esc(txt)}</button>`).join('');
+      pop.classList.remove('hidden');
+    };
+    pickOpt = function(e, k, i) {
+      e.preventDefault();
+      state.slots[k] = getPresetsForScope(k)[i];
+      closePops();
+      syncSlots(false);
+    };
+
+    function formatBytes(bytes) {
+      if (!bytes && bytes !== 0) return '';
+      if (bytes < 1024) return `${bytes} B`;
+      if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+      return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+    }
+
+    function renderOrgCtx() {
+      const box = document.getElementById('orgCtx');
+      if (!box) return;
+      const show = state.scope === 'org';
+      box.classList.toggle('hidden', !show);
+      if (!show) return;
+      const sc = SCOPE_COPY[state.uiLang];
+      const setT = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+      setT('orgCtxTitle', sc.orgCtxTitle);
+      setT('btnOrgUpload', sc.orgUpload);
+      setT('btnOrgNote', sc.orgNoteBtn);
+      setT('btnOrgDemo', sc.orgDemoBtn);
+      setT('btnOrgNoteAdd', sc.orgNoteAdd);
+      const noteInp = document.getElementById('orgNoteInput');
+      if (noteInp) noteInp.placeholder = sc.orgNotePh;
+      const chips = document.getElementById('orgCtxChips');
+      if (chips) {
+        chips.innerHTML = (state.orgContexts || []).map((it, i) => {
+          const icon = it.type === 'file' ? '📄' : '🔗';
+          const meta = it.meta ? `<span class="ctx-chip-meta">${esc(it.meta)}</span>` : '';
+          return `<span class="ctx-chip" title="${esc(it.label)}"><span>${icon}</span><span class="ctx-chip-txt">${esc(it.label)}</span>${meta}<button type="button" class="ctx-chip-x" onclick="removeOrgCtx(${i})" aria-label="Remove">×</button></span>`;
+        }).join('');
+      }
+      renderSeedArea();
+    }
+
+    function handleOrgFiles(fileList) {
+      if (!fileList || !fileList.length) return;
+      const arr = Array.from(fileList);
+      arr.forEach(file => {
+        const entry = { type: 'file', label: file.name, meta: formatBytes(file.size) };
+        state.orgContexts.push(entry);
+        if (/\.(txt|md|csv)$/i.test(file.name)) {
+          const reader = new FileReader();
+          reader.onload = () => {
+            const snippet = String(reader.result || '').replace(/\s+/g, ' ').trim().slice(0, 80);
+            if (snippet) {
+              entry.meta = `${formatBytes(file.size)} · ${snippet.length >= 80 ? snippet + '…' : snippet}`;
+              renderOrgCtx();
+            }
+          };
+          reader.readAsText(file);
+        }
+      });
+      renderOrgCtx();
+      toast(SCOPE_COPY[state.uiLang].orgCtxAdded(arr[0].name));
+    }
+
+    function onOrgDrag(e, entering) {
+      e.preventDefault();
+      e.stopPropagation();
+      const box = document.getElementById('orgCtx');
+      if (box) box.classList.toggle('dragover', entering);
+    }
+    function onOrgDrop(e) {
+      e.preventDefault();
+      e.stopPropagation();
+      const box = document.getElementById('orgCtx');
+      if (box) box.classList.remove('dragover');
+      if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) {
+        handleOrgFiles(e.dataTransfer.files);
+      }
+    }
+
+    function toggleOrgNoteRow() {
+      const row = document.getElementById('orgNoteRow');
+      if (!row) return;
+      row.classList.toggle('hidden');
+      if (!row.classList.contains('hidden')) {
+        const inp = document.getElementById('orgNoteInput');
+        if (inp) inp.focus();
+      }
+    }
+
+    function addOrgNote() {
+      const inp = document.getElementById('orgNoteInput');
+      if (!inp) return;
+      const v = inp.value.trim();
+      if (!v) return;
+      const label = v.length > 60 ? v.slice(0, 60) + '…' : v;
+      state.orgContexts.push({ type: 'note', label, meta: '' });
+      inp.value = '';
+      document.getElementById('orgNoteRow').classList.add('hidden');
+      renderOrgCtx();
+      toast(SCOPE_COPY[state.uiLang].orgCtxAdded(label));
+    }
+
+    function loadDemoOrgContext() {
+      const sc = SCOPE_COPY[state.uiLang];
+      const existing = new Set(state.orgContexts.map(x => x.label));
+      sc.orgDemoItems.forEach(it => {
+        if (!existing.has(it.label)) state.orgContexts.push({ ...it });
+      });
+      renderOrgCtx();
+      toast(sc.orgDemoToast);
+    }
+
+    function removeOrgCtx(i) {
+      state.orgContexts.splice(i, 1);
+      renderOrgCtx();
+    }
+
+    function applyMadlibsLayout(scope) {
+      const l1 = document.getElementById('mlLine1');
+      const l2 = document.getElementById('mlLine2');
+      const l3 = document.getElementById('mlLine3');
+      const mlIf = document.getElementById('ml-if');
+      const mlComma = document.getElementById('ml-comma');
+      const mlPredict = document.getElementById('ml-predict');
+      const mlVs = document.getElementById('ml-vs');
+      const mlPathBLbl = document.getElementById('ml-pathB-lbl');
+      const mlOf = document.getElementById('ml-of');
+      const mlIn = document.getElementById('ml-in');
+      const mlEnd = document.getElementById('ml-end');
+      const sEvent = document.getElementById('slot-event');
+      const sTarget = document.getElementById('slot-target');
+      const sPathB = document.getElementById('slot-pathB');
+      const sMetric = document.getElementById('slot-metric');
+      const sHorizon = document.getElementById('slot-horizon');
+      const extraWrap = document.getElementById('extraPlansWrap');
+      const addBtn = document.getElementById('btnAddPlan');
+      if (!l1 || !l2 || !l3 || !sEvent || !sTarget || !sPathB || !sMetric || !sHorizon) return;
+
+      let mlLine3Lead = document.getElementById('ml-line3-lead');
+      if (!mlLine3Lead) {
+        mlLine3Lead = document.createElement('span');
+        mlLine3Lead.className = 'ml-txt';
+        mlLine3Lead.id = 'ml-line3-lead';
+      }
+
+      const d = I18N[state.uiLang];
+      const setPh = (id, v) => { const el = document.getElementById(id); if (el) el.placeholder = v; };
+      const en = state.uiLang === 'en';
+
+      if (scope === 'org') {
+        l3.classList.remove('hidden');
+        mlVs.classList.remove('hidden');
+        mlPathBLbl.classList.remove('hidden');
+        sPathB.classList.remove('hidden');
+        mlLine3Lead.classList.remove('hidden');
+        if (en) {
+          mlIf.textContent = 'My project goal is';
+          mlComma.textContent = ',';
+          mlPredict.textContent = 'if we run Plan A';
+          mlVs.textContent = 'or';
+          mlPathBLbl.textContent = 'Plan B';
+          mlOf.textContent = ',';
+          mlLine3Lead.textContent = 'predict';
+          mlIn.textContent = 'in';
+          mlEnd.textContent = '?';
+          setPh('in-event', 'project goal');
+          setPh('in-target', 'first path');
+          setPh('in-pathB', 'alternative path');
+          setPh('in-metric', 'key metric');
+          setPh('in-horizon', 'horizon');
+          l1.replaceChildren(mlIf, sEvent, mlComma);
+          l2.replaceChildren(mlPredict, sTarget, mlVs, mlPathBLbl, sPathB, ...(extraWrap ? [extraWrap] : []), ...(addBtn ? [addBtn] : []), mlOf);
+          l3.replaceChildren(mlLine3Lead, sMetric, mlIn, sHorizon, mlEnd);
+        } else {
+          mlIf.textContent = '我的项目目标是';
+          mlComma.textContent = '，';
+          mlPredict.textContent = '如果用方案 A';
+          mlVs.textContent = '或';
+          mlPathBLbl.textContent = '方案 B';
+          mlOf.textContent = '，';
+          mlLine3Lead.textContent = '预测';
+          mlIn.textContent = '在';
+          mlEnd.textContent = '后会怎样？';
+          setPh('in-event', '项目目标');
+          setPh('in-target', '第一条方案');
+          setPh('in-pathB', '对比方案');
+          setPh('in-metric', '核心指标');
+          setPh('in-horizon', '时间');
+          l1.replaceChildren(mlIf, sEvent, mlComma);
+          l2.replaceChildren(mlPredict, sTarget, mlVs, mlPathBLbl, sPathB, ...(extraWrap ? [extraWrap] : []), ...(addBtn ? [addBtn] : []), mlOf);
+          l3.replaceChildren(mlLine3Lead, sMetric, mlIn, sHorizon, mlEnd);
+        }
+        mlVs.className = 'ml-txt';
+        renderExtraPlans();
+      } else {
+        l3.classList.add('hidden');
+        mlVs.classList.add('hidden');
+        mlPathBLbl.classList.add('hidden');
+        sPathB.classList.add('hidden');
+        mlLine3Lead.classList.add('hidden');
+        mlVs.className = 'ml-vs hidden';
+        mlIf.textContent = d.mlIf;
+        mlComma.textContent = d.mlComma;
+        mlPredict.textContent = d.mlPredict;
+        mlOf.textContent = d.mlOf;
+        mlIn.textContent = d.mlIn;
+        mlEnd.textContent = d.mlEnd;
+        setPh('in-event', d.phEvent);
+        setPh('in-target', d.phTarget);
+        setPh('in-metric', d.phMetric);
+        setPh('in-horizon', d.phHorizon);
+        l1.replaceChildren(mlIf, sEvent, mlComma);
+        l2.replaceChildren(mlPredict, sTarget, mlOf, sMetric, mlIn, sHorizon, mlEnd);
+        l3.replaceChildren(mlVs, mlPathBLbl, sPathB, ...(extraWrap ? [extraWrap] : []), ...(addBtn ? [addBtn] : []), mlLine3Lead);
+        renderExtraPlans();
+      }
+      const drawer = document.getElementById('seedDrawer');
+      if (scope === 'org' && drawer) drawer.classList.add('hidden');
+    }
+
+    function setScope(scope) {
+      state.scope = scope;
+      state.topicBatchIdx = 0;
+      state.extraPlans = [];
+      document.querySelectorAll('#scopeTabs .scope-btn').forEach(b => b.classList.toggle('active', b.dataset.scope === scope));
+      const raw = CASES.find(c => c.id === SCOPE_DEFAULT_CASE[scope]) || CASES[0];
+      const c = lc(raw);
+      state.active = raw;
+      state.slots = { ...c.slots };
+      state.seed = scope === 'personal' ? '' : (c.seed || '');
+      applyMadlibsLayout(scope);
+      renderOrgCtx();
+      syncSlots(true);
+      renderTopicRecs();
+    }
+
+    function renderTopicRecs() {
+      const grid = document.getElementById('topicGrid');
+      if (!grid) return;
+      const sc = SCOPE_COPY[state.uiLang];
+      const lbl = document.getElementById('topicLabel');
+      const btn = document.getElementById('btnRefreshTopic');
+      if (lbl) lbl.textContent = sc.topicLabel;
+      if (btn) btn.textContent = sc.topicRefresh;
+      const pool = (TOPIC_POOL[state.scope] || TOPIC_POOL.personal)[state.uiLang];
+      const batch = pool[state.topicBatchIdx % pool.length];
+      grid.innerHTML = batch.map((it, i) => `
+        <button class="topic-card" onclick="pickTopic(${i})">
+          <span class="topic-q">${esc(it.q)}</span>
+          <span class="topic-arrow">↗</span>
+        </button>
+      `).join('');
+    }
+
+    function refreshTopicBatch() {
+      state.topicBatchIdx = (state.topicBatchIdx + 1) % 2;
+      renderTopicRecs();
+    }
+
+    function pickTopic(i) {
+      const pool = (TOPIC_POOL[state.scope] || TOPIC_POOL.personal)[state.uiLang];
+      const item = pool[state.topicBatchIdx % pool.length][i];
+      const raw = CASES.find(c => c.id === item.caseId) || CASES[0];
+      state.active = raw;
+      state.slots = { ...item.slots };
+      state.extraPlans = [];
+      state.seed = item.seed || '';
+      renderExtraPlans();
+      syncSlots(true);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      toast(SCOPE_COPY[state.uiLang].topicToast);
+    }
+
+    // Wrap remixCase so Org A/B cards switch the composer cleanly to Org A/B mode
+    const _origRemixCase2 = remixCase;
+    remixCase = function(id) {
+      state.extraPlans = [];
+      const raw = CASES.find(x => x.id === id);
+      if (raw && raw.cats && raw.cats.includes('org') && state.scope !== 'org') {
+        state.scope = 'org';
+        document.querySelectorAll('#scopeTabs .scope-btn').forEach(b => b.classList.toggle('active', b.dataset.scope === 'org'));
+        applyMadlibsLayout('org');
+        renderOrgCtx();
+        renderTopicRecs();
+      } else if (raw && !raw.cats.includes('org') && state.scope === 'org') {
+        state.scope = raw.cats.includes('world') ? 'world' : 'personal';
+        document.querySelectorAll('#scopeTabs .scope-btn').forEach(b => b.classList.toggle('active', b.dataset.scope === state.scope));
+        applyMadlibsLayout(state.scope);
+        renderOrgCtx();
+        renderTopicRecs();
+      }
+      _origRemixCase2(id);
+    };
+
+    // Wrap renderSandbox to show scope-aware headers
+    const _origRenderSandbox2 = renderSandbox;
+    renderSandbox = function() {
+      _origRenderSandbox2();
+      const [k1, k2] = SCOPE_COPY[state.uiLang].kickers[state.scope] || SCOPE_COPY[state.uiLang].kickers.world;
+      const el1 = document.getElementById('kickerInst');
+      const el2 = document.getElementById('kickerCohort');
+      if (el1) el1.textContent = k1;
+      if (el2) el2.textContent = k2;
+    };
+
+    // Posts tab: split X copy into crisp 1/3, 2/3, 3/3 Thread cards
+    function renderPostsContent() {
+      const box = document.getElementById('postsContent');
+      if (!box) return;
+      const c = lc(state.active);
+      const sc = SCOPE_COPY[state.uiLang];
+      if (state.copyTab === 'xhs') {
+        box.innerHTML = `<pre class="xhs-card">${esc(c.copy.xhs)}</pre>`;
+      } else {
+        const blocks = c.copy.x.split(/\n\n+/).map(s => s.trim()).filter(Boolean);
+        const tweets = blocks.length >= 3
+          ? [blocks[0], blocks.slice(1, -1).join('\n\n'), blocks[blocks.length - 1]]
+          : blocks;
+        box.innerHTML = `<div class="thread-list">${tweets.map((tw, i) => `
+          <article class="thread-item">
+            <div class="thread-meta"><strong>${sc.threadHandle}</strong><span class="num">${sc.tweetLbl(i + 1, tweets.length)}</span></div>
+            <p class="thread-text">${esc(tw)}</p>
+          </article>
+        `).join('')}</div>`;
+      }
+      const btn = document.getElementById('copyBtn');
+      if (btn) btn.textContent = tr('copyText');
+    }
+
+    function renderVideoTab() {
+      const c = lc(state.active);
+      const sc = SCOPE_COPY[state.uiLang];
+      const sh = document.getElementById('lblScriptHead');
+      const cs = document.getElementById('btnCopyScript');
+      const bh = document.getElementById('lblBonusHead');
+      const sb = document.getElementById('videoScriptBody');
+      const bl = document.getElementById('bonusList');
+      if (sh) sh.textContent = sc.scriptHead;
+      if (cs) cs.textContent = sc.copyScript;
+      if (bh) bh.textContent = sc.bonusHead;
+      if (sb) {
+        sb.textContent = (c.copy && c.copy.script)
+          ? c.copy.script
+          : (state.uiLang === 'en' ? c.scenes.map((s, i) => `[0${i + 1}] ${s.t}. ${s.c}`).join('\n') : state.active.copy.script);
+      }
+      const dlBtn = document.getElementById('btnDlMp4');
+      if (dlBtn) dlBtn.textContent = state.uiLang === 'en' ? 'Download MP4' : '下载 MP4';
+      if (bl) {
+        bl.innerHTML = c.quotes.map((q, i) => {
+          const key = `${c.id}-${i}`;
+          const picked = !!state.bonusPicked[key];
+          return `
+            <div class="bonus-card ${picked ? 'picked' : ''}">
+              <div class="bonus-text">${esc(q.text)}</div>
+              <div class="bonus-foot">
+                <span>${esc(q.name)} · ${esc(q.role)}</span>
+                <button class="copy-btn" onclick="toggleBonusQuote('${key}')">${picked ? sc.bonusPicked : sc.bonusPick}</button>
+              </div>
+            </div>`;
+        }).join('');
+      }
+      setVideoRatio(state.vRatio);
+      renderScene();
+    }
+
+    function toggleBonusQuote(key) {
+      state.bonusPicked[key] = !state.bonusPicked[key];
+      renderVideoTab();
+      if (state.bonusPicked[key]) toast(tr('toastBonus'));
+    }
+
+    async function copyScriptText() {
+      const c = lc(state.active);
+      const txt = (c.copy && c.copy.script)
+        ? c.copy.script
+        : (state.uiLang === 'en' ? c.scenes.map((s, i) => `[0${i + 1}] ${s.t}. ${s.c}`).join('\n') : state.active.copy.script);
+      try { await navigator.clipboard.writeText(txt); } catch (_) {}
+      toast(tr('toastCopy'));
+    }
+
+    switchCopy = function(t) {
+      state.copyTab = t === 'xhs' ? 'xhs' : 'x';
+      document.querySelectorAll('.copy-tabs button').forEach(b => b.classList.toggle('active', b.dataset.copy === state.copyTab));
+      renderPostsContent();
+    };
+
+    renderCopy = function() {
+      renderPostsContent();
+    };
+
+    const _origRenderResult2 = renderResult;
+    renderResult = function() {
+      _origRenderResult2();
+      renderPostsContent();
+      renderVideoTab();
+    };
+
+    switchRTab = function(t) {
+      if (t !== 'replay') {
+        stopReplay();
+        if (ARENA.rafId) { cancelAnimationFrame(ARENA.rafId); ARENA.rafId = null; }
+      }
+      if (t !== 'video') stopPlay();
+      state.rTab = t;
+      document.querySelectorAll('.r-tabs .u-tab').forEach(b => b.classList.toggle('active', b.dataset.tab === t));
+      ['verdict', 'report', 'video', 'debate', 'replay'].forEach(k => {
+        const el = document.getElementById('tab-' + k);
+        if (el) el.classList.toggle('hidden', k !== t);
+      });
+      if (t === 'video') renderVideoTab();
+      if (t === 'replay') requestAnimationFrame(() => renderReplay());
+    };
+
+    const _origApplyStaticI18n = applyStaticI18n;
+    applyStaticI18n = function() {
+      _origApplyStaticI18n();
+      const d = I18N[state.uiLang];
+      const sc = SCOPE_COPY[state.uiLang];
+      const setT = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+      setT('scope-personal', sc.tabs.personal);
+      setT('scope-org', sc.tabs.org);
+      setT('scope-world', sc.tabs.world);
+      setT('rtab-video', d.rtabs.video);
+      applyMadlibsLayout(state.scope);
+      renderExtraPlans();
+      renderOrgCtx();
+      renderTopicRecs();
+      renderPostsContent();
+      renderVideoTab();
+    };
+
+    // Keep Personal scope as clean initial default (no fake Twin anchor attached)
+    setScope('personal');
+    applyStaticI18n();
     syncSlots(false);
     renderCatTabs();
     renderPlaza();
