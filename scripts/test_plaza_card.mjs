@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { exampleCard, plazaCard, plazaMeta } from '../src/screens/v2/plaza_card.js';
+import { comparisonView, exampleCard, plazaCard, plazaFeed, plazaMeta } from '../src/screens/v2/plaza_card.js';
 import { CASES, localizeCase } from '../src/screens/v2/v2_data.js';
 
 test('bundled demos retain localized comparisons, duration and an explicit example label', () => {
@@ -8,13 +8,95 @@ test('bundled demos retain localized comparisons, duration and an explicit examp
     for (const lang of ['zh', 'en']) {
       const c = localizeCase(example, lang);
       const card = exampleCard(c, lang);
-      assert.equal(card.meta, (lang === 'en' ? 'Demo' : '示例') + ' · ▶ ' + c.duration);
+      assert.equal(card.badge, lang === 'en' ? 'Demo' : '示例');
+      assert.equal(card.meta, '▶ ' + c.duration);
       assert.equal(card.left, c.compare.left);
       assert.equal(card.right, c.compare.right);
       assert.deepEqual(card.chart, { type: 'split', pct: c.compare.pct });
       assert.equal(plazaCard({ ...c, _isReal: true }, lang).chart, null);
     }
   }
+});
+
+function run(id, slots = {}, extra = {}) {
+  return { id, projectId: 'project-' + id, scope: 'personal', cats: ['personal'],
+    plaza: plazaMeta({ slots: { event: '练习钢琴，每天投入 2 小时', target: '考级', metric: '通过率',
+      horizon: '6 个月', ...slots } }), ...extra };
+}
+
+test('same inputs group by question, independent of result, keeping all reports reachable', () => {
+  const runs = [run('new', {}, { stat: '56%' }), run('other', { target: '比赛' }),
+    run('old', { event: '每天投入2h 练习钢琴' }, { stat: '51%' }), run('older')];
+  const feed = plazaFeed(runs, [], 'all');
+  assert.deepEqual(feed.map(x => [x.item.id, x.others.length]), [['new', 2], ['other', 0]]);
+  const { item, others } = feed[0];
+  const { rows, common } = comparisonView([item, ...others], 'zh');
+  assert.equal(common, false);
+  assert.deepEqual(rows.map(row => row.id), ['project-new', 'project-old', 'project-older']);
+  assert.equal(rows[0].stat, '56%');
+  assert.equal(rows[1].stat, '51%');
+  assert.equal(feed.length, 2);
+});
+
+test('comparison summarizes identical displayed results only when their metrics agree', () => {
+  const metric = { kind: 'probability', label_en: 'Renewal', unit: '%', tier: 'direct' };
+  const a = run('a', {}, { metric, stat: '22%' });
+  const b = run('b', {}, { metric, stat: '22%' });
+  a.plaza = plazaMeta({ created_at: '2026-09-21T14:00:00Z', agents: 17, rounds: 3 });
+  const { rows, common } = comparisonView([a, b], 'en');
+  assert.equal(common, true);
+  assert.match(rows[0].details, /2026/);
+  assert.equal(rows[0].differences, '17 agents · 3 rounds');
+  assert.equal(rows[1].details, '#b');
+  for (const change of [{ unit: 'pt' }, { tier: 'conditional' }, { label_en: 'Churn' }, { horizon: '2y' }]) {
+    assert.equal(comparisonView([a, { ...b, metric: { ...metric, ...change } }], 'en').common, false);
+  }
+  assert.equal(comparisonView([a, { ...b, stat: '23%' }], 'en').common, false);
+  assert.equal(comparisonView([a, { ...b, bars: [{ label: 'Plan B', val: '22%' }] }], 'en').common, false);
+});
+
+test('shared context appears once; run-specific group sizes and assumptions remain visible', () => {
+  const metric = { kind: 'range', tier: 'conditional', label_zh: '每日产量', requested_zh: '按期交货率',
+    reason_zh: '缺少订单分布。', unit: '件' };
+  const create = (id, cohorts) => {
+    const c = run(id, { event: '设备每天运转 6 小时', target: '生产线', metric: '交付概率' },
+      { metric, stat: '10–20 件', insight: '假设设备利用率不变。' });
+    c.plaza = plazaMeta({ slots: c.plaza.slots, agents: 16, rounds: 5, cohort_count: cohorts, source_count: 2 });
+    return c;
+  };
+  const a = create('a', 5);
+  const b = create('b', 8);
+  const view = comparisonView([a, b], 'zh');
+  assert.deepEqual(view.conditions.map(pair => pair[1]), [
+    '设备每天运转 6 小时', '生产线', '按期交货率 · 6 个月', '16 位智能体 · 5 轮讨论 · 2 条引用',
+  ]);
+  assert.deepEqual(view.rows.map(row => row.differences), ['5 类模拟人群', '8 类模拟人群']);
+  assert.equal(view.explanation, a.insight);
+  assert.equal(view.reason, metric.reason_zh);
+  b.insight = '假设加班。';
+  assert.equal(comparisonView([a, b], 'zh').explanation, '');
+});
+
+test('different constraints, negative qualifications and incomplete inputs never collapse', () => {
+  const items = [run('0'), run('1', { event: '练习钢琴，每天投入3h' }), run('2', { horizon: '8 个月' }),
+    run('3', { metric: '得分' }), run('4', { plans: ['甲', '乙'] }), run('5', { currency: 'EUR' }),
+    run('6', {}, { scope: 'world' }), run('7', {}, { seed: '不同材料' }), run('8', { event: '每天投入不到2小时练习钢琴' }),
+    run('9', { event: 'A pays B $420' }), run('10', { event: 'B pays A $420' }),
+    run('11', { event: 'A pays B $240' }), run('12', { target: '' }), run('13', { target: '' })];
+  assert.equal(plazaFeed(items, [], 'all').length, items.length);
+});
+
+test('a category selects its own representative, then pending runs, then matching demos', () => {
+  const pending = run('archive', {}, { bilingual: { en: { historical_warning: 'invalid' } } });
+  const unknown = run('unknown', {}, { metric: { status: 'insufficient' } });
+  const active = run('current', {}, { metric: { status: 'conditional' } });
+  const items = [pending, run('different-tab', {}, { cats: ['cashflow'] }), unknown, active];
+  const demos = [run('demo'), run('demo2', {}, { cats: ['cashflow'] })];
+  const ids = cat => plazaFeed(items, demos, cat).map(x => x.item.id);
+  assert.deepEqual(ids('personal'), ['current', 'archive', 'unknown', 'demo']);
+  assert.deepEqual(ids('all'), ['different-tab', 'archive', 'unknown', 'demo', 'demo2']);
+  assert.deepEqual(ids('world'), []);
+  assert.equal(plazaFeed([], CASES, 'all').length, CASES.length);
 });
 
 test('binary outcomes retain extreme values, without visual minimums', () => {

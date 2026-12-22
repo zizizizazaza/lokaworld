@@ -789,6 +789,9 @@ def test_v2_publication_workflow_to_exports(app_ctx, monkeypatch, has_inputs):
     feed = client.get("/api/plaza").get_json()["data"][0]
     assert data["content_version"] == feed["content_version"] == 3
     assert data["metric"] == feed["metric"] == quant["metric"]
+    assert feed["cohort_count"] == len(data["zh"]["cohorts"])
+    assert feed["source_count"] == len(data["zh"]["report6"]["sec2_metrics"]["sources"])
+    assert "report6" not in feed["zh"] and "cohorts" not in feed["zh"]
     for lang, filename in (("zh", "05c_report.md"), ("en", "05c_report.en.md")):
         pack = data[lang]
         assert pack["article"]["sections"] and "article" not in feed[lang]

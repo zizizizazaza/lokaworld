@@ -10,7 +10,7 @@
 import './v2.css';
 import { comparisonSetup, measures, sandboxRoles, scenarioPlan } from './comparison.js';
 import { buildPublication, matrixView, isConditional, metricView, evidenceView, stripMdHeadingPrefix, sensitivityPoints } from './publication.js';
-import { exampleCard, plazaCard } from './plaza_card.js';
+import { comparisonView, exampleCard, plazaCard, plazaFeed } from './plaza_card.js';
 import {
   CATS,
   PRESETS,
@@ -240,6 +240,7 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
           <nav class="tabs-underline" data-ref="catTabs" aria-label="案例分类"></nav>
         </div>
         <div class="grid-3" data-ref="plazaGrid"></div>
+        <dialog class="run-compare" data-ref="runCompare" aria-labelledby="runCompareTitle"></dialog>
       </section>
     </main>
 
@@ -666,6 +667,7 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     remixedFrom: null,
     cat: 'all',
     plazaRealCases: [],
+    comparisonOrigin: null,
     plazaActivity: [],
     active: CASES[1],
     // Screen 2 dynamic topic analysis
@@ -1322,6 +1324,9 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
   }
 
   function goScreen(n) {
+    q('runCompare').close();
+    const origin = state.comparisonOrigin;
+    state.comparisonOrigin = null;
     closeShareModal();
     stopStoryboardPlay();
     stopVideoPoll();
@@ -1331,8 +1336,16 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     [1, 2, 3].forEach(i => q(`screen${i}`)?.classList.toggle('hidden', i !== n));
     q('backLink')?.classList.toggle('hidden', n === 1);
     if (n === 1) {
+      q('backLink').textContent = tr('back');
       syncStudioUrl(null);
       renderPlaza();
+      if (origin) {
+        window.scrollTo({ top: origin.y, behavior: 'instant' });
+        const trigger = q('plazaGrid').querySelector(`[data-plaza-group="${CSS.escape(origin.group)}"]`);
+        trigger?.focus({ preventScroll: true });
+        if (trigger) showRunComparison(origin.group, origin.selected);
+        return;
+      }
     }
     if (n === 2) renderSandbox();
     if (n === 3) {
@@ -1370,13 +1383,56 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     return `<div class="tension-bar ${chart.type}" aria-hidden="true">${fill}</div>`;
   }
 
+  function showRunComparison(group, selected) {
+    const entry = plazaFeed(state.plazaRealCases, [], state.cat).find(x => x.item.projectId === group);
+    if (!entry?.others?.length) return;
+    const en = state.uiLang === 'en';
+    const dialog = q('runCompare');
+    const { rows, common, conditions, explanation, reason } = comparisonView([entry.item, ...entry.others].map(lc), state.uiLang);
+    const first = rows[0];
+    dialog.dataset.group = group;
+    dialog.innerHTML = `
+      <div class="run-panel">
+        <header>
+          <h2 id="runCompareTitle">${en ? 'Compare runs' : '同题对比'}</h2>
+          <span>${en ? `${rows.length} runs` : `${rows.length} 次推演`}</span>
+          <button type="button" data-close-compare aria-label="${en ? 'Close' : '关闭'}" autofocus>
+            <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="m5 5 10 10M15 5 5 15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+          </button>
+        </header>
+        <div class="run-list">
+          <dl class="run-inputs">
+            ${conditions.map(([label, value]) => `<dt>${esc(label)}</dt><dd>${esc(value)}</dd>`).join('')}
+          </dl>
+          ${common ? `<div class="run-common">
+            <span>${esc(first.caption)}</span>
+            <div>${en ? `All ${rows.length} runs` : `本组 ${rows.length} 次均为`} <strong class="num ${first.tone}">${esc(first.stat)}</strong></div>
+            ${explanation ? `<p>${esc(explanation)}</p>` : ''}
+            ${reason ? `<p class="run-limit">${esc(reason)}</p>` : ''}
+          </div>` : ''}
+          ${rows.map((row, i) => `
+            <button type="button" class="run-entry" data-run-id="${esc(row.id)}" title="${en ? 'Open full report' : '查看完整报告'}">
+              <span class="run-info">
+                <span class="run-details num">${i === 0 ? `<b>${en ? 'Latest' : '最新'}</b> ` : ''}${esc(row.details)}
+                  ${row.differences ? `<span class="run-difference">${esc(row.differences)}</span>` : ''}</span>
+                <span class="run-title">${esc(row.title)}</span>
+                ${common ? '' : `<span class="run-value"><strong class="num ${row.tone}">${esc(row.stat)}</strong> ${esc(row.caption)}</span>`}
+                ${!explanation && row.insight ? `<span class="run-value">${esc(row.insight)}</span>` : ''}
+              </span>
+              <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="m7 4 5 5-5 5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>`).join('')}
+        </div>
+      </div>`;
+    dialog.showModal();
+    if (selected) dialog.querySelector(`[data-run-id="${CSS.escape(selected)}"]`)?.focus();
+  }
+
   function renderPlaza() {
     const grid = q('plazaGrid');
     if (!grid) return;
-    // Wait for the first feed response so late results don't displace a demo
-    // under the pointer. Filtering preserves the public-first order in allCases.
+    // Wait for the first feed response so late results don't displace a demo.
     const list = state.plazaLoaded
-      ? allCases().filter(c => state.cat === 'all' || c.cats?.includes(state.cat))
+      ? plazaFeed(state.plazaRealCases, CASES, state.cat)
       : [];
     if (!list.length) {
       grid.textContent = state.plazaLoaded
@@ -1384,18 +1440,24 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
         : (state.uiLang === 'en' ? 'Loading public simulations…' : '正在加载公开推演…');
       return;
     }
-    grid.innerHTML = list.map(raw => {
+    const en = state.uiLang === 'en';
+    grid.innerHTML = list.map(({ item: raw, others }) => {
       const c = lc(raw);
       const liked = !!state.likedIds[c.id];
       const likeCount = (Number(c.likes) || 0) + (liked ? 1 : 0);
       const card = raw._isReal ? plazaCard(c, state.uiLang) : exampleCard(c, state.uiLang);
-      const metaLeft = `${esc(c.views ?? 0)} ${esc(tr('views'))}`;
+      const metaLeft = raw._isReal ? `${c.views ?? 0} ${tr('views')}`
+        : en ? `${c.views} demo views` : `模拟浏览 ${c.views}`;
+      const meta = others?.length ? `<button type="button" class="plaza-compare" data-plaza-group="${esc(raw.projectId)}" aria-haspopup="dialog">
+        <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true"><path d="m8 1 7 4-7 4-7-4zM1 8l7 4 7-4M1 11l7 4 7-4" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/></svg>
+        ${en ? `Compare ${others.length + 1}` : `对比 ${others.length + 1} 次`}
+      </button>` : `<span class="dur num">${card.badge ? `<span class="plaza-demo">${esc(card.badge)}</span>` : ''}${esc(card.meta)}</span>`;
       return `
       <article class="card ${card.tone}" data-open-case="${esc(c.id)}">
         <h3 class="card-q" title="${esc(card.title)}">${esc(card.title)}</h3>
         <div class="card-verdict-row">
           <span class="stat-hero num" title="${esc(card.stat)}">${esc(card.stat)}</span>
-          <span class="dur num">${esc(card.meta)}</span>
+          ${meta}
         </div>
         <div class="tension-wrap" title="${esc(card.hint || [card.left, card.right].filter(Boolean).join(' · '))}">
           <div class="tension-labels">
@@ -1405,7 +1467,7 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
           ${plazaBar(card.chart)}
         </div>
         <div class="card-foot">
-          <span class="crowd-text num">${metaLeft}</span>
+          <span class="crowd-text num">${esc(metaLeft)}</span>
           <div class="card-ops">
             <button type="button" class="like-btn ${liked ? 'liked' : ''} num" data-like-case="${esc(c.id)}">▲ ${likeCount}</button>
             <button type="button" class="remix-link" data-remix-case="${esc(c.id)}">Remix ↗</button>
@@ -1521,11 +1583,11 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     goScreen(3);
   }
 
-  async function openRealProject(projectId, shareToken = null) {
+  async function openRealProject(projectId, shareToken = null, initialTab = 'verdict') {
     if (!projectId) return;
     if (state.loadingProjectId === projectId) return;
     state.loadingProjectId = projectId;
-    state.rTab = 'verdict';
+    state.rTab = initialTab;
     state.pubType = 'posts';
     state.vScene = 0;
     state.vSec = 0;
@@ -1544,6 +1606,7 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     state.screen = 3;
     [1, 2, 3].forEach(i => q(`screen${i}`)?.classList.toggle('hidden', i !== 3));
     q('backLink')?.classList.remove('hidden');
+    q('backLink').textContent = backLabel();
     q('s3Loading')?.classList.remove('hidden');
     const lt = q('s3LoadingText');
     if (lt) lt.textContent = tr('loadingProject');
@@ -1571,6 +1634,7 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
       renderResult();
       checkRealVideoStatus(caseObj);
     } catch (err) {
+      if (state.loadingProjectId !== projectId) return;
       q('s3Loading')?.classList.add('hidden');
       q('resultWrap')?.classList.remove('hidden');
       toast(err.message || 'Failed to load simulation');
@@ -4832,13 +4896,17 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
   }
 
   /* ================= BILINGUAL i18n SYNC ================= */
+  function backLabel() {
+    return state.comparisonOrigin ? (state.uiLang === 'en' ? '← Back to comparison' : '← 返回同题对比') : tr('back');
+  }
+
   function applyStaticI18n() {
     const d = I18N[state.uiLang];
     const sc = scCopy();
     const setT = (ref, v) => { const el = q(ref); if (el) el.textContent = v; };
     const setPh = (ref, v) => { const el = q(ref); if (el) el.placeholder = v; };
 
-    setT('backLink', d.back);
+    setT('backLink', backLabel());
     setT('scope-personal', sc.tabs.personal);
     setT('scope-org', sc.tabs.org);
     setT('scope-world', sc.tabs.world);
@@ -5001,6 +5069,21 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
       closeShareModal();
       return;
     }
+    const dialog = q('runCompare');
+    if (dialog.open) {
+      const row = t.closest('[data-run-id]');
+      if (row) {
+        const run = state.plazaRealCases.find(c => c.projectId === row.dataset.runId);
+        if (!run) return;
+        state.comparisonOrigin = { group: dialog.dataset.group, selected: run.projectId, y: window.scrollY };
+        dialog.close();
+        window.scrollTo({ top: 0, behavior: 'instant' });
+        openRealProject(run.projectId, run.shareToken, 'report');
+      } else if (t === dialog || t.closest('[data-close-compare]')) {
+        dialog.close();
+      }
+      return;
+    }
 
     // 1. Scope tab switching
     const scopeBtn = t.closest('[data-scope]');
@@ -5053,7 +5136,11 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
         }
         return;
       }
-      if (act === 'go-home') { goScreen(1); return; }
+      if (act === 'go-home') {
+        if (state.comparisonOrigin) state.loadingProjectId = null;
+        goScreen(1);
+        return;
+      }
       if (act === 'nav-research') { state.userMenuOpen = false; onResearch && onResearch(); return; }
       if (act === 'nav-dashboard') { state.userMenuOpen = false; onDashboard && onDashboard(); return; }
       if (act === 'nav-legacy') { state.userMenuOpen = false; onLegacy && onLegacy(); return; }
@@ -5143,6 +5230,7 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
       if (act === 'cancel-run') { handleCancelRun(); return; }
       if (act === 'remix-current') {
         const id = state.active.id;
+        state.comparisonOrigin = null;
         goScreen(1);
         setTimeout(() => remixCase(id), 140);
         return;
@@ -5214,7 +5302,12 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
       return;
     }
 
-    // 8. Plaza like / remix / open card
+    // 8. Plaza compare / like / remix / open card
+    const groupBtn = t.closest('[data-plaza-group]');
+    if (groupBtn) {
+      showRunComparison(groupBtn.dataset.plazaGroup);
+      return;
+    }
     const likeBtn = t.closest('[data-like-case]');
     if (likeBtn) {
       e.stopPropagation();
@@ -5614,6 +5707,8 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
   };
 
   root._onDeactivate = () => {
+    q('runCompare').close();
+    state.comparisonOrigin = null;
     closeShareModal();
     stopStoryboardPlay();
     stopVideoPoll();

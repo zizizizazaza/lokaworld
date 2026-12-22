@@ -133,6 +133,25 @@ def _is_valid_project_id(project_id: str) -> bool:
     return bool(pid and len(pid) <= 128 and "/" not in pid and "\\" not in pid and ".." not in pid and pid not in (".", ".."))
 
 
+def _comparison_counts(verdict: Dict[str, Any]) -> Dict[str, int]:
+    """Only expose counts from a published report, never its participants or source details."""
+    if verdict.get("content_version") != 3 or verdict.get("historical_warning"):
+        return {}
+    pack = verdict.get("zh") or verdict.get("en") or verdict
+    if not isinstance(pack, dict):
+        return {}
+    counts = {}
+    cohorts = pack.get("cohorts")
+    if isinstance(cohorts, list):
+        counts["cohort_count"] = len(cohorts)
+    report = pack.get("report6")
+    metrics = report.get("sec2_metrics") if isinstance(report, dict) else None
+    sources = metrics.get("sources") if isinstance(metrics, dict) else None
+    if isinstance(sources, list):
+        counts["source_count"] = len(sources)
+    return counts
+
+
 def _sanitize_slots(raw: Any) -> Optional[Dict[str, str]]:
     if not isinstance(raw, dict):
         return None
@@ -247,6 +266,7 @@ def list_plaza():
             "slots": slots,
             "compare": verdict.get("compare"),
             "video_ready": video_ready,
+            **_comparison_counts(verdict),
         }
         if video_ready and pdir is not None:
             duration = _video_metadata(pdir).get("duration_s")
