@@ -201,15 +201,18 @@ def _queries(subject, spec, countries, year, llm_fn):
             plan = options[index - 1]
         if pricing and (not plan or index in covered):
             continue
+        occupation = ""
         product = _label(row.get("product"))
-        if pricing and unit.endswith("/hour"):
+        if plan and unit.endswith("/hour"):
             occupation = _label(row.get("occupation")) or product
-            generic = r"freelancers?|services?|hourly|custom(?: work)?|agency|business|定制|服务|副业|兼职|自由职业者"
-            source = plan["label"] + " " + task["activity"]
-            if (not product or product.casefold() not in q.casefold() or len(occupation) < 2
-                    or any(re.fullmatch(generic, term, re.I) for term in (product, occupation))
-                    or not _occupation_match(occupation, source)
-                    or (product.isascii() == occupation.isascii() and not _occupation_match(product, source))):
+            source = plan["label"] + " " + str(spec.get("event") or "")
+            if product.casefold() not in q.casefold() or not occupation_supported(occupation, product, source):
+                continue
+        if pricing and unit.endswith("/item") and re.search(
+                r"定制|按需开发|咨询服务|代办|外包|bespoke|custom(?:ization)?|consulting|outsourc", plan["label"], re.I):
+            # A ready-made download is not a quote for doing custom work.
+            if re.search(r"template|download|模板|下载", q + " " + product, re.I) and not re.search(
+                    r"模板|下载|template|download", plan["label"], re.I):
                 continue
         if pricing and currency == "USD":
             if unit == "USD/month" and (re.search("hourly|freelanc|developer|hiring", q, re.I) or
@@ -225,7 +228,7 @@ def _queries(subject, spec, countries, year, llm_fn):
         if _PRIVATE.search(q) or "@" in q:
             continue
         covered.add(index if plan else 0)
-        queries.setdefault(q.casefold(), dict(query=q[:120], product=product if plan else "",
+        queries.setdefault(q.casefold(), dict(query=q[:120], product=product if plan else "", occupation=occupation,
                                                plan_id=plan["id"] if plan else "", unit=unit if plan else ""))
     return list(queries.values())[:4]
 
@@ -267,6 +270,16 @@ def _search(queries, search_fn, cancel_check):
         except Exception:
             failed += 1
     return hits, failed
+
+
+def occupation_supported(occupation, product, source):
+    """Require a stated trade in the plan or activity before using an hourly offer."""
+    generic = (r"(?:[a-z]+\s+)?(?:custom|services?|business|work)|[A-Za-z]*\s*(?:定制|服务|兼职)|"
+               r"freelancers?|hourly|agency|副业|自由职业者|企业|中小企业|smb|sme|b2b")
+    return (bool(product) and len(occupation) >= 2
+            and not any(re.fullmatch(generic, term, re.I) for term in (product, occupation))
+            and _occupation_match(occupation, source)
+            and (product.isascii() != occupation.isascii() or _occupation_match(product, source)))
 
 
 def _occupation_match(product, text):
@@ -469,6 +482,7 @@ def _validate(candidate, h, year, target=None):
         return
     origin = _label(c.get("origin"))
     return dict(**labels, verified=True, source=h["url"], title=h["title"], quote=quote, specialty=specialty,
+                occupation=h.get("occupation") or specialty,
                 counts=list(counts) if counts else None,
                 origin=origin if origin and origin in h["text"] else "",
                 as_of=date, published=h["date"][:10], hit=h["hit"], role=role,

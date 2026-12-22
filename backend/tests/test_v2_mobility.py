@@ -37,6 +37,7 @@ def test_normalized_stress_test_without_local_data(question):
         assert scenario["stat"] == "4.8–16.7%"
         assert scenario["stat"] in scenario["summary"]
         assert "1 − 1/(1 + g)" in str(scenario["workings"])
+        assert "4.5%" in str(scenario["workings"]) and "1.10" in str(scenario["workings"])
         assert "9.1%" in scenario["cases"][1] and "9.1%" in scenario["article"]
         assert not scenario["sources"]
         assert "1,700" not in str(scenario) and "20,000" not in str(scenario)

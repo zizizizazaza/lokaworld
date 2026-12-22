@@ -526,7 +526,9 @@ def build_v2_world(
         user_prompt += f"\n--- Grounding Context (Uploaded Docs / Extracted URL / Project Notes) ---\n{doc_excerpt}\n---\n"
 
     user_prompt += (
-        "\nReturn STRICT JSON with this exact schema:\n"
+        "\nUse qualitative role names for w. In d and p describe concrete observable behavior and constraints "
+        "without numbers, placeholders, unknowns or invented facts. Keep the same meaning in both languages.\n"
+        "Return STRICT JSON with this exact schema:\n"
         "{\n"
         '  "category": "personal|org|world|polymarket|invest|cashflow|kol",\n'
         '  "seed_label": "<short Chinese reality anchor>",\n'
@@ -1058,7 +1060,8 @@ def run_v2_agent_simulation(
     # Each active panel sees the same facts many times. Prefer actual inputs
     # and at most two background observations, never repeat whole series.
     evidence = {
-        "metric": quant_result.get("metric"),
+        "metric": {k: value for k, value in (quant_result.get("metric") or {}).items()
+                   if not k.startswith("reason_")},
         "constraints": world_spec.get("constraints"),
         "plan_inputs": [{k: v for k, v in p.items() if k not in ("monthly_cashflows", "cohort")}
                         for p in world_spec.get("plans") or []],
@@ -1073,7 +1076,7 @@ def run_v2_agent_simulation(
     if quant_result.get("scenario"):
         # Discussion shares the same proxy and bounds as the published report.
         case = quant_result["scenario"]["zh"]
-        evidence["conditional_only"] = {k: case[k] for k in ("summary", "cases", "decision")}
+        evidence["conditional_only"] = {k: case[k] for k in ("summary", "cases")}
 
     all_actions: List[Dict[str, Any]] = []
     trajectory_rounds: List[Dict[str, Any]] = []

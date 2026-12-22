@@ -1,4 +1,41 @@
 // Presentation only. All numbers, including sensitivity values, come from the run.
+// Older servers can return unscreened bilingual cards during a rolling deployment.
+export function guardArchive(item) {
+  if (item.content_version >= 3 || item.historical_warning) return item;
+  const invalid = [item, item.zh, item.en].some(pack => {
+    const match = String(pack?.stat || '').match(/^\s*([+−-]?\s*\d+(?:\.\d+)?)\s*[%％]\s*$/);
+    if (!match) return false;
+    const n = Number(match[1].replace('−', '-').replace(/\s/g, ''));
+    if (n >= 0 && n <= 100) return false;
+    return [pack.title, pack.slots?.metric, pack.report6?.sec1_summary?.assumptions?.metric].some(s =>
+      /胜率|成功率|存活率|生存率|概率|留存率|通过率|转化率|probability|(?:win|survival|pass|retention|conversion)[ -]rate/i.test(s)
+      && !/变动|变化|降幅|涨跌|增幅|下降|上升|提高|降低|同比|环比|relative|change|shift|delta|decline|drop|increase|decrease|falls?/i.test(s));
+  });
+  if (!invalid) return item;
+  const metric = { kind: 'probability', status: 'insufficient', unit: '%',
+    label_zh: '历史结果待核验', label_en: 'Archived estimate' };
+  function clean(pack, en) {
+    const warning = en ? 'Rerun before citing this out-of-range probability.' : '历史报告的概率超出范围，请重新推演后再引用。';
+    return { ...pack, metric, title: en ? metric.label_en : metric.label_zh,
+      stat: en ? 'Unrated' : '待验证', historical_warning: warning, insight: warning, sub: warning,
+      tone: 'muted', neg: false, bars: [], compare: null, article: null, quotes: [], copy: {}, scenes: [] };
+  }
+  return { ...clean(item, false), zh: item.zh && clean(item.zh, false), en: item.en && clean(item.en, true) };
+}
+
+export function matrixView(entries, lang) {
+  const missing = lang === 'en'
+    ? ['', 'Participant', 'Behavior unconfirmed', 'Constraints unconfirmed']
+    : ['', '参与方', '行为待确认', '约束待确认'];
+  const rows = entries.map(r => [r.name, r.w, r.d, r.meta].map((value, i) => {
+    const text = String(value ?? '').trim();
+    return !text || /^(unknown|none|undefined|null|n\/?a|tbd|[-–—]+|未知|待定|不详|暂无)$/i.test(text)
+      ? missing[i] : text;
+  })).filter(row => row[0]);
+  const columns = [0, 1, 2, 3].filter(i => i === 0 || rows.some(row => row[i] !== missing[i]));
+  return { rows, columns };
+}
+
 export function publicationFields(source, fallback = {}) {
   return {
     content_version: source.content_version ?? fallback.content_version,

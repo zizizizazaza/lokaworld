@@ -16,7 +16,7 @@ import {
 import { adaptReportForFrontend } from '../../lib/project_client.js';
 import { buildReportChatPayload, streamReportChat } from '../../lib/report_chat.js';
 import { TIERS, AV_COLORS } from './v2_data.js';
-import { isConditional, metricView, publicationFields } from './publication.js';
+import { guardArchive, isConditional, metricView, publicationFields } from './publication.js';
 
 const API_BASE = ((import.meta && import.meta.env && import.meta.env.VITE_API_URL) || '').replace(/\/+$/, '');
 
@@ -137,6 +137,7 @@ export function detectUrlSource(url, backendSource = '') {
  * Normalize a single plaza item returned by GET /api/plaza into V2 card shape.
  */
 function normalizePlazaItem(item, idx) {
+  item = guardArchive(item);
   const projectId = item.project_id || item.projectId || item.id || `live-${idx}`;
   const rawId = item.short_id || item.code || String(projectId).replace(/^proj_/i, '').slice(0, 8).toUpperCase();
   const scope = String(item.scope || (item.slots && item.slots.pathB ? 'org' : '') || '').toLowerCase();
@@ -288,7 +289,7 @@ export async function fetchPlazaActivity() {
         return { zh, en, projectId: it.project_id || it.id || null, shareToken: it.share_token || null };
       }
       const author = it.author || '@loka_user';
-      const rawTitle = String(it.title || 'Simulation').trim();
+      const rawTitle = String(guardArchive(it).title || 'Simulation').trim();
       const shortTitle = rawTitle.length > 26 ? `${rawTitle.slice(0, 26)}…` : rawTitle;
       // The activity feed omits metric labels. A number next to a shortened
       // question could incorrectly imply that it answers the original question.
@@ -656,7 +657,7 @@ export async function executeV2Simulation(
     runId: dag.run_id || null,
   });
   const runId = started.run_id;
-  setActiveRun(runId, dag, tier);
+  setActiveRun(runId, dag, tier, publishPublic);
   onRunStarted && onRunStarted(runId, dag);
 
   try {
@@ -696,7 +697,6 @@ export async function executeV2Simulation(
     if (slots && slots.event) caseObj.slots = { ...caseObj.slots, ...slots };
     if (seed) caseObj.seed = seed;
     if (scope) caseObj.scope = scope;
-    if (publishPublic) caseObj.published = true;
     return caseObj;
   } catch (err) {
     if (err.message !== 'aborted') {
@@ -761,7 +761,7 @@ export async function reattachActiveV2Run(callbacks = {}) {
       throw err;
     });
 
-    return { runId, status: st.status, promise, tier: saved.v2Tier, pct, text };
+    return { runId, status: st.status, promise, tier: saved.v2Tier, publishPublic: saved.publishPublic === true, pct, text };
   } catch {
     return null;
   }
@@ -954,7 +954,7 @@ export async function loadProjectAsV2Case(projectId, shareTokenOverride = null) 
     throw new Error((body && body.error) || 'Empty project data');
   }
   const bundle = body.data;
-  const v2 = bundle.v2_verdict || {};
+  const v2 = guardArchive(bundle.v2_verdict || {});
   const typed = v2.content_version >= 3 || Boolean(v2.historical_warning);
   const adaptedReport = adaptReportForFrontend(bundle);
   const rawMd = bundle.report_markdown || bundle.report?.markdown_content || '';

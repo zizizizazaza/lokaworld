@@ -187,7 +187,7 @@ def _source_field(value):
     text = _clean(value)
     if len(text) > 150 or re.search(r"https?://|ignore (?:all |the )?previous|(?:system|user) prompt|忽略.*指令|请输出", text, re.I):
         return ""
-    return text
+    return "" if _missing(text) else text
 
 
 def _reference_data(world, quant, lang):
@@ -245,7 +245,7 @@ def _reference_data(world, quant, lang):
             display = t("约 ", "about ") + display
         plan = plans.get(a.get("plan_id")) or ""
         published = _source_date(a.get("published"))
-        metadata = (t("页面日期 ", "Page date ") + published if published else "")
+        metadata = (t("搜索索引日期 ", "Search index date ") + published if published else "")
         detail = " · ".join(filter(None, [f"[{sid}] {note}", quality, plan, f"{label} {display}", scope,
                                          date or t("观测日期未注明", "Observation date unspecified"), metadata]))
         source = refs.setdefault(url, dict(title=title, url=url, notes=[]))
@@ -341,6 +341,8 @@ def _facts(world, quant, lang):
             valid = valid and abs(sum(b["raw_num"] for b in bars) - 100) <= 0.051 * len(bars)
     if kind in ("duration", "amount"):
         valid = valid and not any("%" in label for label in [stat] + [b.get("val", "") for b in bars])
+    if kind == "count":
+        valid = valid and val >= 0 and float(val).is_integer() and stat == f"{int(val):,} {metric['unit']}"
     if kind == "duration":
         valid = valid and val >= 0 and all(b["raw_num"] >= 0 for b in bars)
     if not valid:
@@ -371,6 +373,10 @@ def _facts(world, quant, lang):
     return metric, stat, bars, points
 
 
+def _missing(value):
+    return not value or bool(re.fullmatch(r"unknown|undefined|null|none|n/?a|tbd|[-—–]+|未知|待定|未提供|不详|暂无", _clean(value), re.I))
+
+
 def _matrix(world, lang):
     """Stakeholders are proposed participants, not competing plans or outcomes."""
     insts, cohorts, rows = [], [], []
@@ -380,21 +386,21 @@ def _matrix(world, lang):
             def local(k):
                 return a.get(k + "_en") if lang == "en" and a.get(k + "_en") else a.get(k)
             name = _clean(local("name"))
-            if not name:
+            if _missing(name):
                 continue
             weight = _clean(local("w"))
-            if key == "insts" and _UNSAFE.search(weight):
-                weight = ""
+            if _missing(weight) or _UNSAFE.search(weight):
+                weight = "参与方" if lang == "zh" else "Participant"
             if key == "cohorts" and _is_number(a.get("weight")):
                 weight = f"{a['weight']:.0%}"
             # Model-generated role profiles can contain speculative prices and
             # success rates. They are not solver inputs and must not be quoted.
             desc = _clean(local("d"))
-            if unsafe_text(desc, terms):
+            if _missing(desc) or unsafe_text(desc, terms):
                 desc = ""
             pairs = [list(pair) for pair in local("p") or []
                      if isinstance(pair, (list, tuple)) and len(pair) == 2
-                     and all(isinstance(x, str) and not unsafe_text(x, terms) for x in pair)]
+                     and all(isinstance(x, str) and not _missing(x) and not unsafe_text(x, terms) for x in pair)]
             dest.append(dict(name=name, w=weight, d=desc, p=pairs))
             rows.append(dict(name=name, weight=weight, behavior=desc or ("行为待确认" if lang == "zh" else "Behavior unconfirmed"),
                              constraints=" · ".join(f"{k} {v}" for k, v in pairs) or
@@ -611,10 +617,24 @@ def _write(caller, lang, kind, evidence):
             instruction += ("\nRecommend which route to try first under different conditions, e.g. a paying "
                             "client ready to sign, an existing audience, or documented repeat use. "
                             "Show a specific buyer and a task rather than generic advice to run a trial.")
+    if kind == "article":
+        instruction += ("\nSpeak directly to the reader. Never refer to this app, a provided scenario or a report. "
+                        "Use different sentence structures and avoid a generic introduction. Limit to four short sections.")
+    if len(evidence.get("options") or []) >= 2:
+        instruction += ("\nAddress EVERY named option with a distinct observable condition, test and switch signal. "
+                        "With no established demand, start with the least costly reversible test of willingness to pay "
+                        "before building anything. Do not infer demand or preference from availability of evidence. "
+                        "Never repeat a template formula in each paragraph. Keep each recommendation concise."
+                        if evidence.get("conditional") and (evidence.get("metric") or {}).get("target") in ("rank", "positive", "net", "payback")
+                        else "\nAddress EVERY option with its own observable selection condition, test and switch signal.")
+        if kind == "report":
+            instruction += (' Add "choices": a JSON object keyed by exact option labels in the supplied options list. '
+                            'Each value is a short sentence giving the condition, test and switch signal. '
+                            'Do not repeat the option label as a heading. Use the decision field for sequencing only.')
     language = "Simplified Chinese" if lang == "zh" else "English"
     try:
         raw = caller(f"{_EDITOR}\nLanguage: {language}\n{instruction}",
-                     json.dumps(evidence, ensure_ascii=False))
+                     json.dumps(evidence, ensure_ascii=False, separators=(",", ":")))
         text = re.sub(r"^.*?</think>|^\s*\x60{3}(?:json)?|\x60{3}\s*$", "", raw, flags=re.S).strip()
         obj = json.loads(text)
         if not isinstance(obj, dict) or not obj:
@@ -786,6 +806,17 @@ def _pack(world, quant, slots, trajectory, panel, lang, report, article):
         r["sec2_metrics"]["lead"] = reason
         r["sec5_sensitivity"]["title"] = t("情景对照与选择条件", "How to act under different conditions")
         r["sec5_sensitivity"]["paragraphs"] = list(filter(None, [*conditional["cases"], conditional["decision"]]))
+    # Keep option-specific guidance only when the complete comparison is usable.
+    guidance = report.get("choices")
+    options = world.get("plans") or []
+    if isinstance(guidance, dict) and len(guidance) == len(options) >= 2:
+        lines = []
+        for p in options:
+            key = p["label"]
+            text = re.sub(r"^" + re.escape(key) + r"\s*[：:·—-]\s*", "", _clean(guidance.get(key)), flags=re.I)
+            lines.append(_prose(text, lang, terms=terms))
+        if all(lines) and len(set(lines)) == len(options):
+            r["sec1_summary"]["paragraphs"].extend(f"{p['label']} · {line}" for p, line in zip(options, lines))
     r["sec2_metrics"].update(sources=references, source_note=notice)
     reversal = ""
     if len(points) > 1:
@@ -816,6 +847,8 @@ def _pack(world, quant, slots, trajectory, panel, lang, report, article):
     shared = [item for item in accounting if not any(item.startswith(p["label"]) or item.startswith(f"For {p['label']},")
                                                      for p in world.get("plans") or [])]
     evidence = " ".join([insight, *shared[:2]])
+    if metric["status"] != "insufficient" and quant.get("models_used") == ["wilson"] and not bars and shared:
+        evidence = " ".join(shared[:2])
     if reversal:
         evidence += " " + reversal
     if conditional:
@@ -846,6 +879,10 @@ def build_publications(world, quant, slots, trajectory, panels, caller, *, paral
         conditional = _scenario(quant, lang)
         conditional.pop("sources", None)
         _, _, baseline = _reference_data(local, quant, lang)
+        # Do not pay for three copies of the same arithmetic in each writing prompt.
+        workings = _accounting(local, quant, metric, lang)
+        if conditional:
+            conditional = {k: conditional[k] for k in ("summary", "cases")}
         facts = {
             "baseline_inputs": baseline,
             "question": world.get("question"), "metric": metric, "constraints": world.get("constraints"),
@@ -853,10 +890,10 @@ def build_publications(world, quant, slots, trajectory, panels, caller, *, paral
             "options": [p["label"] for p in local.get("plans") or []],
             "conditional": conditional,
             "verified_result": conditional.get("summary") or _result_sentence(metric, stat, bars, lang),
-            "workings": _accounting(local, quant, metric, lang),
+            "workings": workings,
             "sensitivity": points, "axis": _local_note(quant.get("axis_label_" + lang), world, lang),
-            "scenario_participants": _matrix(world, lang)[2],
-            "opinion_only": [a["text"] for a in panels[lang]["quotes"]],
+            "scenario_participants": [row["name"] for row in _matrix(world, lang)[2]],
+            "opinion_only": [a["text"] for a in panels[lang]["quotes"][:2]],
         }
         return _write(caller, lang, kind, facts)
     jobs = [(lang, kind) for lang in ("zh", "en") for kind in ("report", "article")]

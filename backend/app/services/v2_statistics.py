@@ -55,6 +55,10 @@ def _cohort(spec, res):
     details = dict(successes=int(k), trials=int(n), interval=[lo, hi],
                    zh=[f"同一观察期内，{int(k):,} ÷ {int(n):,} ≈ {display}。样本比例的 95% Wilson 区间为 {lo:g}%–{hi:g}%。"],
                    en=[f"{int(k):,} / {int(n):,} ≈ {display}. The 95% Wilson interval for the sample rate is {lo:g}%–{hi:g}%."])
+    # Planning interval for the expected count, not a prediction interval for actual outcomes.
+    low, high = max(0, center-width)*n, min(1, center+width)*n
+    details["zh"].append(f"若下一批仍有 {int(n):,} 个样本且条件相同，按当前比例预计约 {int(k):,} 个符合目标事件。把比例区间乘以样本量，对应期望数量约 {low:,.1f}–{high:,.1f}，实际数量可能超出该范围。")
+    details["en"].append(f"For another {int(n):,} observations under unchanged conditions, expect about {int(k):,} events. Scaling the rate interval gives {low:,.1f}–{high:,.1f} for the expected count. Actual counts can fall outside this range.")
     return _result(res, "wilson", float(display[:-1]), display,
                    "用历史样本频率估计相同条件下的比例。区间只反映独立抽样的不确定性，不能覆盖环境改变。",
                    "The historical rate assumes unchanged conditions. The interval describes sampling uncertainty only.",
@@ -72,24 +76,29 @@ def _linear(values, ahead):
 def _series(spec, res):
     metric = res["metric"]
     ahead = _months(metric["horizon"])
-    if not 1 <= ahead <= 12 or metric["kind"] != "amount" or not metric["currency"]:
+    count = metric["kind"] == "count" and metric["target"] == "monthly_count"
+    if not 1 <= ahead <= 12 or not (count or (metric["kind"] == "amount" and metric["currency"])):
         return
     label = str(spec.get("requested_metric") or "")
-    if (metric["target"] != "unit_price" and not re.search(
+    if (not count and metric["target"] != "unit_price" and not re.search(
             r"单月收入|月收入|月营收|月销售额|monthly (?:revenue|income|sales)", label, re.I)):
         return
     if re.search(r"累计|总额|增长|变化|涨幅|total|change|growth", label, re.I):
         return
     unit = price_unit(spec) if metric["target"] == "unit_price" else metric["currency"] + "/month"
+    if count:
+        unit = metric["unit"]
     data = spec.get("history")
     if data is None:
         # Accept one explicit series, not numbers scattered through the question.
-        text = str(spec.get("question") or "")
+        text = str(spec.get("event") or "")
+        if not re.search(r"(?:过去|最近|last\s*)\s*\d+\s*(?:个月|months?)", text, re.I):
+            text = str(spec.get("question") or "")
         if re.search(r"改为|调价|假设|如果|涨价|降价|\bif\b|switch", text, re.I):
             return
         match = re.search(r"(?:过去|最近|last\s*)\s*(\d+)\s*(?:个月|months?)\s*(?:的)?\s*"
                           + re.escape(label) + r"\s*(?:依次为|分别为|为|[:：])\s*"
-                          r"([\d.]+(?:\s*[,，、]\s*[\d.]+){5,})(?!\s*[%万亿\d])", text, re.I)
+                          r"([\d.]+(?:\s*[,，、]\s*[\d.]+){5,})(?=\s*(?:$|[。？！?]|[,，、](?!\s*\d)))", text, re.I)
         if not match or not label:
             return
         raw = re.split(r"[,，、]", match[2])
@@ -104,6 +113,8 @@ def _series(spec, res):
         return
     series = [number(x) for x in raw]
     if any(x is None or x < 0 or x > 10**12 for x in series):
+        return
+    if count and any(not x.is_integer() for x in series):
         return
     # Same forecast horizon in each rolling-origin fold. Ties favor persistence.
     errors = {}
@@ -121,7 +132,7 @@ def _series(spec, res):
     forecast = models[method](series, ahead)
     if forecast < 0 or mae[method] > .30 * mean(series):
         return
-    value = round(forecast, 2)
+    value = round(forecast) if count else round(forecast, 2)
     metric["unit"] = unit
     folds = len(errors[method])
     details = dict(folds=folds, mae=mae, observations=len(series),
@@ -133,7 +144,13 @@ def _series(spec, res):
         error = mae["seasonal_naive"]
         details["zh"].append(f"沿用去年同月数值的平均绝对误差为 {error:,.2f} {unit}。")
         details["en"].append(f"Reusing the same month last year had mean absolute error {error:,.2f} {unit}.")
-    return _result(res, method, value, f"{value:,.2f} {unit}",
+    display = f"{value:,} {unit}" if count else f"{value:,.2f} {unit}"
+    err = mae[method]
+    if err:
+        lower, upper = max(0, value - err), value + err
+        details["zh"].append(f"用所选方法的平均绝对误差上下浮动一次，规划参考范围为 {lower:,.2f}–{upper:,.2f} {unit}。这不是置信区间。若两端对应的行动不同，先保留调整余地。")
+        details["en"].append(f"Adding and subtracting one mean absolute error gives a planning range of {lower:,.2f}–{upper:,.2f} {unit}, not a confidence interval. Keep commitments flexible if the endpoints imply different decisions.")
+    return _result(res, method, value, display,
                    "采用回测平均绝对误差更小的模型，误差相同时沿用末值。假设历史规律延续，未推算突发事件的影响。",
                    "Lower backtest error selects the model, with persistence on ties. This assumes stable conditions.",
                    details)
@@ -189,6 +206,13 @@ def _groups(spec, res):
         for lang in ("zh", "en"):
             details[lang].append(plan["label"] + " · " + period + " · " + stats[lang][0])
         rows.append(dict(id=plan["id"], label=plan["label"], raw_num=round(estimate["headline_num"], 1)))
+    # Compare extreme rates without turning a difference into a causal effect.
+    bands = list(details["groups"].values())
+    separated = max(b["interval"][0] for b in bands) > min(b["interval"][1] for b in bands)
+    details["zh"].append("至少两组的区间不重叠。扩大投入前，先用同样的入组标准复测差异。" if separated else
+                         "各组区间有重叠，先用相同条件并行复测，避免只按样本比例排序。")
+    details["en"].append("At least two intervals are disjoint. Retest with matched eligibility before scaling." if separated else
+                         "Intervals overlap. Retest in parallel under matched conditions before acting on a ranking.")
     res.update(models_used=["wilson"], statistics=details)
     return _present(res, rows, "分别按同期历史样本估计各组比例。组间差异不能直接归因于方案，也不表示夺冠概率。",
                     "Each group uses its own matched historical sample. Differences do not imply causation or odds of winning.")
@@ -200,6 +224,10 @@ def estimate(spec, res):
         return res
     # A baseline extrapolation cannot estimate the effect of a changed policy.
     event = str(spec.get("event") or "")
+    if res["metric"]["target"] == "cancellation" and sample_counts(event, "cancellation"):
+        # An observed cancellation count is different from cancelling a policy.
+        event = re.sub(r"(?<=\d)(?:笔订单|单|笔|人|份)?(?:已|被)?取消(?=[，。；,;\s]|$)", "", event)
+        event = re.sub(r"取消率(?=\s*(?:为|是|[:：=])?\s*\d+\s*/)", "", event)
     if re.search(r"突然|改为|改变|替代|全换|加征|提价|降价|翻倍|关停|关闭|取消|裁员|上调|下调|"
                  r"\b(?:doubles?|switch(?:es)?|raises?|closes?|shuts?|replace[sd]?|cuts?)\b", event, re.I):
         return res

@@ -95,7 +95,7 @@ def _price(plan, sid="S1", **overrides):
 def test_quoted_options_are_dynamic_partial_and_order_independent():
     world, _ = scenario("win rate", target="Teapots vs pottery class vs repairs")
     a, b, c = world["plans"]
-    anchors = [_price(c, "S3", value=100, unit="USD/hour"), _price(a),
+    anchors = [_price(c, "S3", value=100, unit="USD/project"), _price(a),
                _price(b, "S2", value=1, unit="CNY/item")]
     world["baseline_anchors"] = dict(status="ok", anchors=anchors)
     result = run_v2_quant_stage(world)
@@ -105,7 +105,7 @@ def test_quoted_options_are_dynamic_partial_and_order_independent():
         for case in detail["cases"]:
             assert "Teapots [S1]" in case and "repairs [S3]" in case and "pottery" not in case
         assert all(x in detail["cases"][1] for x in ("105 ", "$20", "25 ", "$0"))
-        assert "$24/item" in detail["article"] and "$100/hour" in detail["article"]
+        assert "$24/item" in detail["article"] and "$100/project" in detail["article"]
         assert "CNY" not in str(detail)
     world["plans"].reverse()
     anchors.reverse()
@@ -138,8 +138,27 @@ def test_duplicate_ids_and_zero_hours_reject_unjustified_volume():
         _price(a), _price(b), _price(c, "S2", value=52, unit="USD/hour"),
     ])
     result = run_v2_quant_stage(world)
-    assert result["used_anchor_ids"] == ["S2"]
-    assert "exceeds available hours" in result["scenario"]["en"]["cases"][0]
+    assert result["used_anchor_ids"] == []  # Legacy hourly row has no seller checks.
+    assert "billable hours" not in result["scenario"]["en"]["cases"][0]
+
+
+def test_hours_and_catchup_follow_budget_and_window():
+    _, q = scenario("win rate", event="I put $1,560 and 10 hrs/wk into a side business", target="Baking vs Tutoring")
+    data = q["scenario"]["en"]
+    assert "$3 per delivery hour" in data["decision"] and "$87 per month" in data["decision"]
+    assert "$3" in data["article"] and "260 hours" in str(data["workings"])
+
+
+def test_same_plan_different_products_are_alternatives_not_an_average():
+    world, _ = scenario("win rate", target="Books vs Prints")
+    a = world["plans"][0]
+    world["baseline_anchors"] = dict(status="ok", anchors=[
+        _price(a, "S3", value=10, check="single", peer_ids=["S3"]),
+        _price(a, "S2", value=50, check="single", peer_ids=["S2"])])
+    q = run_v2_quant_stage(world)
+    assert q["used_anchor_ids"] == ["S2", "S3"]
+    assert "250 items" in q["scenario"]["en"]["article"] and "50 items" in q["scenario"]["en"]["article"]
+    assert "$30/item" not in q["scenario"]["en"]["article"]
 
 
 def test_one_matching_yuan_quote_keeps_its_original_currency():

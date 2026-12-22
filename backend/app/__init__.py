@@ -195,6 +195,12 @@ def create_app(config_class=Config):
     app.register_blueprint(plaza_bp, url_prefix='/api/plaza')
     
     # 健康检查
+    from .services.v2_usage import RUNTIME
+
+    @app.get('/api/health/v2')
+    def v2_build():
+        return RUNTIME, 200, {'Cache-Control': 'no-store'}
+
     @app.route('/health')
     def health():
         return {'status': 'ok', 'service': 'MiroFish Backend'}

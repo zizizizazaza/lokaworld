@@ -103,10 +103,22 @@ def _offers(spec, plans, currency):
             continue
         unit = group[0][1]
         sample = [a for a, _ in group]
-        if unit == "hour" and any("check" in a for a in sample) and len(sample) < 3:
-            continue
-        prices = [Decimal(str(a["value"])) for a in sample]
-        offers.append((by_id[pid], sample, unit, median(prices)))
+        if unit == "hour":
+            from .v2_crosscheck import comparable_hours
+            sample = comparable_hours(sample, spec)
+            if not sample:
+                continue
+            groups = [sample]
+        else:
+            items = {}
+            for a in sample:
+                peers = tuple(sorted(a.get("peer_ids") or [a["id"]]))
+                if a["id"] in peers and a.get("check") != "conflict":
+                    items.setdefault(peers, []).append(a)
+            groups = items.values()
+        for item in groups:
+            prices = [Decimal(str(a["value"])) for a in item]
+            offers.append((by_id[pid], item, unit, median(prices)))
     return offers
 
 
@@ -219,6 +231,9 @@ def _cash_threshold(spec, metric):
             workings.append(time)
         if offers:
             workings += [quote(o) for o in offers]
+            if len(offers) > len({p["id"] for p, *_ in offers}):
+                workings.append(t("同一方案下的不同产品分别试算，各自独立覆盖同一笔支出，所需销量不能相加。",
+                                  "Each product example covers the same spending separately. Do not sum the volumes."))
             if any(len(sample) > 1 for _, sample, _, _ in offers):
                 workings.append(t("这些报价只用于试算。来自同一平台的不同卖家算多个样本，仍只算一组来源。中位数不代表市场成交价。",
                                   "Different sellers on one platform supply multiple examples but only one source group. The median is illustrative, not a realized market price."))
@@ -243,8 +258,23 @@ def _cash_threshold(spec, metric):
         middle = symbol + _money(levels[1][1])
         article = t(f"手上的 {total} 不必一次花完。假设先花一半，要在 {months} 个月收回 {middle}，平均每月得有约 {symbol}{mid:,} 到账。",
                     f"Suppose you spend half of the {total} available. Recovering {middle} in {months} months takes about {symbol}{mid:,} in monthly receipts.")
+        if hours and hours > 0:
+            # Hold outlay fixed. Only hours that can generate receipts enter the denominator.
+            required = (levels[1][1] / (Decimal(str(hours)) / 2)).quantize(Decimal(".01"), rounding=ROUND_CEILING)
+            rate = symbol + _money(required)
+            workings.append(t(f"假设只花一半预算，且获客、管理与售后占去一半时间，剩余 {hours/2:g} 小时平均每小时需收回至少 {rate}（向上取到分）。这是回款门槛，尚未给自己的时间计薪。",
+                              f"At half the budget, if acquisition, admin and support take half the time, the remaining {hours/2:g} hours must generate {rate} per hour on average, rounded up to cents. This excludes pay for your own time."))
+            decision = t(f"用相同的总工时试做各方案，单独记下实际回款、现金支出和交付工时。按半预算、半工时的假设，优先复测每交付小时回款达到 {rate} 且回款减支出较高的方案。若获客耗时超过一半，按实际剩余工时重算，达不到新门槛就暂停追加支出。",
+                         f"Give each option the same time. Record receipts, outlay and delivery hours. Under the half-budget, half-time assumption, retest options reaching {rate} per delivery hour and favor the larger cash surplus. If overhead takes more than half the time, recalculate using remaining hours and pause spending below that threshold.")
+            article += t(f"再留一半时间找客户和做售后，交付时每小时平均要收回约 {rate}。试卖时把退款扣掉，再看这个速度能否持续。",
+                         f" Set aside half your time for sales and support and each delivery hour needs to bring in about {rate}. Check whether you can sustain that pace after refunds.")
+        if months > 1:
+            delay = max(1, months // 4)
+            catch_up = _ceil(levels[1][1] / (months - delay))
+            decision += t(f"若前 {delay} 个月没有回款，仍按半预算支出，余下 {months-delay} 个月月均需约 {symbol}{catch_up:,}。若已确认的需求达不到这个速度，先缩减支出或交付范围。",
+                          f" With no receipts for {delay} month(s), recovering half the budget takes about {symbol}{catch_up:,} per month over the remaining {months-delay} month(s). Reduce scope or spending if confirmed demand cannot sustain that pace.")
         if offers:
-            article += t("按各自的参考报价，假设支出不再增加，整个周期分别需要以下业务量。", " At the reference prices and fixed spending, consider each option separately. ")
+            article += t("假设按挂牌价全额回款，支出不随销量改变，分别算一笔账。", " Each listing below assumes full collection and unchanged spending, independently. ")
             article += t("", " ").join(volume(o, levels[1][1], with_price=True) for o in offers)
         scenario[lang] = dict(stat=span, summary=summary, workings=workings, cases=cases,
                               decision=decision, article=article, sources=references(anchors))

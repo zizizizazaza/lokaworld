@@ -9,7 +9,7 @@
 
 import './v2.css';
 import { comparisonSetup, measures, sandboxRoles, scenarioPlan } from './comparison.js';
-import { buildPublication, isConditional, metricView, evidenceView, stripMdHeadingPrefix, sensitivityPoints } from './publication.js';
+import { buildPublication, matrixView, isConditional, metricView, evidenceView, stripMdHeadingPrefix, sensitivityPoints } from './publication.js';
 import {
   CATS,
   PRESETS,
@@ -1891,6 +1891,7 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     const txtEl = q('progText');
     const btn = q('btnRun');
     if (prog) prog.classList.toggle('hidden', !state.isSimRunning);
+    q('chkPublish').disabled = state.isSimRunning;
     if (btn) {
       btn.disabled = state.isSimRunning || state.analyzingTopic;
       btn.textContent = tr('runBtn');
@@ -2084,6 +2085,9 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
       state.analysisId = (state.analysisId || 0) + 1;
       state.analyzingTopic = false;
       state.resuming = true;
+      q('advPanel').append(q('publishSetting'));
+      q('chkPublish').checked = attached.publishPublic === true;
+      delete state.previousPublish;
       state.resumedTier = Object.hasOwn(TIERS, attached.tier) ? attached.tier : null;
       if (state.resumedTier) state.tier = state.resumedTier;
       state.isSimRunning = true;
@@ -4667,6 +4671,8 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
             : (en.p || []).map(([k, v]) => `${k}: ${v}`).join(' · '),
         }));
 
+    const matrix = matrixView(matrixRows, state.uiLang);
+
     // Section 05: Sensitivity Test
     const sec5Lead = r6?.sec5_sensitivity?.lead || r6?.sec5_sensitivity?.summary || rep[3].b || '';
     const points = sensitivityPoints(c);
@@ -4717,10 +4723,10 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
       <section class="rp-sec" data-rp-sec="rp-4">
         <h3><small>04</small> ${esc(sh[3])}</h3>
         ${prose(3)}
-        <table class="rp-table ${matrixRows.length ? '' : 'hidden'}">
-          <thead><tr><th>${esc(th[0])}</th><th>${esc(th[1])}</th><th>${esc(th[2])}</th><th>${esc(th[3])}</th></tr></thead>
+        <table class="rp-table ${matrix.rows.length ? '' : 'hidden'}">
+          <thead><tr>${matrix.columns.map(i => `<th>${esc(th[i])}</th>`).join('')}</tr></thead>
           <tbody>
-            ${matrixRows.map(en => `<tr><td>${esc(en.name)}</td><td class="wt num">${esc(en.w)}</td><td>${esc(en.d)}</td><td>${esc(en.meta)}</td></tr>`).join('')}
+            ${matrix.rows.map(row => `<tr>${matrix.columns.map(i => `<td${i === 1 ? ' class="wt num"' : ''}>${esc(row[i])}</td>`).join('')}</tr>`).join('')}
           </tbody>
         </table>
       </section>

@@ -28,11 +28,27 @@ RATE_EVENTS = {
     "repurchase": ("复购", "repurchased"),
     "attendance": ("出勤", "attended"),
     "success": ("成功", "succeeded"),
+    "cancellation": ("取消", "cancelled"),
+    "activation": ("激活", "activated"),
+    "registration": ("注册", "registered"),
+    "resignation": ("离职", "resigned"),
+    "repeat_visit": ("复诊", "returned for follow-up"),
 }
 RATE_LABELS = {key: cn + "率" for key, (cn, _) in RATE_EVENTS.items()}
 RATES = {key: label + "|" + key + " rate" for key, label in RATE_LABELS.items()}
 RATES["survival"] += "|生存率"
 RATES["return"] = r"退货率|(?:product|merchandise|order) return rate"
+RATES["repeat_visit"] = r"复诊率|follow[- ]up rate"
+
+# Monthly flows only. Stocks, cumulative totals, percentage changes and
+# monetary series must never be interpreted as counts.
+COUNT_METRICS = {
+    "orders": ("月订单量", "Monthly orders", r"(?:每|单)?月订单(?:量|数)|monthly (?:order count|orders)"),
+    "visits": ("月访问量", "Monthly visits", r"(?:每|单)?月访问(?:量|次数)|monthly visits"),
+    "users": ("月新增用户数", "Monthly new users", r"(?:每|单)?月新增用户(?:数|量)?|monthly new users"),
+    "applications": ("月申请量", "Monthly applications", r"(?:每|单)?月申请(?:量|数)|monthly applications"),
+    "units": ("月销量", "Monthly units sold", r"(?:每|单)?月销量|monthly units sold"),
+}
 
 
 def number(raw):
@@ -158,6 +174,7 @@ def metric_for(spec):
     def has(pattern):
         return re.search(pattern, text, re.I)
 
+    count_unit = next((key for key, (_, _, pattern) in COUNT_METRICS.items() if re.fullmatch(pattern, label, re.I)), None)
     target = "unknown"
     monthly = bool(has(r"单月|当月|末月|每月|月度|monthly|per month|final month|month \d+ alone"))
     delta = bool(has(r"变化|变动|提高|提升|下降|降低|降幅|增幅|差值|增长|百分点|\b(?:change|delta|increase|decrease|percentage points?)\b"))
@@ -189,7 +206,7 @@ def metric_for(spec):
     elif not delta and any(has(pattern) for pattern in RATES.values()):
         kind, unit = "probability", "%"
         target = next(key for key, pattern in RATES.items() if has(pattern))
-        zh, en = RATE_LABELS[target], target.title() + " rate"
+        zh, en = RATE_LABELS[target], "Follow-up rate" if target == "repeat_visit" else target.title() + " rate"
     elif has(r"概率|几率|可能性|成功率|probability|odds|likelihood|chance"):
         kind, unit = "probability", "%"
         zh, en = "目标达成概率", "Probability of reaching the target"
@@ -204,6 +221,9 @@ def metric_for(spec):
         kind, unit = "change_pct", "%"
         target = "price" if has(r"价格|工资|时薪|price|pay|wage") else "output" if has(r"产出|output|production") else "unknown"
         zh, en = "相对基准的变化", "Change vs baseline"
+    elif count_unit:
+        kind, unit, target = "count", count_unit + "/month", "monthly_count"
+        zh, en, _ = COUNT_METRICS[count_unit]
     elif not delta and has(r"单价|价格|售价|时薪|月租|月费|\bprice\b|hourly rate|monthly fee"):
         kind, unit, target = "amount", str(currency or ""), "unit_price"
         zh, en = "参考单价", "Reference price"

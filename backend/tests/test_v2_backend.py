@@ -805,6 +805,12 @@ def test_v2_publication_workflow_to_exports(app_ctx, monkeypatch, has_inputs):
     assert report_pdf._report_sources(directory, "en")[1] != report_pdf._report_sources(directory, "zh")[1]
 
 
+def test_backend_runtime_version(client):
+    result = client.get("/api/health/v2")
+    assert result.status_code == 200 and result.headers.get("Cache-Control") == "no-store"
+    assert result.get_json() == dict(rules="v2.6", baseline_cache="baseline-v6", min_hourly_sellers=3)
+
+
 def test_archived_probability_suppressed_without_changing_source():
     _stub_missing_optional_sdks()
     from app.services.publication_view import publication_view

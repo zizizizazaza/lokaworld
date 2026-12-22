@@ -12,8 +12,8 @@ def sample_counts(text, target):
     """Parse a single explicit cohort in either language, never isolated numbers."""
     cn, en = RATE_EVENTS[target]
     count = r"(?<![\d.+-])(?<!\d,)(\d{1,10})(?![\d%]|\.\d)"
-    zh_unit = r"(?:人|名用户|位用户|名学员|家企业|家|件|笔订单|笔|单|份|个用户|个样本|个项目)"
-    en_unit = r"(?:people|participants|users|customers|students|orders|items|applicants|projects|trials)"
+    zh_unit = r"(?:人|名用户|位用户|名学员|家企业|家|件|笔订单|笔|单|份|个用户|个样本|个项目|名患者|名员工|个账户)"
+    en_unit = r"(?:people|participants|users|customers|students|orders|items|applicants|projects|trials|patients|employees|accounts)"
     patterns = [
         (r"(?:" + RATES[target] + r")\s*(?:为|是|[:：=]|was|of)?\s*" + count + r"\s*/\s*" + count, False),
         (count + r"\s*" + zh_unit + r"中[，, ]*(?:有)?\s*" + count + r"\s*" + zh_unit +
@@ -141,10 +141,42 @@ def matches(row, spec, countries):
                 and len(re.findall(r"\d+(?:\.\d+)?\s*%", quote)) == 1)
 
 
+def comparable_hours(pool, spec):
+    """Recheck seller identity and user occupation even on deserialized inputs."""
+    from .v2_evidence import _occupation_match, _supported, occupation_supported
+    from .v2_usage import RUNTIME
+    if len(pool) < RUNTIME["min_hourly_sellers"]:
+        return []
+    plan = next((p for p in spec.get("plans", []) if p["id"] == pool[0]["plan_id"]), {})
+    source = str(plan.get("label", "")) + " " + str(spec.get("event") or "")
+    distinct = []
+    for r in sorted(pool, key=lambda r: r["source"]):
+        job, keyword = r.get("occupation"), r.get("specialty")
+        if (not all(isinstance(r.get(k), str) and _norm(r[k]) for k in
+                    ("specialty", "occupation", "scope_en", "scope_zh", "title", "quote"))
+                or r.get("check") not in ("single", "corroborated")
+                or not occupation_supported(job, keyword, source)
+                or not _occupation_match(keyword, r["title"] + " " + r["quote"])
+                or not _supported(r["quote"], "unit_price", r["value"], r["unit"])):
+            return []
+        if any(r["source"].split("?")[0].rstrip("/") == other["source"].split("?")[0].rstrip("/")
+               or any(_norm(r[k]) == _norm(other[k]) for k in ("scope_en", "scope_zh", "title", "quote"))
+               for other in distinct):
+            continue
+        distinct.append(r)
+    if len({(_norm(r["specialty"]), _norm(r["occupation"])) for r in distinct}) != 1:
+        return []
+    return distinct if len(distinct) >= RUNTIME["min_hourly_sellers"] else []
+
+
 def compare(rows, spec, countries):
     """Attach evidence quality before any solver sees a record. Do not cherry-pick agreeing pairs."""
     groups = defaultdict(list)
     for row in rows:
+        # Cached eligibility reflects a past decision. Rebuild it from the
+        # validated record before applying the current cross-source rules.
+        if row["role"] == "unit_price":
+            row["eligible"] = row.get("verified") is True
         row["publisher"] = _publisher(row["source"])
         row["benchmark"] = benchmark(spec) if matches(row, spec, countries) else ""
         # Match exact population and vintage. A subscription and a per-seat fee
@@ -190,19 +222,13 @@ def compare(rows, spec, countries):
         if len({r["unit"] for r in pool}) != 1:
             continue
         if not pool[0]["unit"].endswith("/hour"):
+            # Each distinct product remains a separate example. Only observations
+            # of the same item and vintage may be combined into a median.
             for row in pool:
-                row["eligible"] = row["id"] in pool[0]["peer_ids"]
-            continue
-        if len({_norm(r.get("specialty")) for r in pool}) != 1 or not pool[0].get("specialty"):
-            continue
-        distinct = []
-        for r in pool:
-            if not any(_norm(r[k]) == _norm(other[k]) for other in distinct
-                       for k in ("scope_en", "scope_zh", "title", "quote")):
-                distinct.append(r)
-        if len(distinct) >= 3:
-            for row in distinct:
                 row["eligible"] = True
+            continue
+        for row in comparable_hours(pool, spec):
+            row["eligible"] = True
     return checks
 
 

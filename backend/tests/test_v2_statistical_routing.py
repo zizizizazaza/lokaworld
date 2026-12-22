@@ -375,6 +375,57 @@ def test_yearly_seasonality_selected_by_rolling_errors():
     assert q["statistics"]["mae"]["seasonal_naive"] == 0 and p.calls == ["world"]
 
 
+@pytest.mark.parametrize("metric,unit", [("月订单量", "orders"), ("Monthly visits", "visits"),
+                                         ("月申请量", "applications"), ("月新增用户数", "users"),
+                                         ("Monthly units sold", "units")])
+def test_monthly_volume_uses_backtest_not_search(metric, unit):
+    p = Provider()
+    event = f"过去8个月{metric}依次为10,20,30,40,50,60,70,80"
+    world = p.world("如果" + event + "，预测下个月", event=event, metric=metric, horizon="1m")
+    q = quantify(world)
+    assert p.calls == ["world"]
+    assert q["models_used"] == ["linear_trend"]
+    assert q["headline_formatted"] == f"90 {unit}/month"
+    assert publication._facts(world, q, "zh")[1] == q["headline_formatted"]
+    for invalid in (event + "%", event + "万", event + ".8", event + "，改为线下"):
+        assert quantify(p.world(invalid, metric=metric, event=invalid, horizon="1m"))["metric"]["tier"] != "direct"
+
+
+@pytest.mark.parametrize("metric,event", [("激活率", "个账户中有40个账户激活"),
+    ("离职率", "名员工中有40名员工离职"), ("复诊率", "名患者中有40名患者复诊"),
+    ("取消率", "笔订单中有40笔订单取消"), ("注册率", "人中有40人注册")])
+def test_matched_events_and_planning_counts(metric, event):
+    p = Provider()
+    text = "过去90天100" + event
+    q = quantify(p.world(text, metric=metric, event=text, horizon="90d"))
+    assert q["headline_formatted"] == "40%" and p.calls == ["world"]
+    assert "期望数量" in q["statistics"]["zh"][1]
+
+
+def test_cancelling_policy_is_not_a_stationary_cancellation_rate():
+    event = "过去90天100笔订单中有40笔订单取消，现在取消退款政策"
+    assert quantify(Provider().world(event, metric="取消率", event=event, horizon="90d"))["metric"]["tier"] != "direct"
+
+
+def test_weekly_constraints_cache_only_safe_rewrites():
+    def key(event, hours=7, country="CN", year=2026):
+        spec = dict(event=event, plans=[{"id":"x", "label":"摄影"}], constraints={"weekly_hours": hours})
+        return ev.cache.key_for(ev._plain("如果" + event + "，预测结果"), spec, [country], "6m", year)
+    original = key("我拿出 $900 每周兼职 7h 做副业")
+    equivalent = "我拿出 $900 做副业，每周兼职 7 小时"
+    assert key(equivalent) == original
+    assert all(k != original for k in [key(equivalent, country="FR"), key(equivalent, year=2027),
+        key(equivalent, hours=9), key(equivalent.replace("900", "990")), key(equivalent+"仅限周末")])
+    assert key("摄影每周兼职 7h 设计") != key("摄影设计每周兼职 7h")
+
+
+def test_placeholders_are_not_observations():
+    world = dict(insts=[dict(name="Council", w="unknown", d="N/A", p=[["deadline", "unknown"]])])
+    row = publication._matrix(world, "en")[2][0]
+    assert all(row.values()) and "unknown" not in str(row)
+    assert row["constraints"] == "Constraints unconfirmed"
+
+
 def test_meter_thread_safety():
     meter = engine.Meter()
     response = types.SimpleNamespace(usage=types.SimpleNamespace(

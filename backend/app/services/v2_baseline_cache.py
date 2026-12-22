@@ -4,11 +4,34 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import sqlite3
 import time
 import uuid
+from unicodedata import normalize
 
-_VERSION = "baseline-v5"
+VERSION = "baseline-v6"
+
+
+def _event_key(subject, spec):
+    """Normalize an explicit weekly time constraint, retaining all other context."""
+    event = " ".join(normalize("NFKC", str(spec.get("event") or "")).split())
+    weekly = (spec.get("constraints") or {}).get("weekly_hours")
+    if not event or weekly is None or subject.count(event) != 1 or len(event) >= 80:
+        return subject, event
+    match = list(re.finditer(
+        r"每(?:周|星期)\s*(兼职|投入|可投入|有)?\s*(\d+(?:\.\d+)?)\s*(?:小时|h(?![a-z]))", event, re.I))
+    if len(match) != 1 or float(match[0][2]) != weekly:
+        return subject, event
+    m = match[0]
+    # Do not reorder clauses referring to distinct plans or time periods.
+    if re.search(r"仅|限于|分别|前期|后期|改为|从|超过|不到|至少|最多|不|或|各|每周|每星期", event[:m.start()] + event[m.end():]) or any(
+            p["label"].casefold() in event.casefold() for p in spec.get("plans") or []):
+        return subject, event
+    rest = (event[:m.start()].rstrip(" ，,") + " " + event[m.end():].lstrip(" ，,")).strip()
+    return subject.replace(event, "<event>"), [rest, m[1]]
+
+
 _DEFAULT = Path(__file__).resolve().parents[2] / "uploads" / ".v2-cache" / "baselines.sqlite3"
 
 
@@ -22,7 +45,8 @@ def setting(name, default, limit):
 def key_for(subject, spec, countries, horizon, year):
     """Hash exact semantic inputs; do not share between different scenarios or time windows."""
     metric = spec.get("metric") or {}
-    data = [_VERSION, subject, spec.get("scope"), spec.get("target"), spec.get("event"),
+    subject, event = _event_key(subject, spec)
+    data = [VERSION, subject, spec.get("scope"), spec.get("target"), event,
             spec.get("requested_metric"), [metric.get(k) for k in ("kind", "target", "currency", "horizon", "unit")],
             spec.get("constraints"),
             spec.get("has_doc_grounding"), spec.get("shock_magnitude"), spec.get("shock_unit"),

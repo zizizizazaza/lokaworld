@@ -1,5 +1,9 @@
 """Per-run V2 counters. Store provider usage, never requests or credentials."""
 from threading import Lock
+from .v2_baseline_cache import VERSION
+
+# Report what the running process loaded, not the source currently mounted on disk.
+RUNTIME = {"rules": "v2.6", "baseline_cache": VERSION, "min_hourly_sellers": 3}
 
 
 class Meter:
@@ -33,6 +37,6 @@ def summary(world, trajectory, editorial):
     baseline = world.get("baseline_anchors") or {}
     stages = dict(world.get("usage") or {}, panel=trajectory.get("usage", {}), editorial=editorial)
     total = {key: sum(s.get(key, 0) for s in stages.values()) for key in Meter().counts}
-    return dict(stages=stages, chat=total, search_calls=(baseline.get("calls") or {}).get("search", 0),
+    return dict(runtime=RUNTIME, stages=stages, chat=total, search_calls=(baseline.get("calls") or {}).get("search", 0),
                 retrieval=baseline.get("status"), cache=baseline.get("cache", "off"),
                 age_seconds=baseline.get("age_seconds"), search_errors=baseline.get("error_count", 0))

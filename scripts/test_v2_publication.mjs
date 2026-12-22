@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { comparisonSetup, sandboxRoles, scenarioPlan, slotsToHorizon } from '../src/screens/v2/comparison.js';
 import { setActiveRun, getActiveRun } from '../src/lib/participation_state.js';
-import { buildPublication, completeProse, metricView, publicationFields, reportSources, sensitivityPoints, stripMdHeadingPrefix } from '../src/screens/v2/publication.js';
+import { guardArchive, matrixView, buildPublication, completeProse, metricView, publicationFields, reportSources, sensitivityPoints, stripMdHeadingPrefix } from '../src/screens/v2/publication.js';
 import { localizeCase } from '../src/screens/v2/v2_data.js';
 
 test('preview never borrows roles from example or previous run', () => {
@@ -25,11 +25,34 @@ test('reconnection persists tier without storing question or plan data', () => {
     setActiveRun('r', { workflow_id: 'w', question: 'private' }, 'fast');
     assert.equal(getActiveRun().v2Tier, 'fast');
     assert.ok(!value.includes('private'));
+    assert.equal(getActiveRun().publishPublic, false);
+    setActiveRun('r', {}, 'std', true);
+    assert.equal(getActiveRun().publishPublic, true);
+    setActiveRun('r', {}, 'std', false);
+    assert.equal(getActiveRun().publishPublic, false);
     setActiveRun('other', null);
     assert.equal(getActiveRun().v2Tier, undefined);
   } finally {
     globalThis.localStorage = previous;
   }
+});
+
+test('guard historical bilingual cards and preserve genuine deltas', () => {
+  const card = { title: '留存率−8%', stat: '-2%', en: { stat: '-2%', title: 'Retention rate' } };
+  assert.equal(guardArchive(card).en.stat, 'Unrated');
+  assert.equal(guardArchive(card).stat, '待验证');
+  assert.equal(card.stat, '-2%');
+  for (const title of ['Change in survival rate', '存活率同比下降', 'profit']) {
+    const delta = { title, stat: '-2%' };
+    assert.equal(guardArchive(delta), delta);
+  }
+});
+
+test('hide uninformative columns and preserve zeroes', () => {
+  const m = matrixView([{ name: 'A', w: 'unknown', meta: null, d: 'unknown' },
+    { name: 'B', w: '0%', d: '观察', meta: '约束待确认' }], 'zh');
+  assert.deepEqual(m.columns, [0, 1, 2]);
+  assert.deepEqual(m.rows[0], ['A', '参与方', '行为待确认', '约束待确认']);
 });
 
 test('observation periods are never silently rounded to weeks or years', () => {

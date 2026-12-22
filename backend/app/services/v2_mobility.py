@@ -212,6 +212,16 @@ def mobility_scenario(spec, metric):
     en_work.extend([
         f"Assume constant demand, hours and productivity per {worker}. For capacity growth g, the decline per {worker} is 1 − 1/(1 + g).",
         "The three capacity changes are stress assumptions, not observed growth rates. Maintaining the original average requires additional orders equal to baseline orders × g."])
+    # At unchanged hours and fixed cost, workload times contribution per order
+    # must cover fixed cost. Model a break-even boundary, never a worker count.
+    low, mid, high = _RATES
+    def change(demand):
+        return 100 * (demand - mid) / (100 + mid)
+
+    zh_work.append(f"若{capacity}增加 {mid}%，人均单量的变化为（1＋需求增幅）÷（1＋供给增幅）−1。需求增加 {low}% 时，人均仍少 {abs(change(low)):.1f}%；需求增加 {high}% 时，人均反而多 {change(high):.1f}%。")
+    en_work.append(f"With capacity up {mid}%, the change per {worker} is (1 + demand growth) / (1 + supply growth) − 1. Demand growth of {low}% still cuts volume per person by {abs(change(low)):.1f}%. At {high}% demand growth, it rises by {change(high):.1f}%.")
+    zh_work.append(f"把单笔到手收入减去每单变动成本，得到单笔贡献。若它为正且不变，固定支出也不变，需求持平、供给增加 {mid}% 时，原来的总贡献至少要达到固定支出的 {1+mid/100:.2f} 倍才能维持收支平衡。这条线无法说明有多少人会离开。")
+    en_work.append(f"Subtract variable cost per order from take-home receipts per order. With that contribution positive and unchanged, fixed costs stable, demand flat and capacity up {mid}%, initial total contribution must cover at least {1+mid/100:.2f} times fixed costs to stay at break-even. This cannot identify how many people will leave.")
     if mode == "displacement":
         zh_work.append("只有假定所有人工驾驶岗位都被取消，原岗留存才按定义为零。司机转岗后的就业和收入要另行跟踪。")
         en_work.append("If every human driving position disappears, retention in the original role is zero by definition. Reemployment and income after a switch require separate follow-up.")
@@ -220,7 +230,7 @@ def mobility_scenario(spec, metric):
     zh = dict(
         stat=stat, summary=f"需求不变、{capacity}增加 5% 至 20% 的假设情景下，{agent}人均可分单量下降 {stat}。实际收入还取决于工时、单价和成本。",
         workings=zh_work, cases=zh_cases,
-        decision=f"在同一市场按周记录订单与实际工时。若工时增长快于订单，核对原有{agent}的每小时净收入。{follow_zh}",
+        decision=f"在同一市场按周记录订单与实际工时。若工时增长快于订单，先比较各时段扣除变动成本后的每小时收入，再把工时移向回报更高的时段。若总贡献仍低于固定支出，暂停新增固定投入。{follow_zh}",
         article=f"新{agent}加入后，要多出多少订单才能让原来的{agent}维持接单量？假设{capacity}多了 10%，需求也要同步增长 10%。"
                 f"如果订单原地不动，平均每人能分到的单量会少 {_loss(10):.1f}%。想判断能否维持生计，还得问他们干了多久、扣掉成本能带回多少钱。",
         sources=references(anchors))
@@ -228,11 +238,13 @@ def mobility_scenario(spec, metric):
         stat=stat, summary=f"In hypothetical scenarios with flat demand and a 5% to 20% rise in effective capacity, orders per {worker} fall {stat}. "
                            "Take-home pay also depends on hours, rates and costs.",
         workings=en_work, cases=en_cases,
-        decision=f"Track weekly orders and hours in the same market. If hours grow faster, check net hourly income for existing {worker}s.{follow_en}",
+        decision=f"Track weekly orders and hours in the same market. If hours grow faster, compare hourly contributions across shifts and move toward better-paying shifts. Freeze new commitments if the total still falls short of fixed costs.{follow_en}",
         article=f"How much extra demand would protect the workload of existing {worker}s? Suppose capacity rises 10%. "
                 f"Orders must grow 10% to keep pace. With demand flat the average {worker} gets {_loss(10):.1f}% fewer orders. "
                 "To assess livelihoods, follow hours worked and cash left after expenses.",
         sources=references(anchors))
+    zh["article"] += f"如果同一时期订单也涨了 {high}%，人均单量就会转为增加 {change(high):.1f}%。决定要不要加班前，先对比相同时段扣掉每单支出后每小时还剩多少。"
+    en["article"] += f" If orders also rise by {high}%, volume per person instead grows by {change(high):.1f}%. Before adding hours, compare earnings after variable costs for matching shifts."
     if ids:
         extra = math.ceil(orders * 10 / 100)
         zh["article"] += f"以 {refs} 日均约 {orders:,} 单的样本为例，运力多出 10% 时，要维持原人均单量，每天就要多约 {extra:,} 单。"

@@ -249,7 +249,7 @@ export function clearDemoCase() {
 const RUN_KEY = 'loka:activeRun:v1';
 const RUN_TTL_MS = 2 * 60 * 60 * 1000; // 2h — enough for slow LLM runs
 
-export function setActiveRun(runId, dag, v2Tier) {
+export function setActiveRun(runId, dag, v2Tier, publishPublic) {
   if (!runId) return;
   try {
     localStorage.setItem(RUN_KEY, JSON.stringify({
@@ -259,6 +259,7 @@ export function setActiveRun(runId, dag, v2Tier) {
       // DAG from the backend cache if needed.
       workflowId: (dag && dag.workflow_id) || null,
       v2Tier,
+      publishPublic: publishPublic === true,
     }));
   } catch {}
 }

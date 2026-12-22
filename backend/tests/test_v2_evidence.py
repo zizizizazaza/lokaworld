@@ -181,7 +181,7 @@ def test_article_repair_carries_character_and_rejects_unsupported_claims():
 
 
 def test_hourly_median_requires_distinct_matching_listings():
-    spec = dict(SPEC, plans=[dict(label="carpentry", id="p1")])
+    spec = dict(SPEC, plans=[dict(label="carpenter", id="p1")])
     hits, candidates = [], []
     for i, (role, seller, rate) in enumerate([("carpenter", "Alpha", 75), ("carpenter", "Beta", 30),
                                               ("carpenter", "Gamma", 40), ("designer", "Delta", 95),
@@ -199,6 +199,13 @@ def test_hourly_median_requires_distinct_matching_listings():
     assert result["used_anchor_ids"] == ["S1", "S2", "S3"]
     assert "median $40/hour" in result["scenario"]["en"]["article"]
     assert "30 个计费小时" in result["scenario"]["zh"]["cases"][1]
+    spec["constraints"] = dict(spec["constraints"], total_hours=0)
+    assert "exceeds available hours" in run(3)["scenario"]["en"]["cases"][1]
+    hits[2]["url"] = hits[1]["url"] + "?ref=duplicate"
+    assert run(3)["used_anchor_ids"] == []
+    hits[2]["url"] = URL + "3"
+    spec["plans"][0]["label"] = "unspecified service"
+    assert run(3)["used_anchor_ids"] == []
 
 
 def test_search_does_not_invent_an_occupation():
@@ -206,6 +213,15 @@ def test_search_does_not_invent_an_occupation():
         return json.dumps(dict(queries=[dict(q="carpenter hourly rate", plan=1, product="carpenter", unit="USD/hour")]))
     assert not ev._queries("compare", SPEC, [], 2026, planner)
     assert ev._queries("compare", dict(SPEC, event="Start a side business as a carpenter"), [], 2026, planner)
+
+
+def test_reject_generic_roles_and_ready_made_substitutes():
+    spec = dict(SPEC, event="Start a side business", plans=[dict(id="p1", label="B2B custom")])
+    for unit, keyword, occupation in (("hour", "web developer", "B2B"), ("item", "blog template", "")):
+        def planner(*_):
+            return json.dumps(dict(queries=[dict(q=keyword+" pricing", product=keyword,
+                occupation=occupation, plan=1, unit="USD/"+unit)]))
+        assert not ev._queries("compare", spec, [], 2026, planner)
 
 
 def test_each_modifier_belongs_to_its_number_and_market():
