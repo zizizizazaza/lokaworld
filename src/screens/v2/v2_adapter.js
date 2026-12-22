@@ -16,6 +16,7 @@ import {
 import { adaptReportForFrontend } from '../../lib/project_client.js';
 import { buildReportChatPayload, streamReportChat } from '../../lib/report_chat.js';
 import { TIERS, AV_COLORS } from './v2_data.js';
+import { plazaMeta } from './plaza_card.js';
 import { guardArchive, isConditional, metricView, publicationFields } from './publication.js';
 
 const API_BASE = ((import.meta && import.meta.env && import.meta.env.VITE_API_URL) || '').replace(/\/+$/, '');
@@ -156,6 +157,7 @@ function normalizePlazaItem(item, idx) {
   const title = item.title || item.scenario || item.question || 'Public Simulation';
   const insight = item.insight || item.sub || item.summary || item.scenario || '';
   const bars = Array.isArray(item.bars) ? item.bars.map(b => ({
+    raw_num: b.raw_num,
     label: b.label || '',
     val: b.val || '',
     pct: typeof b.pct === 'number' ? b.pct : 55,
@@ -185,7 +187,7 @@ function normalizePlazaItem(item, idx) {
       const bStat = br.stat || stat;
       const bNeg = typeof br.neg === 'boolean' ? br.neg : (br.tone === 'neg' || String(bStat).trim().startsWith('-'));
       const bBars = Array.isArray(br.bars) && br.bars.length
-        ? br.bars.map(b => ({ label: b.label || '', val: b.val || '', pct: typeof b.pct === 'number' ? b.pct : 55, tone: b.tone || (b.neg ? 'neg' : 'blue') }))
+        ? br.bars.map(b => ({ raw_num: b.raw_num, label: b.label || '', val: b.val || '', pct: typeof b.pct === 'number' ? b.pct : 55, tone: b.tone || (b.neg ? 'neg' : 'blue') }))
         : bars;
       return {
         ...publicationFields(br, item),
@@ -210,6 +212,7 @@ function normalizePlazaItem(item, idx) {
     projectId,
     shareToken: item.share_token || item.shareToken || null,
     id: rawId,
+    plaza: plazaMeta(item),
     ...publicationFields(item),
     scope: scope || (cats.includes('org') ? 'org' : (cats.includes('personal') ? 'personal' : 'world')),
     cats,
@@ -796,6 +799,7 @@ function normalizeVerdictBranch(src, fallback = {}, ctx = {}) {
 
   const rawBars = Array.isArray(src.bars) ? src.bars : (Array.isArray(fallback.bars) ? fallback.bars : []);
   const bars = rawBars.map(b => ({
+    raw_num: b.raw_num,
     label: b.label || '',
     val: b.val || '',
     pct: typeof b.pct === 'number' ? b.pct : 55,
@@ -982,6 +986,7 @@ export async function loadProjectAsV2Case(projectId, shareTokenOverride = null) 
   // Bars
   let bars = Array.isArray(v2.bars) && v2.bars.length
     ? v2.bars.map(b => ({
+        raw_num: b.raw_num,
         label: b.label || '',
         val: b.val || '',
         pct: typeof b.pct === 'number' ? b.pct : 55,
@@ -1293,6 +1298,7 @@ export async function loadProjectAsV2Case(projectId, shareTokenOverride = null) 
     projectId,
     shareToken: tok || bundle.share_token || null,
     id: shortId,
+    plaza: plazaMeta(v2, cfg),
     ...publicationFields(v2),
     scope,
     cats: Array.isArray(v2.cats) && v2.cats.length ? v2.cats : mapBackendCategoryToV2Cats(v2.cat || bundle.category, scope),

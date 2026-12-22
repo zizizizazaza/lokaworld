@@ -21,6 +21,7 @@ from __future__ import annotations
 import datetime
 import hashlib
 import json
+import math
 import re
 import secrets
 from pathlib import Path
@@ -93,20 +94,23 @@ def _derive_author_handle(email: Optional[str], user_id: Optional[str]) -> str:
     return "@loka_user"
 
 
+def _video_metadata(pdir: Path) -> Dict[str, Any]:
+    try:
+        meta = json.loads((pdir / "05e_report_video.json").read_text(encoding="utf-8"))
+        return meta if isinstance(meta, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
 def _video_meta_ts(pdir: Optional[Path]) -> Optional[float]:
     if pdir is None:
         return None
     mp4 = pdir / "05e_report.mp4"
     if not mp4.exists():
         return None
-    meta_file = pdir / "05e_report_video.json"
-    if meta_file.exists():
-        try:
-            gen_at = json.loads(meta_file.read_text(encoding="utf-8")).get("generated_at")
-            if isinstance(gen_at, (int, float)) and gen_at > 0:
-                return float(gen_at)
-        except Exception:
-            pass
+    gen_at = _video_metadata(pdir).get("generated_at")
+    if type(gen_at) in (int, float) and gen_at > 0 and math.isfinite(gen_at):
+        return float(gen_at)
     try:
         return float(mp4.stat().st_mtime)
     except Exception:
@@ -244,6 +248,10 @@ def list_plaza():
             "compare": verdict.get("compare"),
             "video_ready": video_ready,
         }
+        if video_ready and pdir is not None:
+            duration = _video_metadata(pdir).get("duration_s")
+            if type(duration) in (int, float) and duration > 0 and math.isfinite(duration):
+                item["video_duration_s"] = duration
         preview_keys = ("title", "stat", "tone", "neg", "insight", "bars", "compare", "seed",
                         "metric", "content_version", "historical_warning")
         for key in ("metric", "content_version", "historical_warning"):

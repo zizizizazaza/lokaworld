@@ -10,6 +10,7 @@
 import './v2.css';
 import { comparisonSetup, measures, sandboxRoles, scenarioPlan } from './comparison.js';
 import { buildPublication, matrixView, isConditional, metricView, evidenceView, stripMdHeadingPrefix, sensitivityPoints } from './publication.js';
+import { exampleCard, plazaCard } from './plaza_card.js';
 import {
   CATS,
   PRESETS,
@@ -1329,7 +1330,10 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     state.screen = n;
     [1, 2, 3].forEach(i => q(`screen${i}`)?.classList.toggle('hidden', i !== n));
     q('backLink')?.classList.toggle('hidden', n === 1);
-    if (n === 1) syncStudioUrl(null);
+    if (n === 1) {
+      syncStudioUrl(null);
+      renderPlaza();
+    }
     if (n === 2) renderSandbox();
     if (n === 3) {
       if (state.active && state.active._isReal && state.active.projectId) {
@@ -1353,11 +1357,27 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     return c.metric ? metricView(c, state.uiLang).caption : tr('kpiVerdict');
   }
 
+  function plazaBar(chart) {
+    if (!chart) return '';
+    let fill;
+    if (chart.type === 'interval') {
+      fill = `<span style="left:${chart.from}%;right:${100 - chart.to}%"></span>`;
+    } else if (chart.type === 'pair') {
+      fill = chart.widths.map(width => `<span><i style="width:${width}%"></i></span>`).join('');
+    } else {
+      fill = `<span style="width:${chart.pct}%"></span>`;
+    }
+    return `<div class="tension-bar ${chart.type}" aria-hidden="true">${fill}</div>`;
+  }
+
   function renderPlaza() {
     const grid = q('plazaGrid');
     if (!grid) return;
-    // Examples still populate the prompt picker. Only published runs belong in this feed.
-    const list = state.plazaRealCases.filter(c => state.cat === 'all' || (c.cats || []).includes(state.cat));
+    // Wait for the first feed response so late results don't displace a demo
+    // under the pointer. Filtering preserves the public-first order in allCases.
+    const list = state.plazaLoaded
+      ? allCases().filter(c => state.cat === 'all' || c.cats?.includes(state.cat))
+      : [];
     if (!list.length) {
       grid.textContent = state.plazaLoaded
         ? (state.uiLang === 'en' ? 'No public simulations here yet.' : '这里还没有公开推演。')
@@ -1368,26 +1388,21 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
       const c = lc(raw);
       const liked = !!state.likedIds[c.id];
       const likeCount = (Number(c.likes) || 0) + (liked ? 1 : 0);
-      const isNeg = c.tone === 'neg';
-      const cmp = c.compare || { left: c.stat, right: '', pct: 60 };
-      const metaLeft = `${esc(c.views || '1')} ${esc(tr('views'))}`;
+      const card = raw._isReal ? plazaCard(c, state.uiLang) : exampleCard(c, state.uiLang);
+      const metaLeft = `${esc(c.views ?? 0)} ${esc(tr('views'))}`;
       return `
-      <article class="card${isConditional(c.metric) ? ' conditional' : ''}" data-open-case="${esc(c.id)}">
-        <h3 class="card-q">${esc(c.title)}</h3>
+      <article class="card ${card.tone}" data-open-case="${esc(c.id)}">
+        <h3 class="card-q" title="${esc(card.title)}">${esc(card.title)}</h3>
         <div class="card-verdict-row">
-          <span class="stat-hero ${esc(c.tone || 'blue')} num">${esc(c.stat)}</span>
-          ${c._isReal ? (c.videoReady && !c.historical_warning ? `<span class="dur num">▶ ${state.uiLang === 'en' ? 'Video' : '视频'}</span>` : '') : `<span class="dur num">▶ ${esc(c.duration || '')}</span>`}
+          <span class="stat-hero num" title="${esc(card.stat)}">${esc(card.stat)}</span>
+          <span class="dur num">${esc(card.meta)}</span>
         </div>
-        <div class="tension-wrap">
-          ${c.metric ? `<div class="card-metric">${esc(c.historical_warning || metricCaption(c))}</div>` : `
+        <div class="tension-wrap" title="${esc(card.hint || [card.left, card.right].filter(Boolean).join(' · '))}">
           <div class="tension-labels">
-            <span class="left-lbl ${isNeg ? 'neg' : ''}">${esc(cmp.left)}</span>
-            <span>${esc(cmp.right)}</span>
+            <span class="left-lbl"><span>${esc(card.left)}</span>${card.leftValue ? esc(card.leftValue) : ''}</span>
+            <span><span>${esc(card.right)}</span>${card.rightValue ? esc(card.rightValue) : ''}</span>
           </div>
-          <div class="tension-bar">
-            <div class="tension-fill ${isNeg ? 'neg' : ''}" style="width:${Math.max(10, Math.min(90, Number(cmp.pct) || 55))}%"></div>
-            <div class="tension-fill rest" style="width:${100 - Math.max(10, Math.min(90, Number(cmp.pct) || 55))}%"></div>
-          </div>`}
+          ${plazaBar(card.chart)}
         </div>
         <div class="card-foot">
           <span class="crowd-text num">${metaLeft}</span>
@@ -2447,7 +2462,7 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     if (!c) return;
 
     const rTitle = q('rTitle');
-    if (rTitle) rTitle.textContent = c.title;
+    if (rTitle) rTitle.textContent = c._isReal ? c.title : `${state.uiLang === 'en' ? 'Demo' : '示例'} · ${c.title}`;
 
     q('pubBtn-video')?.classList.toggle('hidden', Boolean(c.historical_warning));
     q('rtab-replay')?.classList.toggle('hidden', Boolean(c.historical_warning || !c.replay?.length));

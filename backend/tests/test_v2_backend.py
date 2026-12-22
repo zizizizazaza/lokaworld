@@ -523,6 +523,20 @@ def test_plaza_list_only_exposes_explicitly_public_completed_projects(client):
     assert r_miss.get_json()["data"] == []
 
 
+def test_plaza_video_duration_requires_rendered_mp4_and_valid_metadata(client, app_ctx):
+    folder = app_ctx[1] / "proj_public_1"
+    meta = folder / "05e_report_video.json"
+    meta.write_text(json.dumps({"duration_s": 73.4, "path": "private-file"}), encoding="utf-8")
+    def preview():
+        return client.get("/api/plaza").get_json()["data"][0]
+    assert "video_duration_s" not in preview()
+    (folder / "05e_report.mp4").touch()
+    item = preview()
+    assert item["video_duration_s"] == 73.4 and "private-file" not in json.dumps(item)
+    meta.write_text("invalid", encoding="utf-8")
+    assert "video_duration_s" not in preview()
+
+
 def test_plaza_publish_auth_invite_ownership_and_remix(client, monkeypatch):
     import app.utils.auth as auth_mod
 
