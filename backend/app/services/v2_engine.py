@@ -216,6 +216,11 @@ def _deterministic_world_fallback(
     for key in ("shock_magnitude", "shock_unit", "sectors", "active_riders", "daily_orders"):
         if key in s:
             inputs[key] = s[key]
+    for key, fields in (("cohort", ("metric", "horizon", "successes", "trials")),
+                        ("history", ("metric", "frequency", "unit", "values"))):
+        if key in s:
+            data = s[key] if isinstance(s[key], dict) else {}
+            inputs[key] = {k: data[k] for k in fields if k in data}
     return {
         "category": cat,
         "seed_label": seed_label or (f"已上传参考材料（{len(doc_text)} 字符）" if doc_text else "用户设定的情景"),
@@ -481,11 +486,17 @@ def build_v2_world(
 
     caller = llm_fn if llm_fn is not None else make_default_llm_fn(temperature=0.3, max_tokens=4200)
     from .baseline_rag import build_pre_sim_baseline
-    fallback["baseline_anchors"] = build_pre_sim_baseline(
-        question, countries=countries, time_horizon=time_horizon, v2_spec=fallback,
-        llm_fn=caller if llm_fn is None or search_fn is not None else None,
-        search_fn=search_fn, cancel_check=cancel_check,
-    )
+    enabled = caller and (llm_fn is None or search_fn is not None)
+    if enabled and run_v2_quant_stage(fallback, economic_models, max_rounds)["metric"]["tier"] == "direct":
+        fallback["baseline_anchors"] = dict(status="skipped", reason="local_inputs", anchors=[],
+                                            queries=[], web_hits_count=0, calls={"search": 0, "llm": 0})
+    else:
+        retrieval = caller if llm_fn is not None else (
+            make_default_llm_fn(temperature=0, max_tokens=2500) if enabled else None)
+        fallback["baseline_anchors"] = build_pre_sim_baseline(
+            question, countries=countries, time_horizon=time_horizon, v2_spec=fallback,
+            llm_fn=retrieval if enabled else None, search_fn=search_fn, cancel_check=cancel_check,
+        )
     if caller is None:
         return _normalize_world_spec({}, fallback, question, scope, time_horizon, custom_cohorts=custom_cohorts_req)
 
@@ -877,7 +888,7 @@ def _run_agent_batch_llm(
     user_prompt = (
         f"Scenario: {world_spec.get('question')}\n"
         f"Discussion round: {round_num}/{total_rounds}\n"
-        f"Fixed decision evidence: {json.dumps(round_kpi.get('evidence'), ensure_ascii=False)}\n"
+        f"Fixed decision evidence: {json.dumps(round_kpi.get('evidence'), ensure_ascii=False, separators=(',', ':'))}\n"
         f"Previous Round Top Peer Statements: {json.dumps(peers_brief, ensure_ascii=False)}\n"
         f"Agents to speak in this batch: {json.dumps(agents_brief, ensure_ascii=False)}\n\n"
         "Return STRICT JSON {\"actions\": [...]}"
@@ -1039,14 +1050,22 @@ def run_v2_agent_simulation(
     _emit("agents_ready", {"count": len(profiles), "vocal_count": len(vocal_agents)})
 
     caller = llm_fn if llm_fn is not None else make_default_llm_fn(temperature=0.55, max_tokens=2000)
+    used_ids = quant_result.get("used_anchor_ids", [])
+    observations = v2_evidence.for_model(world_spec)
+    # Each active panel sees the same facts many times. Prefer actual inputs
+    # and at most two background observations, never repeat whole series.
     evidence = {
         "metric": quant_result.get("metric"),
         "constraints": world_spec.get("constraints"),
-        "plan_inputs": world_spec.get("plans"),
+        "plan_inputs": [{k: v for k, v in p.items() if k not in ("monthly_cashflows", "cohort")}
+                        for p in world_spec.get("plans") or []],
         "results": quant_result.get("bars_numeric"),
         "assumptions": quant_result.get("plan_comparison"),
-        "observations_context_only": v2_evidence.for_model(world_spec),
-        "used_anchor_ids": quant_result.get("used_anchor_ids", []),
+        "observations_context_only": [row for row in observations if row["id"] in used_ids] +
+                                     [row for row in observations if row["id"] not in used_ids][:2],
+        "used_anchor_ids": used_ids,
+        "statistical_estimate": (quant_result.get("statistics") or {}).get("zh"),
+        "statistical_headline": quant_result.get("headline_formatted"),
     }
     if quant_result.get("scenario"):
         # Discussion shares the same proxy and bounds as the published report.

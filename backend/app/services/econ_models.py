@@ -712,5 +712,6 @@ def _solve_requested_metric(
 def run_economic_models(world_spec, models=None, rounds=6, seed=42):
     """Prefer the requested measure. Never reinterpret a scenario range as a probability."""
     from .v2_scenarios import apply_evidence_tier
+    from .v2_statistics import estimate
     result = _solve_requested_metric(world_spec, models=models, rounds=rounds, seed=seed)
-    return apply_evidence_tier(world_spec or {}, result)
+    return apply_evidence_tier(world_spec or {}, estimate(world_spec or {}, result))

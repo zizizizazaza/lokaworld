@@ -230,14 +230,38 @@ def _cash_threshold(spec, metric):
                 unit=currency + "/month", scenario=scenario, used_anchor_ids=[a["id"] for a in anchors])
 
 
+def _single_listing(spec, metric):
+    """An isolated listing is a budget illustration, not a verified market price."""
+    if metric["target"] != "unit_price" or "history" in spec or "cohort" in spec:
+        return
+    from .v2_crosscheck import compatible_observations
+    rows = compatible_observations(spec)
+    if len(rows) != 1:
+        return
+    row = rows[0]
+    amount = f"{row['value']:,.2f}".rstrip("0").rstrip(".") + " " + row["unit"]
+    reason_zh = "没有足够的同口径来源交叉验证价格，仅按一条挂牌价演示。"
+    reason_en = "Comparable sources were insufficient. This illustration uses one advertised price."
+    zh = f"若挂牌价维持不变，按 [{row['id']}] 的报价估算，每个计费单位为 {amount}。"
+    en = f"If the listed rate holds, [{row['id']}] implies {amount} per billing unit."
+    scenario = {}
+    for lang, summary, reason, check in (
+            ("zh", zh, reason_zh, "核对实际结算页的币种、计费周期、税费和折扣到期时间。"),
+            ("en", en, reason_en, "Check currency, billing period, tax and discount expiry at checkout.")):
+        scenario[lang] = dict(stat=amount, summary=summary, workings=[reason], cases=[summary],
+                              decision=check, article=summary + " " + reason, sources=references(rows))
+    return dict(label_zh="挂牌价示例", label_en="Example listing", unit=row["unit"],
+                reason_zh=reason_zh, reason_en=reason_en, scenario=scenario, used_anchor_ids=[row["id"]])
+
+
 def apply_evidence_tier(spec, result):
     metric = result["metric"]
-    result["used_anchor_ids"] = []
+    result.setdefault("used_anchor_ids", [])
     if metric["status"] != "insufficient":
         metric["tier"] = "direct"
         return result
     from .v2_mobility import mobility_scenario
-    alternative = _cash_threshold(spec, metric) or mobility_scenario(spec, metric)
+    alternative = _cash_threshold(spec, metric) or mobility_scenario(spec, metric) or _single_listing(spec, metric)
     if not alternative:
         metric["tier"] = "qualitative"
         return result

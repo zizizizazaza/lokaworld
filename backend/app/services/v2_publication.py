@@ -227,6 +227,12 @@ def _reference_data(world, quant, lang):
             title = label
         included = sid in used
         note = t("计入计算", "Calculation input") if included else t("仅作背景", "Context only")
+        check = a.get("check")
+        quality = {
+            "single": t("仅一组来源", "Single source group"),
+            "conflict": t("同口径数据冲突，已排除", "Conflicting values excluded"),
+            "corroborated": t("多组来源数值相近", "Consistent across source groups"),
+        }.get(check, "")
         display = f"{value:,}".removesuffix(".0") + ("" if unit == "%" else " ") + unit
         quote = str(a.get("quote") or "")
         if re.search(r"(?:超过?|多于|more than|over)\s*\d|\d[万亿千名人单份]*以上", quote, re.I):
@@ -236,13 +242,13 @@ def _reference_data(world, quant, lang):
         plan = plans.get(a.get("plan_id")) or ""
         published = _source_date(a.get("published"))
         metadata = (t("页面日期 ", "Page date ") + published if published else "")
-        detail = " · ".join(filter(None, [f"[{sid}] {note}", plan, f"{label} {display}", scope,
+        detail = " · ".join(filter(None, [f"[{sid}] {note}", quality, plan, f"{label} {display}", scope,
                                          date or t("观测日期未注明", "Observation date unspecified"), metadata]))
         source = refs.setdefault(url, dict(title=title, url=url, notes=[]))
         source["notes"].append(detail)
         # No scraped text fields, article titles, links or search queries enter
         # the LLM. Unknown units remain visible to readers with their source.
-        if role in ("unit_price", "daily_orders", "active_workers", "context") and re.fullmatch(
+        if check != "conflict" and role in ("unit_price", "daily_orders", "active_workers", "context") and re.fullmatch(
                 r"(?:USD|CNY|EUR|GBP|HKD|JPY)(?:/(?:month|item|hour|year|day|order|session|project|ticket|seat|unit))?"
                 r"|orders/day|workers|persons|%|hours|months", unit):
             safe.append(dict(id=sid, role=role, value=value, unit=unit, as_of=date, used=included, plan=plan))
@@ -260,6 +266,10 @@ def _reference_data(world, quant, lang):
             "skipped": t("本次跳过了外部检索。", "External search was skipped."),
         }.get(status, t("检索结果中没有可核对的公开数值，未用作计算依据。",
                          "No public figures could be corroborated in the search snippets. None were used."))
+    if raw.get("reason") == "local_inputs":
+        notice = t("已用题目中的数据计算，无需联网检索。", "The supplied inputs were sufficient. No search was needed.")
+    if raw.get("cache") == "hit":
+        notice += t(" 本次复用有效期内的基准。", " Reused a cached baseline within its validity window.")
     if retrieved and status not in ("disabled", "skipped"):
         notice += t(f" 检索日期 {retrieved}（UTC）。", f" Search date {retrieved} (UTC).")
     return list(refs.values()), notice, safe
@@ -393,7 +403,7 @@ def _accounting(world, quant, metric, lang):
     conditional = _scenario(quant, lang)
     if conditional:
         return conditional["workings"]
-    facts = []
+    facts = list((quant.get("statistics") or {}).get(lang) or []) if metric["status"] != "insufficient" else []
     c = world.get("constraints") or {}
     hours, total, budget = (c.get(k) for k in ("weekly_hours", "total_hours", "budget"))
     currency = metric.get("currency") or c.get("currency") or ""
@@ -734,12 +744,18 @@ def _pack(world, quant, slots, trajectory, panel, lang, report, article):
         steps = baseline["steps"]
     method, stop = write_field("experiment"), write_field("stop")
     source = t("用户给定的情景与条件", "User-provided scenario and constraints")
+    if quant.get("used_anchor_ids"):
+        source = t("题目条件与第二节标记的公开数据", "Scenario inputs and cited observations in section two")
     if world.get("has_doc_grounding"):
         source += t("，附有参考材料。材料中的陈述未独立核实。", " with attached material. Claims in the material have not been independently verified.")
     rows = [dict(label=t("观察窗口", "Observation window"), value=horizon),
             dict(label=t("依据", "Basis"), value=source)]
     if metric["status"] != "insufficient":
-        models = ", ".join(str(m).upper() for m in quant.get("models_used") or [])
+        titles = {"wilson": t("样本频率与 Wilson 区间", "Sample rate and Wilson interval"),
+                  "benchmark_median": t("跨来源中位数", "Median across source groups"),
+                  "persistence": t("沿用最近一期观测值", "Last observation"),
+                  "linear_trend": t("线性趋势外推", "Linear trend forecast")}
+        models = ", ".join(titles.get(m, str(m).upper()) for m in quant.get("models_used") or [])
         if models:
             rows.append(dict(label=t("计算方法", "Method"), value=models))
     rows.append(dict(label=t("何时重新判断", "When to reconsider"), value=stop))

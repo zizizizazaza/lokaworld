@@ -37,6 +37,9 @@ def options(entries):
             continue
         pid = plan_id(label)
         row = out.setdefault(pid, {"id": pid, "label": label})
+        if isinstance(obj.get("cohort"), dict):
+            row["cohort"] = {k: obj["cohort"][k] for k in ("metric", "trials", "successes", "horizon", "period")
+                             if k in obj["cohort"]}
         for key in ("base_return", "cost", "risk", "conversion", "monthly_cashflows", "currency"):
             if key in obj:
                 row[key] = obj[key]
@@ -121,9 +124,9 @@ def metric_for(spec):
     text = label or str(spec.get("question") or "")
     currency = (spec.get("constraints") or {}).get("currency") or spec.get("currency")
     horizon = str(spec.get("time_horizon") or "")
-    if re.search(r"\$|美元|\bUSD\b", label, re.I):
+    if re.search(r"\$|美元|(?<![a-z])USD(?![a-z])", label, re.I):
         currency = "USD"
-    elif re.search(r"元|人民币|[¥￥]|\bCNY\b", label, re.I):
+    elif re.search(r"人民币|[¥￥]|(?<![a-z])CNY(?![a-z])|(?<![美欧日澳加港新])元", label, re.I):
         currency = "CNY"
     currencies = {str(p.get("currency")).upper() for p in plans if isinstance(p, dict) and p.get("currency")}
     if not currency and len(currencies) == 1:
@@ -160,6 +163,13 @@ def metric_for(spec):
         else:
             kind, unit, target = "probability", "%", "event"
             zh, en = "获胜概率", "Probability of winning"
+    elif not delta and has(r"转化率|留存率|流失率|通过率|续费率|(?:conversion|retention|churn|pass|renewal) rate"):
+        kind, unit = "probability", "%"
+        for key, cn, title in (("conversion", "转化率", "Conversion"), ("retention", "留存率", "Retention"),
+                               ("churn", "流失率", "Churn"), ("pass", "通过率", "Pass"), ("renewal", "续费率", "Renewal")):
+            if has(cn + "|" + key + " rate"):
+                target, zh, en = key, cn, title + " rate"
+                break
     elif has(r"概率|几率|可能性|成功率|probability|odds|likelihood|chance"):
         kind, unit = "probability", "%"
         zh, en = "目标达成概率", "Probability of reaching the target"
@@ -174,6 +184,9 @@ def metric_for(spec):
         kind, unit = "change_pct", "%"
         target = "price" if has(r"价格|工资|时薪|price|pay|wage") else "output" if has(r"产出|output|production") else "unknown"
         zh, en = "相对基准的变化", "Change vs baseline"
+    elif not delta and has(r"单价|价格|售价|时薪|月租|月费|\bprice\b|hourly rate|monthly fee"):
+        kind, unit, target = "amount", str(currency or ""), "unit_price"
+        zh, en = "参考单价", "Reference price"
     elif has(r"现金流|净收|盈利|利润|金额|价格|时薪|工资|收入|美元|人民币|cash\s*flow|net return|earn|profit|price|pay|wage|income|revenue|USD|CNY|\$"):
         kind, unit = "amount", str(currency or "")
         if not monthly and not delta and has(r"净现金流|净收益|利润|net (?:cash|return|income)|profit|cumulative cash\s*flow"):
