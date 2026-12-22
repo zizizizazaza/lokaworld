@@ -62,6 +62,14 @@ SQLAlchemy>=2.0.0
 PyJWT[crypto]>=2.8.0
 # HTTP client for fetching Privy's JWKS endpoint (we cache the keys)
 requests>=2.31.0
+# V2.8 public series and statistical intervals
+Babel>=2.14,<3
+beautifulsoup4>=4.12,<5
+pycountry>=24.6,<27
+scipy>=1.11,<1.18
+statsmodels>=0.14.4,<0.15
+SALib==1.6.0
+statsforecast==2.1.1
 # Markdown → HTML renderer for LLM-authored reports. CommonMark + GFM
 # (tables, strikethrough, autolink) without us hand-rolling a parser.
 markdown-it-py>=3.0.0

@@ -1,0 +1,38 @@
+[
+  {
+    "scope": "world",
+    "question": "预测加拿大12个月后的城镇化率"
+  },
+  {
+    "scope": "world",
+    "question": "What will the unemployment rate in Germany be in 3 months?"
+  },
+  {
+    "scope": "world",
+    "question": "西班牙制造业企业12个月后的存续率是多少？"
+  },
+  {
+    "scope": "personal",
+    "question": "美国搜索广告预算 $1500，旅游行业能有多少次点击？"
+  },
+  {
+    "scope": "personal",
+    "question": "固定成本1200元，每件净贡献35元，多少件保本？"
+  },
+  {
+    "scope": "personal",
+    "question": "过去30天历史样本中，200人中有38人复购，预测下批30天内复购率"
+  },
+  {
+    "scope": "personal",
+    "question": "过去8个月月销量依次为10、11、12、13、14、15、16、17，预测1个月后月销量"
+  },
+  {
+    "scope": "world",
+    "question": "英国华人失业率3个月后会是多少？"
+  },
+  {
+    "scope": "personal",
+    "question": "固定成本 $800，单价 $12，每单变动成本 $15，多少单回本？"
+  }
+]

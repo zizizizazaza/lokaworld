@@ -3465,6 +3465,11 @@ def handle_v2_quant_models(ctx: NodeContext, node: WorkflowNode) -> None:
         economic_models=ctx.economic_models,
         max_rounds=ctx.max_rounds,
     )
+    if (world_spec.get("baseline_anchors") or {}).get("public"):
+        from .. import v2_registry
+        import uuid
+        quant_result["forecast_run_id"] = uuid.uuid4().hex
+        v2_registry.record(quant_result["forecast_run_id"], world_spec, quant_result)
     ctx.save("04b_econ_quant.json", quant_result)
     ctx.artifacts["v2_quant"] = quant_result
 
@@ -3556,6 +3561,10 @@ def handle_v2_verdict_report(ctx: NodeContext, node: WorkflowNode) -> None:
         scope=ctx.scope or world_spec.get("scope") or "world",
     )
     ctx.check_cancel()
+    if verdict.get("forecast_id"):
+        from .. import v2_registry
+        record = ctx.run_dir / "forecast_records" / (verdict["forecast_id"] + ".json")
+        v2_registry.publish(json.loads(record.read_text(encoding="utf-8")))
     ctx.artifacts["v2_verdict"] = verdict
     ctx.emit(node.id, 75, "Rendering structured Markdown & PDF...")
 

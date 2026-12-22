@@ -1,0 +1,80 @@
+[
+  {
+    "event": "维持现状",
+    "target": "美国",
+    "metric": "月度失业率",
+    "time_horizon": "3m"
+  },
+  {
+    "event": "维持现状",
+    "target": "美国",
+    "metric": "私营部门平均时薪",
+    "time_horizon": "6m"
+  },
+  {
+    "event": "维持现状",
+    "target": "美国",
+    "metric": "零售与餐饮销售额",
+    "time_horizon": "3m"
+  },
+  {
+    "event": "维持现状",
+    "target": "美国",
+    "metric": "企业申请总数",
+    "time_horizon": "3m"
+  },
+  {
+    "event": "维持现状",
+    "target": "德国",
+    "metric": "月度失业率",
+    "time_horizon": "3m"
+  },
+  {
+    "event": "维持现状",
+    "target": "德国",
+    "metric": "工业生产指数",
+    "time_horizon": "3m"
+  },
+  {
+    "event": "维持现状",
+    "target": "法国",
+    "metric": "零售销量指数",
+    "time_horizon": "3m"
+  },
+  {
+    "event": "维持现状",
+    "target": "西班牙新设企业",
+    "metric": "存续率",
+    "time_horizon": "12m"
+  },
+  {
+    "event": "维持现状",
+    "target": "德国计算机编程与咨询企业",
+    "metric": "存续率",
+    "time_horizon": "12m"
+  },
+  {
+    "event": "维持现状",
+    "target": "中国",
+    "metric": "自雇率",
+    "time_horizon": "12m"
+  },
+  {
+    "event": "维持现状",
+    "target": "中国",
+    "metric": "服务业就业占比",
+    "time_horizon": "12m"
+  },
+  {
+    "event": "维持现状",
+    "target": "英国",
+    "metric": "居民消费支出占GDP比重",
+    "time_horizon": "12m"
+  },
+  {
+    "event": "维持现状",
+    "target": "中国",
+    "metric": "城镇化率",
+    "time_horizon": "12m"
+  }
+]

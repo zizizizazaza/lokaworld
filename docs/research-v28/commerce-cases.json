@@ -1,0 +1,72 @@
+[
+  {
+    "scope": "personal",
+    "event": "美国搜索广告预算 $3000",
+    "target": "家具",
+    "metric": "线索量",
+    "time_horizon": "12m"
+  },
+  {
+    "scope": "personal",
+    "event": "美国搜索广告预算 $3000",
+    "target": "教育培训",
+    "metric": "线索量",
+    "time_horizon": "12m"
+  },
+  {
+    "scope": "personal",
+    "event": "美国搜索广告预算 $3000",
+    "target": "宠物行业",
+    "metric": "线索量",
+    "time_horizon": "12m"
+  },
+  {
+    "scope": "personal",
+    "event": "美国搜索广告预算 $3000，获客前每单贡献 $200",
+    "target": "家具",
+    "metric": "线索量",
+    "time_horizon": "12m"
+  },
+  {
+    "scope": "personal",
+    "event": "US paid search ad budget $1500",
+    "target": "Travel",
+    "metric": "clicks",
+    "time_horizon": "12m"
+  },
+  {
+    "scope": "personal",
+    "event": "软件订阅副业预算 $5000",
+    "target": "软件销售",
+    "metric": "盈利概率",
+    "time_horizon": "12m"
+  },
+  {
+    "scope": "personal",
+    "event": "数字产品副业预算 $1200",
+    "target": "Gumroad 直链",
+    "metric": "盈利概率",
+    "time_horizon": "12m"
+  },
+  {
+    "scope": "personal",
+    "event": "数字产品副业预算 $1200",
+    "target": "Gumroad Discover",
+    "metric": "盈利概率",
+    "time_horizon": "12m"
+  },
+  {
+    "scope": "personal",
+    "event": "英国搜索广告预算 $3000",
+    "target": "家具",
+    "metric": "线索量",
+    "time_horizon": "12m"
+  },
+  {
+    "scope": "personal",
+    "event": "美国搜索广告预算 $3000",
+    "target": "家具",
+    "metric": "订单量",
+    "time_horizon": "12m"
+  }
+]

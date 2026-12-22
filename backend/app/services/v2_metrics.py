@@ -76,6 +76,12 @@ def options(entries):
             continue
         pid = plan_id(label)
         row = out.setdefault(pid, {"id": pid, "label": label})
+        if "sales" in obj:
+            sales = obj["sales"] if isinstance(obj["sales"], dict) else {}
+            row["sales"] = {k: sales[k] for k in ("horizon", "comparable", "as_of", "trials", "paid",
+                            "opportunities", "capacity", "unit_contribution", "fixed_cost", "order_threshold",
+                            "unit_price", "channel", "acquisition_cost", "fulfillment_cost", "other_variable_cost",
+                            "paid_receipts", "acquisition_spend", "delivery_spend", "other_spend") if k in sales}
         if isinstance(obj.get("cohort"), dict):
             row["cohort"] = {k: obj["cohort"][k] for k in ("metric", "trials", "successes", "horizon", "period")
                              if k in obj["cohort"]}
@@ -136,6 +142,10 @@ def constraints(question, slots, horizon):
     # A product price or a market target is not a spending limit.
     if budget is None and re.search(r"预算|拿出|资金|副业|budget|\bput\b|side (?:business|hustle)|invest\b", event, re.I):
         matches = re.findall(r"([$¥￥]|USD|CNY)\s*(\d+(?:,\d{3})*(?:\.\d+)?)\s*([kK万]?)", event, re.I)
+        if len(matches) == 2:
+            tagged = re.findall(r"(?:广告预算|投放预算|ad budget|ad spend)\s*[:：为]?\s*([$¥￥]|USD|CNY)\s*(\d+(?:,\d{3})*(?:\.\d+)?)\s*([kK万]?)", event, re.I)
+            if len(tagged) == 1 and re.search(r"投放前单笔贡献|获客前每单贡献|contribution before ads", event, re.I):
+                matches = tagged
         if len(matches) == 1:
             prefix, raw, scale = matches[0]
             budget = number(raw.replace(",", ""))
@@ -151,6 +161,10 @@ def constraints(question, slots, horizon):
         result["budget"] = budget
     if currency:
         result["currency"] = currency
+    if currency == "USD":
+        contribution = re.findall(r"(?:投放前单笔贡献|获客前每单贡献|contribution before ads)\s*[:：为]?\s*(?:USD|\$)\s*(\d+(?:\.\d{1,2})?)(?![\d.,kK万~-])", event, re.I)
+        if len(contribution) == 1 and 0 < (number(contribution[0]) or 0) <= 1e8:
+            result["pre_ad_contribution"] = float(contribution[0])
     return result
 
 

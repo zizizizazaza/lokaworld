@@ -1834,13 +1834,22 @@ def generate_v2_verdict_llm(
     # cache. A failed write must fail the node, leaving the previous file intact.
     from tempfile import NamedTemporaryFile
     pdir.mkdir(parents=True, exist_ok=True)
+    from .v2_forecast import freeze, archive
     usage = summary(world_spec, trajectory, editorial.snapshot())
+    # Score exactly the verified publication tier. A rejected solver result is not a forecast.
+    frozen = freeze(world_spec, dict(quant_result, metric=zh_pack["metric"]), usage)
+    verdict["forecast_id"] = frozen["run_id"]
     (pdir / "05_v2_usage.json").write_text(json.dumps(usage, indent=2), encoding="utf-8")
     with NamedTemporaryFile(dir=pdir, prefix=".verdict-", suffix=".tmp", delete=False) as handle:
         staged = Path(handle.name)
     try:
         staged.write_text(json.dumps(verdict, ensure_ascii=False, allow_nan=False, indent=2), encoding="utf-8")
-        staged.replace(pdir / CACHE_FILENAME)
+        record = archive(pdir, frozen)
+        try:
+            staged.replace(pdir / CACHE_FILENAME)
+        except OSError:
+            record.unlink(missing_ok=True)
+            raise
     finally:
         staged.unlink(missing_ok=True)
     return verdict

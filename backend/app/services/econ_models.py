@@ -449,6 +449,7 @@ def solve_monte_carlo(
     trials: int = 1000,
     seed: int = 42,
     spillover_scale: float = 1.0,
+    diagnostics: bool = False,
 ) -> Dict[str, Any]:
     """Paired draws, using the same demand shock across options and seeds per option.
 
@@ -475,14 +476,20 @@ def solve_monte_carlo(
         paths.append(nets)
 
     wins = [0.0] * len(plans)
+    maxima = []
     for values in zip(*paths):
         top = max(values)
+        if diagnostics:
+            maxima.append(top)
         tied = values.count(top)
         for i, val in enumerate(values):
             if val == top:
                 wins[i] += 1 / tied
 
     rows = []
+    if diagnostics and len(plans) > 1:
+        from .v2_probability import paired_returns
+        comparison = paired_returns(plans, paths, plans[0].get("currency") or "")
     for plan, series, wins_count in zip(plans, paths, wins):
         series.sort()
         rows.append({
@@ -497,7 +504,13 @@ def solve_monte_carlo(
         })
     rows.sort(key=lambda p: (-p["win_rate"], p["id"]))
     best = rows[0] if rows and (len(rows) == 1 or rows[0]["win_rate"] > rows[1]["win_rate"]) else None
-    return {"model": "mc", "trials": trials, "seed": seed, "plan_comparison": rows,
+    extra = {}
+    if diagnostics and len(plans) > 1:
+        from .v2_decisions import paired_downside
+        demand = market if any(p["risk"] and p["base_return"] for p in plans) else None
+        extra["statistics"] = paired_downside(maxima, demand)
+        extra["comparison"] = comparison
+    return {**extra, "model": "mc", "trials": trials, "seed": seed, "plan_comparison": rows,
             "winning_plan": best, "runner_up": rows[1] if best and len(rows) > 1 else None,
             **{k: best[key] if best else None for k, key in (
                 ("p10", "p10"), ("p50", "median_outcome"), ("p90", "p90"), ("mean", "mean_outcome"))}}
@@ -621,7 +634,11 @@ def _compare(res, plans):
             return res
 
     key = "positive_prob" if target == "positive" else "rank_prob"
-    mc = solve_monte_carlo([], 0, plans, seed=res["seed"])
+    mc = solve_monte_carlo([], 0, plans, seed=res["seed"], diagnostics=True)
+    if "comparison" in mc:
+        res["comparison"] = mc.pop("comparison")
+    if "statistics" in mc:
+        res["statistics"] = mc.pop("statistics")
     res.update(models_used=["mc"], mc=mc, plan_comparison=mc["plan_comparison"])
     rows = [dict(id=p["id"], label=p["label"], raw_num=round(100 * p[key], 1)) for p in mc["plan_comparison"]]
     zh, en = (("统计实收严格大于实付的路径比例，打平不计成功。", "Only receipts strictly above spending count as success.")
@@ -654,6 +671,10 @@ def _compare(res, plans):
             res["sensitivity_grid"].append(dict(
                 pct=pct, headline_num=value, formatted_val=_display(value, metric),
                 values_by_plan=comparison, overtaken=bool(ahead), note_zh=zh_note, note_en=en_note))
+        from .v2_decisions import cost_boundary
+        boundary = cost_boundary(res, plans)
+        if boundary:
+            res["cost_boundary"] = boundary
     return res
 
 
@@ -668,6 +689,12 @@ def _solve_requested_metric(
     res = _empty(metric, max(2, min(24, rounds)), seed)
     raw_models = {str(m).lower() for m in (models or ["io", "cge"])}
     if spec.get("plans"):
+        if any(isinstance(p, dict) and "sales" in p for p in spec["plans"]):
+            from .v2_decisions import sales_paths
+            plans = _extract_plans(spec)
+            if len(plans) == len(spec["plans"]):
+                sales_paths(dict(spec, plans=plans), res)
+            return res
         _compare(res, _extract_plans(spec))
         # Legacy direct calls may request extra diagnostics alongside financial results.
         if "requested_metric" in spec or not res["bars_numeric"]:
@@ -714,4 +741,7 @@ def run_economic_models(world_spec, models=None, rounds=6, seed=42):
     from .v2_scenarios import apply_evidence_tier
     from .v2_statistics import estimate
     result = _solve_requested_metric(world_spec, models=models, rounds=rounds, seed=seed)
-    return apply_evidence_tier(world_spec or {}, estimate(world_spec or {}, result))
+    result = apply_evidence_tier(world_spec or {}, estimate(world_spec or {}, result))
+    from .v2_probability import attach
+    attach(world_spec or {}, result)
+    return result

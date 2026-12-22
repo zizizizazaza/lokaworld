@@ -58,7 +58,7 @@ class Provider:
             self.calls.append("extract")
             return json.dumps(dict(anchors=[dict(hit=i+1, role="context", metric_zh="观察值",
                 metric_en="observed", scope_zh=self.scope[i], scope_en="Campus", value=v, unit=self.unit,
-                quote=self.quotes[i], as_of=str(YEAR), origin=self.origin) for i, v in enumerate(self.values)]))
+                quote=self.quotes[i], as_of=getattr(self, "observed", str(YEAR)), origin=self.origin) for i, v in enumerate(self.values)]))
         self.calls.append("world")
         return '{"baseline_anchors":{"status":"ok","anchors":[{"value":99}]}}'
 
@@ -127,14 +127,21 @@ def test_no_false_promotion(case):
         assert "冲突" in str(publication._reference_data(world, data, "zh"))
 
 
-def test_price_keeps_monthly_unit():
+@pytest.mark.parametrize("dated", [True, False])
+def test_price_keeps_monthly_unit(dated):
     p = Provider()
     p.quotes = ["Lime Studio subscription plan costs $35 per month", "Monthly billing option for Lime Studio $37/month"]
+    p.observed = ev.datetime.now(ev.timezone.utc).date().isoformat()
+    if dated:
+        p.quotes = [p.observed + " " + s for s in p.quotes]
     p.values = [35, 37]
     p.scope = ["Lime Studio"] * 2
     p.unit = "USD/month"
     world = p.world("monthly fee", target="Lime Studio", metric="monthly fee USD", horizon="1m")
     q = quantify(world)
+    if not dated:
+        assert q["metric"]["tier"] != "direct" and not q["used_anchor_ids"]
+        return
     assert q["headline_formatted"] == "36 USD/month"
     assert q["metric"]["unit"] == "USD/month"
     assert q["metric"]["tier"] == "direct"
@@ -404,6 +411,11 @@ def test_public_counts_require_two_groups_and_revalidation():
     q = quantify(w)
     assert q["models_used"] == ["benchmark_median"] and q["headline_num"] == 80.5
     assert "160 / 200" in str(publication._reference_data(w, q, "zh"))
+    comparison = q["comparison"]
+    assert comparison["method"] == "source_sensitivity"
+    assert comparison["threshold_pct"] == 80.5
+    values = [row["above"] for row in comparison["cases"]]
+    assert len(values) == 2 and min(values) < .5 < max(values)
     w["baseline_anchors"]["anchors"][1]["counts"][0] = 999
     assert quantify(w)["metric"]["tier"] == "qualitative"
     p.domains.pop()

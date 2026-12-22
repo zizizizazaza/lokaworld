@@ -14,7 +14,6 @@ import json
 import math
 import random
 import re
-from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -179,6 +178,12 @@ def _deterministic_world_fallback(
     cat = _detect_category(question, scope, s)
     due = _compute_due_date(time_horizon)
     plans = _extract_plans_from_slots(question, scope, s)
+    # A list of monthly measurements separated by Chinese commas is not a list of competing plans.
+    if (not any(s.get(k) for k in ("target","plans","planA","planB","plan_a","plan_b","extra_plans"))
+            and any(re.fullmatch(pattern,str(s.get("metric") or ""),re.I)
+                    for _,_,pattern in v2_metrics.COUNT_METRICS.values())
+            and re.search(r"\d\s*、\s*\d",question)):
+        plans = []
 
     target_hint = str(s.get("target") or s.get("audience") or "").strip()
     event_hint = str(s.get("event") or s.get("change") or question or "").strip()[:80]
@@ -211,7 +216,7 @@ def _deterministic_world_fallback(
     inputs = {"requested_metric": metric_hint, "target": target_hint, "event": event_hint, "constraints": constraints,
               "plans": plans, "time_horizon": time_horizon, "question": question, "scope": scope}
     metric = v2_metrics.metric_for(inputs)
-    for key in ("shock_magnitude", "shock_unit", "sectors", "active_riders", "daily_orders"):
+    for key in ("shock_magnitude", "shock_unit", "sectors", "active_riders", "active_workers", "daily_orders"):
         if key in s:
             inputs[key] = s[key]
     for key, fields in (("cohort", ("metric", "horizon", "successes", "trials")),
@@ -459,13 +464,16 @@ def build_v2_world(
     economic_models: Optional[List[str]] = None,
     agent_count: int = 100,
     max_rounds: int = 6,
-    time_horizon: str = "12w",
+    time_horizon: Optional[str] = None,
     llm_fn: Optional[LlmFn] = None,
     search_fn: Optional[Callable] = None,
     countries: Optional[List[str]] = None,
     cancel_check: Optional[CancelCheck] = None,
+    public_get: Optional[Callable] = None,
 ) -> Dict[str, Any]:
     """Retrieve public observations before world generation. Injected callers stay offline by default."""
+    from . import v2_discovery
+    slots, time_horizon, inferred = v2_discovery.parse(question, slots, time_horizon, not doc_text)
     fallback = _deterministic_world_fallback(
         question=question,
         scope=scope or "world",
@@ -476,26 +484,55 @@ def build_v2_world(
         time_horizon=time_horizon or "12w",
     )
 
+    if doc_text:
+        fallback["document_hash"] = hashlib.sha256(doc_text.encode()).hexdigest()
+    if countries:
+        fallback["explicit_countries"] = list(countries)
     custom_cohorts_req: List[str] = []
     if isinstance(topic_analysis, dict):
         raw_cc = topic_analysis.get("custom_cohorts")
         if isinstance(raw_cc, list):
             custom_cohorts_req = [str(x).strip()[:40] for x in raw_cc if str(x or "").strip()]
 
+    if (not fallback.get("plans") and fallback["metric"]["target"]=="payback"
+            and not doc_text and fallback.get("shock_magnitude") is None and scope in ("org","personal")):
+        explicit = v2_discovery.costs(question, slots)
+        if explicit:
+            fallback["explicit_costs"] = explicit
+    fallback["parameter_plan"] = dict(v2_discovery.plan(fallback), inferred=inferred)
     modeling, retrieval_meter = Meter(), Meter()
     caller = llm_fn if llm_fn is not None else make_default_llm_fn(temperature=0.3, max_tokens=4200, meter=modeling)
     from .baseline_rag import build_pre_sim_baseline
     enabled = caller and (llm_fn is None or search_fn is not None)
-    if enabled and run_v2_quant_stage(fallback, economic_models, max_rounds)["metric"]["tier"] == "direct":
+    from .v2_public_data import retrieve, merge
+    from .v2_evidence import network_disabled
+    public = None
+    preview = run_v2_quant_stage(fallback, economic_models, max_rounds, preview=True)
+    if (preview["metric"]["tier"] == "direct" or preview.get("scenario_type") == "sales_envelope"
+            or fallback.get("explicit_costs")
+            or preview.get("scenario_type") == "capacity" and fallback.get("daily_orders")
+            and (fallback.get("active_workers") or fallback.get("active_riders"))
+            and fallback["metric"]["target"] != "survival"):
         fallback["baseline_anchors"] = dict(status="skipped", reason="local_inputs", anchors=[],
                                             queries=[], web_hits_count=0, calls={"search": 0, "llm": 0})
-    else:
+    elif (llm_fn is None or public_get is not None) and not network_disabled():
+        from .v2_commerce import attach
+        if attach(fallback, public_get, cancel_check):
+            fallback["baseline_anchors"] = dict(status="skipped", anchors=[], calls={"search": 0, "llm": 0})
+        else:
+            public = retrieve(fallback, public_get, cancel_check)
+        if public:
+            fallback["baseline_anchors"] = merge(public)
+            # A named official series cannot be replaced by approximate search snippets.
+    if "baseline_anchors" not in fallback:
         retrieval = caller if llm_fn is not None else (
             make_default_llm_fn(temperature=0, max_tokens=2500, meter=retrieval_meter) if enabled else None)
         fallback["baseline_anchors"] = build_pre_sim_baseline(
             question, countries=countries, time_horizon=time_horizon, v2_spec=fallback,
             llm_fn=retrieval if enabled else None, search_fn=search_fn, cancel_check=cancel_check,
         )
+        if public:
+            fallback["baseline_anchors"] = merge(public, fallback["baseline_anchors"])
     fallback["usage"] = dict(baseline=retrieval_meter.snapshot(), world=modeling.snapshot())
     if caller is None:
         return _normalize_world_spec({}, fallback, question, scope, time_horizon, custom_cohorts=custom_cohorts_req)
@@ -505,9 +542,13 @@ def build_v2_world(
     plans_hint = json.dumps(fallback.get("plans") or [], ensure_ascii=False)
     due_date = _compute_due_date(time_horizon or "12w")
 
+    perspective = ("Focus on controllable choices, opportunity costs, a reversible test and exit criteria."
+                   if scope == "personal" else
+                   "Distinguish the initial event, indirect effects, affected groups and alternative explanations.")
     user_prompt = (
         f"Scenario Question: {question}\n"
         f"Scope: {scope or 'world'} (personal | org | world)\n"
+        f"{perspective}\n"
         f"Time Horizon: {time_horizon or '12w'} (derived due_date: {due_date})\n"
         f"Requested Economic Models: {economic_models or ['io', 'cge']}\n"
         f"Agent Count: {agent_count}, Rounds: {max_rounds}\n"
@@ -517,6 +558,9 @@ def build_v2_world(
         "Preserve the exact scenario scope, timing and extent. Keep participants within the stated "
         "activity. For historical rates group the original population by observable stages of that "
         "event only. Do not invent institutions, adjacent markets, or downstream outcomes.\n"
+        f"Evidence task: {fallback['parameter_plan']['mode']}. Required measures: "
+        f"{', '.join(dict.fromkeys(a['name'] for a in fallback['parameter_plan']['parameters']))}. "
+        "Treat unobserved inputs as unknown. Do not invent supply, conversions, prices or probabilities.\n"
         f"Public observations: {json.dumps(v2_evidence.for_model(fallback), ensure_ascii=False)}\n"
         "These are context only. Never equate a sample with an outcome, a shock or a probability.\n"
     )
@@ -587,6 +631,7 @@ def run_v2_quant_stage(
     world_spec: Dict[str, Any],
     economic_models: Optional[List[str]] = None,
     max_rounds: int = 6,
+    *, preview: bool = False,
 ) -> Dict[str, Any]:
     """Stage 2: Route only to solvers compatible with the question and available inputs."""
     # Keep common random numbers across changes in question wording and plan order.
@@ -594,12 +639,18 @@ def run_v2_quant_stage(
     models = list(economic_models or [])
     if not models:
         models = ["io", "cge", "mc"] if world_spec.get("plans") else ["io", "cge"]
-    return econ_models.run_economic_models(
+    result = econ_models.run_economic_models(
         world_spec=world_spec,
         models=models,
         rounds=max(2, int(max_rounds or 6)),
         seed=seed,
     )
+    if not preview:
+        from .v2_decisions import stress_test
+        stress_test(world_spec, result)
+        from .v2_discovery import audit
+        audit(world_spec, result)
+    return result
 
 
 # ---------------------------------------------------------------------------
@@ -796,7 +847,7 @@ _BATCH_SYS = (
     "- Provide BOTH natural Simplified Chinese (`content_zh`, 25-65 Chinese chars) and 100% PURE English "
     "(`content_en`, 15-38 words — ZERO Chinese characters inside `content_en`).\n"
     "- `stance` MUST be one of: \"bull\", \"neutral\", \"bear\".\n"
-    "- Output STRICT JSON: {\"actions\": [{agent_id, name, role, stance, reply_to, action_type, content_zh, content_en}]}."
+    "- Output STRICT JSON: {\"actions\": [{agent_id, stance, reply_to, content_zh, content_en}]}."
 )
 
 
@@ -858,6 +909,7 @@ def _fallback_batch_actions(
             "action_type": atype,
             "content_zh": zh,
             "content_en": en,
+            "fallback": True,
         })
     return out
 
@@ -979,6 +1031,7 @@ def _run_agent_batch_llm(
                 "reply_to": reply_to,
                 "reply_to_en": reply_to_en,
                 "action_type": atype,
+                "fallback": czh == fb["content_zh"] or cen == fb["content_en"],
                 "content_zh": _smart_clip(czh, 240),
                 "content_en": _smart_clip(cen, 280),
             })
@@ -989,7 +1042,7 @@ def _run_agent_batch_llm(
                 cleaned.append(by_fallback[ag["agent_id"]])
         return cleaned
     except Exception as e:
-        logger.warning(f"v2 agent batch R{round_num} LLM failed, using fallback: {e}")
+        logger.warning(f"v2 agent batch R{round_num} LLM failed, using fallback: {type(e).__name__}")
         return fallback
 
 
@@ -1057,7 +1110,7 @@ def run_v2_agent_simulation(
     _emit("agents_ready", {"count": len(profiles), "vocal_count": len(vocal_agents)})
 
     panel_meter = Meter()
-    caller = llm_fn if llm_fn is not None else make_default_llm_fn(temperature=0.55, max_tokens=2000, meter=panel_meter)
+    caller = llm_fn if llm_fn is not None else make_default_llm_fn(temperature=0.55, max_tokens=3400, meter=panel_meter)
     used_ids = quant_result.get("used_anchor_ids", [])
     observations = v2_evidence.for_model(world_spec)
     # Each active panel sees the same facts many times. Prefer actual inputs
@@ -1091,8 +1144,6 @@ def run_v2_agent_simulation(
     # Fresh file
     actions_path.write_text("", encoding="utf-8")
 
-    # Share the fixed evidence across five speakers, at most two requests per round.
-    batch_size = 5
     rng_round = random.Random(seed + 101)
 
     for r in range(1, n_rounds + 1):
@@ -1107,30 +1158,11 @@ def run_v2_agent_simulation(
 
         round_kpi = {"round": r, "evidence": evidence}
 
-        batches = [
-            active_this_round[i : i + batch_size]
-            for i in range(0, len(active_this_round), batch_size)
-        ]
-
-        round_outputs: List[Dict[str, Any]] = []
-        if len(batches) > 1 and caller is not None:
-            with ThreadPoolExecutor(max_workers=min(4, len(batches))) as pool:
-                futs = [
-                    pool.submit(
-                        _run_agent_batch_llm,
-                        b, r, n_rounds, round_kpi, world_spec, prev_statements, caller, seed + b_i * 13,
-                    )
-                    for b_i, b in enumerate(batches)
-                ]
-                for fut in as_completed(futs):
-                    round_outputs.extend(fut.result())
-        else:
-            for b_i, b in enumerate(batches):
-                round_outputs.extend(
-                    _run_agent_batch_llm(
-                        b, r, n_rounds, round_kpi, world_spec, prev_statements, caller, seed + b_i * 13,
-                    )
-                )
+        # The same evidence and peer context serve all speakers (at most ten).
+        # Never retry an incomplete panel. Fill only missing/invalid turns locally.
+        round_outputs = _run_agent_batch_llm(
+            active_this_round, r, n_rounds, round_kpi, world_spec, prev_statements, caller, seed,
+        )
 
         # Deterministic ordering by agent_id within each round
         round_outputs.sort(key=lambda x: int(x.get("agent_id", 0)))
@@ -1151,6 +1183,7 @@ def run_v2_agent_simulation(
                 "stance": stance,
                 "reply_to": act.get("reply_to") or "",
                 "reply_to_en": act.get("reply_to_en") or "",
+                "fallback": act.get("fallback", False),
                 "content_zh": act["content_zh"],
                 "content_en": act["content_en"],
                 "likes": 0,
@@ -1212,6 +1245,7 @@ def run_v2_agent_simulation(
 
     trajectory_payload = {
         "usage": panel_meter.snapshot(),
+        "fallback_actions": sum(bool(a.get("fallback")) for a in all_actions),
         "question": question,
         "scope": scope or "world",
         "agent_count": len(profiles),

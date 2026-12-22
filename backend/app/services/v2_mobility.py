@@ -215,6 +215,12 @@ def mobility_scenario(spec, metric):
     # At unchanged hours and fixed cost, workload times contribution per order
     # must cover fixed cost. Model a break-even boundary, never a worker count.
     low, mid, high = _RATES
+    # A tolerable decline is a policy choice, separate from any forecast.
+    required = (100 + mid) * (100 - low) / 100 - 100
+    limit_zh = (f"举例把人均单量降幅上限定为 {low}%。若有效运力增加 {mid}%，"
+                f"订单至少要增长 {required:g}% 才不越线。请用同一地区、同一时段的数据核对。")
+    limit_en = (f"Suppose a {low}% drop in orders per worker is the most you can absorb. "
+                f"If capacity grows {mid}%, orders must grow at least {required:g}%. Compare the same area and time window.")
     def change(demand):
         return 100 * (demand - mid) / (100 + mid)
 
@@ -256,6 +262,10 @@ def mobility_scenario(spec, metric):
     if mode == "displacement":
         zh["article"] = "出租车司机失去原岗，不等于外卖骑手就会少接单。要看有多少司机真的转做配送、跑了多少小时。" + zh["article"]
         en["article"] = "The link between taxi jobs and delivery orders depends on drivers actually switching to delivery and the hours they work. " + en["article"]
+    zh["decision"] += limit_zh
+    en["decision"] += " " + limit_en
+    zh["article"] += limit_zh
+    en["article"] += " " + limit_en
     if ids:
         extra = math.ceil(orders * 10 / 100)
         zh["article"] += f"以 {refs} 日均约 {orders:,} 单的样本为例，运力多出 10% 时，要维持原人均单量，每天就要多约 {extra:,} 单。"
@@ -264,4 +274,4 @@ def mobility_scenario(spec, metric):
         label_zh=f"{agent}人均可分单量降幅（情景）", label_en=f"Decline in orders per {worker} (scenario)", unit="%",
         reason_zh="用人均可分单量衡量竞争压力。缺少职业跟踪数据，无法据此推算失业率或职业存活率。",
         reason_en=f"Orders per {worker} measure potential competition. Without worker follow-up data this cannot estimate unemployment or job retention.",
-        scenario={"zh": zh, "en": en}, used_anchor_ids=ids)
+        scenario={"zh": zh, "en": en}, used_anchor_ids=ids, scenario_type="capacity")

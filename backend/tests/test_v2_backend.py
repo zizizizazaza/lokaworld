@@ -757,8 +757,8 @@ def test_v2_pure_python_pipeline_end_to_end(tmp_path):
     assert len(md_zh) > 200 and len(md_en) > 200
 
 
-@pytest.mark.parametrize("has_inputs", [False, True])
-def test_v2_publication_workflow_to_exports(app_ctx, monkeypatch, has_inputs):
+@pytest.mark.parametrize("has_inputs,with_fees", [(False,False), (True,False), (False,True)])
+def test_v2_publication_workflow_to_exports(app_ctx, monkeypatch, has_inputs, with_fees):
     """Follow the composer slots through the workflow, cached reads, PDF and both media paths."""
     from app.services import workflow_nodes as nodes, v2_engine, report_pdf
     from app.services.editorial_video_42 import build_42_spec, build_42_storyboard, build_42_html
@@ -770,6 +770,10 @@ def test_v2_publication_workflow_to_exports(app_ctx, monkeypatch, has_inputs):
     directory = uploads / pid
     monkeypatch.setattr(v2_engine, "make_default_llm_fn", lambda **kwargs: None)
     monkeypatch.setattr(report_pdf, "ensure_report_pdf", lambda *a, **kw: None)
+    from app.services import v2_commerce
+    monkeypatch.setenv("LOKA_V2_PUBLIC_DATA", "1" if with_fees else "0")
+    monkeypatch.setenv("LOKA_V2_CACHE_HOURS", "0")
+    monkeypatch.setattr(v2_commerce, "_download", lambda url: "6% + 60¢ per Checkout transaction")
     slots = dict(event="I put $5,000 & 15 hrs/wk into a side business",
                  target="Micro-SaaS vs templates vs SMB custom", metric="positive cash flow probability",
                  horizon="12 months")
@@ -798,7 +802,11 @@ def test_v2_publication_workflow_to_exports(app_ctx, monkeypatch, has_inputs):
         assert pack["stat"] == feed[lang]["stat"]
         if not has_inputs:
             assert pack["stat"] == "$42–417" and "$209" in pack["insight"]
-            assert not pack["report6"]["sec2_metrics"]["sources"]
+            if with_fees:
+                assert pack["report6"]["sec2_metrics"]["sources"][0]["url"] == v2_commerce.URLS["paddle"]
+                assert "Paddle" in pack["report_markdown"] and "Paddle" in json.dumps(pack["article"])
+            else:
+                assert not pack["report6"]["sec2_metrics"]["sources"]
             assert json.loads((directory / "00b_baseline_anchors.json").read_text())["status"] == "disabled"
         assert pack["report_markdown"] == (directory / filename).read_text(encoding="utf-8")
         html = report_pdf._build_html(directory, lang=lang)
@@ -825,7 +833,7 @@ def test_v2_publication_workflow_to_exports(app_ctx, monkeypatch, has_inputs):
 def test_backend_runtime_version(client):
     result = client.get("/api/health/v2")
     assert result.status_code == 200 and result.headers.get("Cache-Control") == "no-store"
-    assert result.get_json() == dict(rules="v2.7", baseline_cache="baseline-v7", min_hourly_sellers=3)
+    assert result.get_json() == dict(rules="v2.8.7", baseline_cache="baseline-v83", min_hourly_sellers=3)
 
 
 def test_archived_probability_suppressed_without_changing_source():

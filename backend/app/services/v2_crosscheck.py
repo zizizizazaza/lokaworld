@@ -8,27 +8,111 @@ from urllib.parse import urlsplit
 from .v2_metrics import number, RATES, RATE_EVENTS
 
 
-def sample_counts(text, target):
-    """Parse a single explicit cohort in either language, never isolated numbers."""
+def cohort_risk(text):
+    """Disqualify an observed count as a population rate when follow-up is selective."""
+    text = re.sub(r"(?:没有|无|零|(?<!\d)0人?)失访|失访(?:率(?:为)?0%|0人)|"
+                  r"\b(?:no|0) (?:loss(?:es)? to follow[- ]up|attrition|dropouts?|lost to follow[- ]up)\b",
+                  "", text, flags=re.I)
+    if re.search(r"失访|未(?:能)?回访|随访不全|失联|追踪失败|\b(?:attrition|(?:lost|loss(?:es)?) to follow[- ]up|"
+                 r"missing outcomes?|incomplete follow[- ]up)\b", text, re.I):
+        return "attrition"
+    if re.search(r"受访者中|应答者中|幸存者中|仅(?:统计|跟踪|回访|随访|限于|纳入)|"
+                 r"\b(?:among (?:the )?(?:respondents|survivors)|respondents only|survivors only|"
+                 r"complete cases only|only \d+ (?:responded|followed))\b", text, re.I):
+        return "subset"
+    if re.search(r"估计|估算|推算|模拟数据|推测|\b(?:estimated|estimates of|imputed|simulated|hypothetical)\b", text, re.I):
+        return "estimate"
+    if re.search(r"人次|重复计数|分母不(?:明|详)|\b(?:person[- ](?:days|years|visits)|unknown denominator)\b", text, re.I):
+        return "denominator"
+    return ""
+
+
+def _cohort_sizes(text):
+    """Read literal participant counts in either order. Never parse a year as a size."""
+    count = r"(?<![\d.+-])(?<!\d,)(\d{1,10})(?!\d|[.,]\d)"
+    noun = r"(?:人|名学员|名患者|名用户|人份|participants?|users?|people|students?|patients?|subjects?)"
+
+    def sizes(labels):
+        before = labels + r"\s*(?:为|共|[:：=])?\s*" + count + r"(?=\s*(?:" + noun + r"|[,，。;；]|$))"
+        after = count + r"\s*" + noun + r"?\s*(?:were\s+)?" + labels
+        return {int(n) for pattern in (before, after) for n in re.findall(pattern, text, re.I)}
+
+    starts = sizes(r"(?:入组|纳入|初始样本量|起始人数|enrolled|initial cohort(?: of)?|baseline sample(?: of)?)")
+    ends = sizes(r"(?:完成(?:随访|回访|追踪)|随访到|回访到|followed up|completed follow[- ]up|follow-up sample(?: of)?)")
+    return (next(iter(starts)) if len(starts) == 1 else None,
+            next(iter(ends)) if len(ends) == 1 else None, len(starts) > 1 or len(ends) > 1)
+
+
+def cohort_record(text, target, quote):
+    """Use only explicit fields. A denominator alone cannot establish full follow-up."""
+    start, followed, ambiguous = _cohort_sizes(text)
+    risk = cohort_risk(text)
+    parsed = _sample(quote, target)
+    reported_sizes = {int(n) for n in re.findall(
+        r"(?:样本量|样本数|分母|sample size|\bn(?=\s*[:=]))\s*(?:为|是|of|was|[:：=])?\s*(\d{1,10})(?!\d|[.,]\d)",
+        text, re.I)}
+    if ambiguous or start == 0 or followed == 0:
+        risk = "denominator"
+    if (len(reported_sizes) > 1 or 0 in reported_sizes or (reported_sizes and
+            any(n is not None and n not in reported_sizes for n in (start, followed, parsed[1] if parsed else None)))):
+        risk = "denominator"
+    if start is not None and followed is not None and start != followed:
+        risk = "attrition" if start > followed else "denominator"
+    if parsed and any(n is not None and n != parsed[1] for n in (start, followed)):
+        risk = risk or "denominator"
+    return dict(outcome=target, enrolled=start, followed=followed, risk=risk,
+                sample_size=next(iter(reported_sizes)) if len(reported_sizes) == 1 else None,
+                denominator=parsed[1] if parsed else None, events=parsed[0] if parsed else None,
+                entity=parsed[2] if parsed else "", basis="counts" if parsed else "reported_rate")
+
+
+def _entity(unit):
+    if not unit:
+        return ""
+    if re.fullmatch(r"笔订单|笔|单|orders", unit, re.I):
+        return "order"
+    if re.fullmatch(r"家企业|家|个项目|projects|个账户|accounts|件|份|items|trials|个样本", unit, re.I):
+        return {"家企业": "家", "个项目": "projects", "个账户": "accounts",
+                "件": "items"}.get(unit.casefold(), unit.casefold())
+    return "person"
+
+
+def _sample(text, target):
+    """Return one explicit (events, denominator, observation unit), never isolated numbers."""
     cn, en = RATE_EVENTS[target]
     count = r"(?<![\d.+-])(?<!\d,)(\d{1,10})(?![\d%]|\.\d)"
     zh_unit = r"(?:人|名用户|位用户|名学员|家企业|家|件|笔订单|笔|单|份|个用户|个样本|个项目|名患者|名员工|个账户)"
     en_unit = r"(?:people|participants|users|customers|students|orders|items|applicants|projects|trials|patients|employees|accounts)"
     patterns = [
         (r"(?:" + RATES[target] + r")\s*(?:为|是|[:：=]|was|of)?\s*" + count + r"\s*/\s*" + count, False),
-        (count + r"\s*" + zh_unit + r"中[，, ]*(?:有)?\s*" + count + r"\s*" + zh_unit +
-         r"?(?:成功|仍然|仍|已|被)?" + cn + r"(?!率|目标|计划|失败)", True),
+        (count + r"\s*(?P<base>" + zh_unit + r")中[，, ]*(?:有)?\s*" + count + r"\s*(?P<event>" + zh_unit +
+         r")?(?:成功|仍然|仍|已|被)?" + cn + r"(?!率|目标|计划|失败)", True),
         (count + r"\s+(?:out of|of)\s+" + count + r"\s+(?:" + en_unit +
          r"\s+)?(?:(?:were|have|have been)\s+)?" + en + r"\b", False),
         (r"(?:among|of)\s+" + count + r"\s+" + en_unit + r",?\s+" + count +
          r"\s+(?:were\s+)?" + en + r"\b", True),
     ]
-    pairs = [(int(b), int(a)) if reverse else (int(a), int(b))
-             for pattern, reverse in patterns for a, b in re.findall(pattern, text, re.I)]
-    if len(pairs) == 1:
-        k, n = pairs[0]
-        if 0 <= k <= n and 30 <= n <= 10**9:
-            return k, n
+    matches = [(m, reverse) for pattern, reverse in patterns for m in re.finditer(pattern, text, re.I)]
+    if len(matches) != 1:
+        return
+    m, reverse = matches[0]
+    if "base" in m.groupdict():
+        entity = _entity(m["base"])
+        if m["event"] and _entity(m["event"]) != entity:
+            return
+        n, k = int(m[1]), int(m[3])
+    else:
+        unit = re.search(en_unit, m[0], re.I)
+        entity = _entity(unit[0]) if unit else ""
+        k, n = (int(m[2]), int(m[1])) if reverse else (int(m[1]), int(m[2]))
+    if 0 <= k <= n and 30 <= n <= 10**9:
+        return k, n, entity
+
+
+def sample_counts(text, target):
+    record = cohort_record(text, target, text)
+    if not record["risk"] and record["denominator"]:
+        return record["events"], record["denominator"]
 
 
 _UNCERTAIN = re.compile(
@@ -54,9 +138,30 @@ def _similar(a, b):
         return True
     if a.get("origin") and _norm(a["origin"]) == _norm(b.get("origin")):
         return True
+    if set(a.get("study_keys", [])).intersection(b.get("study_keys", [])):
+        return True
+    if a.get("counts") and a["counts"] == b.get("counts") and not (a.get("study_keys") and b.get("study_keys")):
+        # Identical event/denominator pairs in an already matched population
+        # and period are weak evidence for a second independent measurement.
+        return True
     left, right = (_norm(r["quote"]) for r in (a, b))
     return (left == right or min(len(left), len(right)) >= 18 and
             (left in right or right in left or SequenceMatcher(None, left, right).ratio() >= .90))
+
+
+def _distinct(group):
+    """One representative per connected family, including indirect reprints."""
+    families = []
+    for row in group:
+        joined, separate = [row], []
+        for family in families:
+            if any(_similar(row, other) for other in family):
+                joined.extend(family)
+            else:
+                separate.append(family)
+        families = separate + [joined]
+    chosen = {min(family, key=lambda r: (r["source"], r["id"]))["id"] for family in families}
+    return [row for row in group if row["id"] in chosen]
 
 
 def price_unit(spec):
@@ -82,9 +187,19 @@ def window(raw):
 
 
 def periods(text):
+    # A calendar observation date isn't a duration of e.g. 31 days.
+    text = re.sub(r"(?<!\d)(?:19|20)\d\d年\d{1,2}月(?:\d{1,2}[日号])?", "", text)
     spans = re.findall(r"(?<!\d)(\d+)\s*[- ]?\s*(个月|月|年|天|日|周|days?\b|weeks?\b|months?\b|years?\b)", text, re.I)
     units = {"个月": "m", "月": "m", "年": "y", "天": "d", "日": "d", "周": "w"}
     return [window(n + units.get(unit, unit[0].lower())) for n, unit in spans if len(n) <= 3]
+
+
+def stationary(event):
+    return not event or bool(re.fullmatch(
+        r"维持现状|条件不变|保持不变|现状延续|按历史水平|基准情景|无变化|维持当前趋势|延续当前趋势|"
+        r"其他条件不变|保持现状|延续历史水平|按当前水平|稳定运行|照常运营|status quo|unchanged|business as usual|no change|current trends continue|"
+        r"(?:all )?(?:conditions|trends?) (?:remain|stay) unchanged|as usual",
+        event, re.I))
 
 
 def benchmark(spec):
@@ -98,11 +213,7 @@ def benchmark(spec):
             or not 1 <= length <= (12 if unit == "months" else 366)
             or spec.get("shock_magnitude") is not None or spec.get("has_doc_grounding")):
         return
-    if event and not re.fullmatch(
-            r"维持现状|条件不变|保持不变|现状延续|按历史水平|基准情景|无变化|维持当前趋势|延续当前趋势|"
-            r"其他条件不变|保持现状|延续历史水平|按当前水平|稳定运行|照常运营|status quo|unchanged|business as usual|no change|current trends continue|"
-            r"(?:all )?(?:conditions|trends?) (?:remain|stay) unchanged|as usual",
-            event, re.I):
+    if not stationary(event):
         return
     if sum(bool(re.search(pattern, str(spec.get("requested_metric") or ""), re.I))
            for pattern in RATES.values()) > 1:
@@ -115,7 +226,7 @@ def benchmark(spec):
 
 def matches(row, spec, countries):
     target = benchmark(spec)
-    if not target or row["role"] != "context":
+    if not target or row["role"] != "context" or row.get("purpose") in ("recent", "follow_up"):
         return False
     quote = row["quote"]
     raw = quote + " " + row["title"]
@@ -130,6 +241,9 @@ def matches(row, spec, countries):
                 and not re.search(r"trial|promotion|discount|per seat|per user|/user|/seat|每人|按年|年付|首月|试用", quote, re.I))
     # A percentage must have an observation year and an explicit matching cohort window.
     horizon = window(spec["metric"]["horizon"])
+    if ((row.get("cohort") or {}).get("risk") or cohort_risk(quote)
+            or not row.get("as_of") or row["as_of"][:4] not in quote):
+        return False
     if row.get("counts"):
         counts = sample_counts(quote, target)
         return bool(counts and list(counts) == row["counts"] and row["unit"] == "%" and row["as_of"]
@@ -175,6 +289,8 @@ def compare(rows, spec, countries):
     for row in rows:
         # Cached eligibility reflects a past decision. Rebuild it from the
         # validated record before applying the current cross-source rules.
+        if row["role"] == "context":
+            row["eligible"] = False
         if row["role"] == "unit_price":
             row["eligible"] = row.get("verified") is True
         row["publisher"] = _publisher(row["source"])
@@ -186,16 +302,14 @@ def compare(rows, spec, countries):
         groups[key].append(row)
     checks = []
     for group in groups.values():
-        independent = []
-        for row in group:
-            if not any(_similar(row, other) for other in independent):
-                independent.append(row)
+        independent = _distinct(group)
         values = [r["value"] for r in group]
         center = median(values)
         span = max(values) - min(values)
         # These are disagreement gates, not confidence intervals.
         tolerance = min(5, center * .25) if group[0]["unit"] == "%" else center * .20
-        if span > tolerance + 1e-9:
+        entities = {(r.get("cohort") or {}).get("entity") for r in group} - {None, ""}
+        if span > tolerance + 1e-9 or len(entities) > 1:
             state = "conflict"
         elif len(independent) >= 2:
             state = "corroborated"
@@ -254,6 +368,10 @@ def compatible_observations(spec):
     for row in rows:
         if (billing_conflict(row) or row.get("verified") is not True or not isinstance(row.get("source"), str)
                 or not _source(row["source"]) or row.get("check") not in ("single", "corroborated")
+                or not isinstance(row.get("cohort", {}), dict)
+                or not isinstance(row.get("cohort", {}).get("entity", ""), str)
+                or not isinstance(row.get("study_keys", []), list)
+                or any(not isinstance(key, str) for key in row.get("study_keys", []))
                 or number(row.get("value")) is None or not isinstance(row["value"], (float, int))
                 or not all(isinstance(row.get(k), str) for k in
                            ("title", "quote", "as_of", "unit", "scope_zh", "metric_zh", "role", "plan_id"))

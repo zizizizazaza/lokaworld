@@ -42,7 +42,8 @@ def calculation_anchors(spec):
         if aid in seen:
             collisions.add(aid)
         seen.add(aid)
-        if billing_conflict(row) or row.get("verified") is not True or row.get("eligible") is not True:
+        if (billing_conflict(row) or row.get("verified") is not True or row.get("eligible") is not True
+                or row.get("freshness") in ("stale", "invalid")):
             continue
         if row.get("role") not in ("unit_price", "daily_orders", "active_workers"):
             continue
@@ -88,6 +89,7 @@ _UNITS = {
 
 
 def _offers(spec, plans, currency):
+    from .v2_evidence import offer_matches
     # Join on stable plan identity, never the displayed position, title or search rank.
     by_id = {p["id"]: p for p in plans if p.get("id")}
     grouped = {}
@@ -96,7 +98,7 @@ def _offers(spec, plans, currency):
             continue
         plan = by_id.get(a["plan_id"])
         code, _, unit = str(a.get("unit") or "").partition("/")
-        if plan and currency == code and unit in _UNITS:
+        if plan and currency == code and unit in _UNITS and offer_matches(spec, a):
             grouped.setdefault(plan["id"], []).append((a, unit))
     offers = []
     for pid, group in grouped.items():
@@ -153,7 +155,7 @@ def _cash_threshold(spec, metric):
         return None
     # Respect user-supplied economics, including zero costs. Never substitute a budget.
     if any((p.get("currency") and p["currency"] != currency) or
-           any(k in p for k in ("cost", "base_return", "conversion", "risk", "monthly_cashflows"))
+           any(k in p for k in ("cost", "base_return", "conversion", "risk", "monthly_cashflows", "sales"))
            for p in plans):
         return None
     offers = _offers(spec, plans, currency)
@@ -178,6 +180,10 @@ def _cash_threshold(spec, metric):
     lo, mid, hi = (level[2] for level in levels)
     span = f"{symbol}{lo:,}–{hi:,}" if lo != hi else f"{symbol}{lo:,}"
     anchors = [a for _, sample, _, _ in offers for a in sample]
+    from .v2_commerce import fee_test
+    channel = fee_test(spec, levels[1][1], months, offers)
+    if channel:
+        anchors.append(channel[0])
     scenario = {}
     for lang in ("zh", "en"):
         zh = lang == "zh"
@@ -279,7 +285,8 @@ def _cash_threshold(spec, metric):
             boundary = t(f"若只能每季度收款一次，{months} 个月内按 {slow} 次结算，平均每次至少要收 {symbol}{_money(price_floor)}。",
                          f"With one payment per completed quarter, {slow} payments in {months} months must average at least {symbol}{_money(price_floor)}.")
             workings.append(t(f"同样支出 {middle}，每月收款一次需要每次约 {symbol}{mid:,}。", f"At {middle} in costs, one payment per month needs about {symbol}{mid:,}. ") + boundary)
-            article += t("", " ") + boundary
+            if not hours or offers:
+                article += t("", " ") + boundary
         if hours and hours > 0:
             # Hold outlay fixed. Only hours that can generate receipts enter the denominator.
             required = (levels[1][1] / (Decimal(str(hours)) / 2)).quantize(Decimal(".01"), rounding=ROUND_CEILING)
@@ -322,9 +329,20 @@ def _cash_threshold(spec, metric):
                        "Track receipts, outlay and total hours on a paid trial. Check whether repeatable volume covers costs.")
             stop = t("若可交付量乘实收单价不足以收回剩余支出，先降低成本或调整报价。",
                      "If feasible volume at the realized price cannot recover remaining costs, reduce costs or adjust the offer.")
+        if hours and hours > 0 and not offers:
+            from .v2_decisions import cash_frontier
+            frontier = cash_frontier(levels[1][1], hours, months, symbol, zh)
+            if frontier:
+                decision += " " + frontier
+                article += " " + frontier
+        if channel:
+            workings.insert(1, channel[2][lang])
+            article += " " + channel[2][lang]
         scenario[lang] = dict(stat=span, summary=summary, workings=workings, cases=cases, action=action, stop=stop,
                               decision=decision, article=article, sources=references(anchors))
-    return dict(label_zh="月均回本所需回款", label_en="Monthly receipts to break even",
+        if channel:
+            scenario[lang]["fee_explanation"] = channel[2][lang]
+    return dict(**({"commerce_test": channel[1]} if channel else {}), label_zh="月均回本所需回款", label_en="Monthly receipts to break even",
                 reason_zh="缺少可核实的销量、成本或波动记录，先计算回本门槛，无法据此估计收益排名或成功概率。",
                 reason_en="Sales, cost or volatility evidence is incomplete. Break-even thresholds do not establish return rankings or probabilities.",
                 unit=currency + "/month", scenario=scenario, used_anchor_ids=[a["id"] for a in anchors])
@@ -357,16 +375,29 @@ def _single_listing(spec, metric):
 def apply_evidence_tier(spec, result):
     metric = result["metric"]
     result.setdefault("used_anchor_ids", [])
+    if result.get("scenario_type") == "sales_envelope":
+        return result
     if metric["status"] != "insufficient":
         metric["tier"] = "direct"
         return result
     from .v2_mobility import mobility_scenario
-    alternative = _cash_threshold(spec, metric) or mobility_scenario(spec, metric) or _single_listing(spec, metric)
+    from .v2_commerce import ad_scenario
+    from .v2_discovery import cost_case
+    floor = cost_case(spec) if spec.get("explicit_costs") else None
+    if spec.get("explicit_costs") and not floor:
+        metric.update(tier="qualitative", reason_zh="单笔贡献不足以覆盖固定成本，或成本口径需要复核。",
+                      reason_en="Contribution cannot cover overhead, or the stated costs need verification.")
+        return result
+    alternative = (floor or ad_scenario(spec) or _cash_threshold(spec, metric)
+                   or mobility_scenario(spec, metric) or _single_listing(spec, metric))
     if not alternative:
         metric["tier"] = "qualitative"
         return result
     result["used_anchor_ids"] = alternative.pop("used_anchor_ids", [])
+    result["scenario_type"] = alternative.pop("scenario_type", "cash")
     scenario = alternative.pop("scenario")
+    if "commerce_test" in alternative:
+        result["commerce_test"] = alternative.pop("commerce_test")
     metric.update(requested_zh=metric["label_zh"], requested_en=metric["label_en"],
                   requested_kind=metric["kind"], requested_unit=metric["unit"],
                   kind="range", status="conditional", tier="conditional", **alternative)

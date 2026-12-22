@@ -1422,6 +1422,14 @@ def _run_worker(run_id: str, dag: WorkflowDAG,
         except Exception as e:
             state.status = "failed"
             state.nodes_failed.append(node.id)
+            stage = getattr(node, "tool", None)
+            if stage in ("v2_world_setup", "v2_quant_models", "v2_agent_sim", "v2_verdict_report") and not ctx.artifacts.get("v2_verdict"):
+                try:
+                    from .v2_forecast import failure
+                    from .. import v2_registry
+                    v2_registry.publish(failure(ctx, stage))
+                except Exception as audit_error:
+                    logger.warning("Cannot record failed V2 attempt (%s)", type(audit_error).__name__)
             state.error = f"node {node.id} failed: {e}"
             state.finished_at = time.time()
             # Close the stage on the failure path too. Without this the
@@ -1455,6 +1463,14 @@ def _run_worker(run_id: str, dag: WorkflowDAG,
             # overwriting if needed
             for item in tmp_dir.iterdir():
                 target = final_dir / item.name
+                if item.name == "forecast_records" and item.is_dir() and target.is_dir():
+                    # A second publication must not erase earlier as-issued predictions.
+                    from .v2_forecast import archive
+                    for record in item.glob("*.json"):
+                        archive(final_dir, json.loads(record.read_text(encoding="utf8")))
+                        record.unlink()
+                    item.rmdir()
+                    continue
                 if target.exists():
                     if target.is_dir():
                         import shutil

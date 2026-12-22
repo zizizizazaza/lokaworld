@@ -17,6 +17,8 @@ from __future__ import annotations
 import html
 import ipaddress
 import json
+import math
+from datetime import datetime, timezone
 import re
 import socket
 from html.parser import HTMLParser
@@ -478,6 +480,32 @@ def _format_money(val: Any) -> str:
     return ""
 
 
+def _market_quotes(market):
+    labels = _parse_json_list(market.get("outcomes"))
+    prices = _parse_json_list(market.get("outcomePrices"))
+    if not 2 <= len(labels) == len(prices) <= 100:
+        return []
+    if any(not isinstance(v, str) or not v.strip() or len(v) > 180 for v in labels):
+        return []
+    if len({v.strip().casefold() for v in labels}) != len(labels):
+        return []
+    tokens = _parse_json_list(market.get("clobTokenIds"))
+    if market.get("clobTokenIds") is not None and (
+            len(tokens) != len(labels) or any(not isinstance(v, str) or not v.strip() for v in tokens)
+            or len(set(v.strip() for v in tokens)) != len(tokens)):
+        return []
+    quotes = []
+    for i, (name, price) in enumerate(zip(labels, prices)):
+        try:
+            value = float(price)
+        except (ValueError, TypeError, OverflowError):
+            return []
+        if isinstance(price, bool) or not math.isfinite(value) or not 0 <= value <= 1:
+            return []
+        quotes.append(dict(label=name.strip(), price=value, token=tokens[i] if tokens else None))
+    return quotes
+
+
 def _extract_polymarket(url: str, slug: str) -> Optional[Dict[str, Any]]:
     gamma_url = f"https://gamma-api.polymarket.com/events?slug={quote(slug, safe='')}"
     _, raw_bytes, content_type = _safe_fetch(gamma_url, accept="application/json")
@@ -487,10 +515,11 @@ def _extract_polymarket(url: str, slug: str) -> Optional[Dict[str, Any]]:
         return None
 
     events = payload if isinstance(payload, list) else ([payload] if isinstance(payload, dict) else [])
-    if not events or not isinstance(events[0], dict):
+    matches = [e for e in events if isinstance(e, dict) and e.get("slug") == slug]
+    if len(matches) != 1:
         return None
-
-    ev = events[0]
+    ev = matches[0]
+    market_context = []
     title = str(ev.get("title") or slug.replace("-", " ").title()).strip()
     description = _collapse_ws(str(ev.get("description") or ""))
     vol_str = _format_money(ev.get("volume") or ev.get("volumeNum"))
@@ -507,35 +536,35 @@ def _extract_polymarket(url: str, slug: str) -> Optional[Dict[str, Any]]:
 
     markets = ev.get("markets")
     if isinstance(markets, list) and markets:
-        lines.append("\nMarkets & Current Odds:")
+        lines.append("\nMarket context only. Quotes are not outcomes and exact quote times are unverified.")
         for m in markets[:12]:
             if not isinstance(m, dict):
                 continue
             q = str(m.get("question") or m.get("groupItemTitle") or title).strip()
-            outcomes = _parse_json_list(m.get("outcomes"))
-            prices = _parse_json_list(m.get("outcomePrices"))
-            odds_parts: List[str] = []
-            for idx, outcome in enumerate(outcomes):
-                if idx < len(prices):
-                    try:
-                        pct = float(prices[idx]) * 100.0
-                        odds_parts.append(f"{outcome}: {pct:.1f}%")
-                    except (TypeError, ValueError):
-                        odds_parts.append(f"{outcome}: {prices[idx]}")
-                else:
-                    odds_parts.append(str(outcome))
+            quotes = _market_quotes(m)
+            odds_parts = [f"{item['label']}: {item['price'] * 100:.1f}%" for item in quotes]
+            details = {k: str(m.get(k) or "")[:240] for k in
+                       ("conditionId", "id", "slug", "resolutionSource", "endDate", "updatedAt", "liquidity")}
+            market_context.append(dict(details, question=q[:300], rules=str(m.get("description") or "")[:1200],
+                                       closed=m.get("closed") is True, quotes=quotes, role="context"))
             m_vol = _format_money(m.get("volume") or m.get("volumeNum"))
             m_end = str(m.get("endDate") or m.get("endDateIso") or "").strip()[:20]
             line = f"- {q}"
             if odds_parts:
                 line += f" — {', '.join(odds_parts)}"
+            else:
+                line += " — unavailable (invalid or incomplete quotes)"
+            if m.get("closed"):
+                line += " [closed]"
             extras = [x for x in (f"Vol {m_vol}" if m_vol else "", f"Ends {m_end}" if m_end else "") if x]
             if extras:
                 line += f" ({', '.join(extras)})"
             lines.append(line)
 
+        if len(markets) > 12:
+            lines.append("Partial list. Additional markets were omitted.")
     if description:
-        lines.append(f"\nResolution Rules / Context:\n{description}")
+        lines.append(f"\nEvent context (check individual market rules separately):\n{description}")
 
     text = "\n".join(lines).strip()[:MAX_TEXT_CHARS]
     if not text:
@@ -546,6 +575,9 @@ def _extract_polymarket(url: str, slug: str) -> Optional[Dict[str, Any]]:
         "title": title[:240],
         "text": text,
         "source_type": "polymarket",
+        "market_context": market_context,
+        "retrieved_at": datetime.now(timezone.utc).isoformat(),
+        "markets_truncated": isinstance(markets, list) and len(markets) > 12,
         "length": len(text),
     }
 

@@ -70,6 +70,7 @@ def init_db() -> None:
     # Import models so SQLAlchemy registers them on Base.metadata before
     # create_all runs. Imports inside the function to avoid circular refs.
     from . import models_db  # noqa: F401
+    from . import v2_registry  # noqa: F401
 
     Base.metadata.create_all(bind=_engine)
 
