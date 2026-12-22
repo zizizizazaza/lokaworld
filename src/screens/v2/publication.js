@@ -53,6 +53,17 @@ export function isConditional(metric) {
   return metric?.tier === 'conditional' || metric?.status === 'conditional';
 }
 
+export function metricBasis(metric, lang) {
+  if (metric?.status !== 'scenario') return '';
+  const en = lang === 'en';
+  switch (metric.basis) {
+    case 'sample': return en ? 'Historical sample' : '历史样本';
+    case 'history': return en ? 'Historical series' : '历史序列';
+    case 'benchmark': return en ? 'Public benchmarks' : '公开基准';
+    default: return en ? 'Assumptions' : '情景假设';
+  }
+}
+
 export function metricView(c, lang) {
   const m = c.metric;
   const en = lang === 'en';

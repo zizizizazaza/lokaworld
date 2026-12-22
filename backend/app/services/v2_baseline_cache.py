@@ -10,7 +10,7 @@ import time
 import uuid
 from unicodedata import normalize
 
-VERSION = "baseline-v6"
+VERSION = "baseline-v7"
 
 
 def _event_key(subject, spec):

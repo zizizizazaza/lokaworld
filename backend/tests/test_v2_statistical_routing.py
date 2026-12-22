@@ -214,6 +214,51 @@ def test_natural_language_observations():
     assert p.calls == ["world", "world"]
 
 
+@pytest.mark.parametrize("text,rate", [
+    ("过去90天，样本量为200，退款率为2.5%", 2.5),
+    ("In the past 90 days sample size 100, refund rate was 18%", 18),
+    ("过去90天，样本量为100，退款率为2.5%", None),
+    ("过去90天，样本量为100，退款率为2%，退货率为3%", None),
+    ("过去90天，样本量为80，退款率为25%，计划改变规则", None),
+    ("过去90天，样本量为100，注册率为20%", None),
+    ("过去30天，样本量为100，退款率为2%", None),
+])
+def test_rate_and_explicit_denominator_require_exact_matching_observations(text, rate):
+    p = Provider()
+    q = quantify(p.world(text, event=text, metric="退款率", horizon="90d"))
+    assert q["headline_num"] == rate
+    if rate is not None:
+        assert p.calls == ["world"] and q["metric"]["basis"] == "sample"
+        assert "精确值" in q["statistics"]["zh"][0]
+
+
+def test_new_batch_range_is_not_the_wilson_rate_interval():
+    w = Provider().world(cohort=dict(metric="retention", horizon="12m", trials=120, successes=45))
+    q = quantify(w)
+    assert q["statistics"]["interval"] == [29.35, 46.42]
+    assert q["statistics"]["predictive_interval"] == [31, 60]
+    panels = {lang: dict(quotes=[], debates=[]) for lang in ("zh", "en")}
+    zh, en = publication.build_publications(w, q, {}, {}, panels, lambda *_: json.dumps(
+        dict(decision="历史样本中…人，结果满足…的比例。", stop="任何一个对象不再留存就停止。")), parallel=False)
+    for lang, pack in (("zh", zh), ("en", en)):
+        text = publication.markdown(pack, lang)
+        assert "31–60" in text and "…" not in text
+        assert "31–60" in pack["report6"]["sec6_resolution"]["rows"][-1]["value"]
+        assert all("%" not in row["weight"] for row in pack["report6"]["sec4_matrix"]["rows"])
+    assert "按情景假设" not in zh["insight"]
+
+
+@pytest.mark.parametrize("k,n", [(0, 40), (40, 40), (200, 400), (20, 10000), (1, 10001)])
+def test_predictive_count_bounds_and_work_limit(k, n):
+    stats = quantify(Provider().world(cohort=dict(metric="retention", horizon="12m",
+                                                   trials=n, successes=k)))["statistics"]
+    if n > 10000:
+        assert "predictive_interval" not in stats
+    else:
+        lo, hi = stats["predictive_interval"]
+        assert 0 <= lo <= k <= hi <= n
+
+
 @pytest.mark.parametrize("k,n,window", [(20, 0, "1y"), (35, 30, "1y"), (20, 30, "6m"), (2, 20, "1y"),
                                         (1.1, 30, "12m"), (True, 120, "12m")])
 def test_invalid_cohort_is_never_silently_replaced(k, n, window):

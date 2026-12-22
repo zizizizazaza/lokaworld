@@ -161,6 +161,26 @@ def test_same_plan_different_products_are_alternatives_not_an_average():
     assert "$30/item" not in q["scenario"]["en"]["article"]
 
 
+def test_trial_price_to_capacity_and_cached_annual_contract():
+    w, _ = scenario("win rate", target="Classes vs Kits", event="I put $1,560 and 10 hrs/wk into a side business")
+    a, b = w["plans"]
+    w["baseline_anchors"] = dict(status="ok", anchors=[
+        _price(a, "S1", value=30, unit="USD/month", scope_zh="按年计费"),
+        _price(b, "S2", value=15)])
+    q = run_v2_quant_stage(w)
+    assert q["used_anchor_ids"] == ["S2"]
+    text = " ".join(q["scenario"]["en"]["workings"])
+    assert "52 items" in text and "5 hours" in text and "$195" in text
+    assert "No matched price for Classes" in text
+
+
+def test_non_delivery_workload_preserves_total_contribution_rule():
+    _, q = scenario("岗位存活率", scope="world", target="维修工", event="平台新增维修工，订单竞争增加")
+    zh = q["scenario"]["zh"]
+    assert "单笔贡献持平" in zh["stop"] and "总贡献低于固定支出" in zh["stop"]
+    assert "4.8%" in str(zh["workings"]) and "骑手" not in zh["article"]
+
+
 def test_one_matching_yuan_quote_keeps_its_original_currency():
     world, _ = scenario("净收益", event="预算6000元做副业", target="家庭烘焙还是教练课程")
     world["baseline_anchors"] = dict(status="ok", anchors=[

@@ -52,7 +52,7 @@ small-scale product or service a sole proprietor could sell. Search for that
 product's original price page or a marketplace listing of an individual offering.
 Keep the exact occupation and activity of the question. Never substitute an
 unrelated profession. If the work is unspecified infer only the common activity
-shared by the options. Use a single niche across all options. Include site:vendor-domain to search
+shared by the options. Use a single niche across all options. Restrict the search to a real seller domain to find
 the original subscription pricing page or single-purchase product marketplace.
 Use the currency given. For subscriptions
 look up a specific existing tool's monthly plan with inurl:pricing, for individual goods
@@ -152,6 +152,23 @@ def _source(url):
         return ""
 
 
+def _needs(spec, sector, pricing):
+    """Describe observable inputs, never ask search to estimate the counterfactual."""
+    metric = spec.get("metric") or {}
+    target = metric.get("target")
+    if pricing:
+        fields = ["seller price per billable unit", "billing period and currency"]
+    elif sector:
+        fields = ["paired daily volume and active providers", "same-area original workforce followed to horizon"]
+    elif target in cross.RATES:
+        fields = ["starting population", "observed event count", "follow-up duration"]
+    elif target == "unit_price":
+        fields = ["same product and billing unit", "independent suppliers"]
+    else:
+        fields = ["observed baseline level", "matched population, unit and observation period"]
+    return dict(outcome=target, horizon=metric.get("horizon"), observations=fields)
+
+
 def _queries(subject, spec, countries, year, llm_fn):
     from .v2_scenarios import operating_budget
     from .v2_mobility import _topic
@@ -179,7 +196,14 @@ def _queries(subject, spec, countries, year, llm_fn):
         prompt = _DEMAND
         if sector in ("delivery", "displacement"):
             task["receiving_occupation"] = "food delivery couriers"
-            prompt += "\nInclude the receiving occupation in each query."
+            prompt += "\nInclude the receiving occupation in each volume query. For follow-up use the original occupation."
+    task["needs"] = _needs(spec, sector, pricing)
+    if pricing:
+        prompt += ("\nUse official pricing pages, never podcasts or founder stories. For unspecified "
+                   "custom work seek a fixed-price single deliverable with explicit per-item billing, "
+                   "never assume an hourly profession. Skip it if no comparable deliverable exists.")
+    elif sector:
+        prompt += '\nFor the follow-up query only, include "purpose":"follow_up".'
     try:
         planned = _extract_json(llm_fn(prompt, json.dumps(task, ensure_ascii=False))) or {}
     except Exception:
@@ -192,6 +216,7 @@ def _queries(subject, spec, countries, year, llm_fn):
         if not isinstance(row.get("q"), str):
             continue
         q = _plain(row.get("q"))[:120]
+        q = re.sub(r"(?<!\S)site:(?![a-z0-9.-]+\.[a-z]{2,}(?=\s|$))\S+\s*", "", q, flags=re.I).strip()
         if not q or _INJECT.search(q) or _PRIVATE.search(q) or q == subject or "@" in q:
             continue
         index, unit = row.get("plan"), str(row.get("unit", ""))
@@ -208,27 +233,32 @@ def _queries(subject, spec, countries, year, llm_fn):
             source = plan["label"] + " " + str(spec.get("event") or "")
             if product.casefold() not in q.casefold() or not occupation_supported(occupation, product, source):
                 continue
-        if pricing and unit.endswith("/item") and re.search(
-                r"定制|按需开发|咨询服务|代办|外包|bespoke|custom(?:ization)?|consulting|outsourc", plan["label"], re.I):
+        custom = pricing and re.search(
+            r"定制|按需开发|咨询服务|代办|外包|bespoke|custom(?:ization)?|consulting|outsourc", plan["label"], re.I)
+        if custom and unit.endswith("/item"):
             # A ready-made download is not a quote for doing custom work.
             if re.search(r"template|download|模板|下载", q + " " + product, re.I) and not re.search(
                     r"模板|下载|template|download", plan["label"], re.I):
                 continue
         if pricing and currency == "USD":
+            site = re.search(r"(?<!\S)site:[a-z0-9.-]+(?=\s|$)", q, re.I)
+            prefix = site[0] + " " if site else ""
             if unit == "USD/month" and (re.search("hourly|freelanc|developer|hiring", q, re.I) or
                                         not re.search("month", q, re.I)):
                 if not product:
                     continue
-                q = f'{product} pricing "per month" monthly plan'
-            if unit == "USD/item" and product and not re.search("one.time|single|download", q, re.I):
-                q = f'{product} single download one-time price USD'
-        if not pricing and sector in ("delivery", "displacement"):
+                q = f'{prefix}{product} pricing "per month" monthly plan'
+            if unit == "USD/item" and product and not re.search("one.time|single|download|fixed.price", q, re.I):
+                q = f'{q[:87]} one-time price USD'
+        follow_up = not pricing and sector and row.get("purpose") == "follow_up"
+        if not follow_up and not pricing and sector in ("delivery", "displacement"):
             if not re.search(r"外卖|骑手|配送|delivery|courier", q, re.I):
                 continue
         if _PRIVATE.search(q) or "@" in q:
             continue
         covered.add(index if plan else 0)
         queries.setdefault(q.casefold(), dict(query=q[:120], product=product if plan else "", occupation=occupation,
+                                               purpose="follow_up" if follow_up else "baseline",
                                                plan_id=plan["id"] if plan else "", unit=unit if plan else ""))
     return list(queries.values())[:4]
 
@@ -298,6 +328,14 @@ def _candidates(subject, spec, hits, llm_fn):
                     unit=h["unit"]) for h in hits]
     task = dict(topic=subject, hits=visible)
     instruction = _EXTRACT
+    if any(h["plan_id"] for h in hits):
+        instruction += ("\nOnly actual seller pages or marketplace offers may supply unit_price. Exclude "
+                        "interviews, sales anecdotes, reviews, roundups, examples and third-party comparisons. "
+                        "Exclude 'start at', minimum prices and $X+ listings. Never trim off a price qualifier. "
+                        "Prioritize covering distinct options before additional observations.")
+    if any(h.get("purpose") == "follow_up" for h in hits):
+        task["follow_up_context_only"] = [h["hit"] for h in hits if h.get("purpose") == "follow_up"]
+        instruction += "\nFor follow_up_context_only hits extract only observed longitudinal rates as context."
     if cross.benchmark(spec):
         task.update(target=_PRIVATE.sub("", spec["target"]), window=spec["metric"]["horizon"],
                     unit=cross.price_unit(spec) if cross.benchmark(spec) == "unit_price" else "%")
@@ -330,9 +368,9 @@ def _price(currency, period, before, after, quote):
         return False
     tail = re.sub(suffix, "", after, flags=re.I).strip()
     tail = re.sub(r"^/\s*每?", "/", tail)
-    if (re.search(r"annual(?:ly)?|yearly|per year|/yr|/year|年付|折扣|优惠|discount|% off|starting at|最低消费|"
+    if (re.search(r"annual(?:ly)?|yearly|per year|/yr|/year|年付|折扣|优惠|discount|% off|start(?:s|ing)? (?:at|from)|最低消费|"
                   r"[-–~至到]\s*[$¥]?\d|(?:from|起价)\s*[$¥]?\d|/user|/seat|每人|per user|per seat", quote, re.I)
-            or re.match(r"[kKmM]\b", after)):
+            or re.match(r"[kKmM]\b", after) or re.match(r"[+＋]|起", tail)):
         return False
     return bool(re.search(_PERIOD[period], tail, re.I)
                 or (period == "item" and not re.match(r"/|per\b|每", tail, re.I)
@@ -440,6 +478,12 @@ def _validate(candidate, h, year, target=None):
     c = candidate
     quote, unit = _plain(c.get("quote")), _plain(c.get("unit"))
     value, role = number(c.get("value")), c.get("role")
+    if h.get("purpose") == "follow_up" and role != "context":
+        return
+    if (role == "unit_price" or _PRICE_UNIT.fullmatch(unit)) and re.search(
+            r"podcasts?|interview|case study|founder stor(?:y|ies)|how I (?:made|built)|播客|访谈|专访|创业故事",
+            h["title"] + " " + h["url"] + " " + quote, re.I):
+        return
     counts = None
     if role == "cohort_counts" and target in cross.RATES:
         counts = cross.sample_counts(quote, target)
@@ -463,12 +507,14 @@ def _validate(candidate, h, year, target=None):
         offset = h["text"].find(quote)
         prefix = h["text"][max(0, offset - 16):offset]
         suffix = h["text"][offset + len(quote):offset + len(quote) + 28]
-        if (re.search(r"(?:from|starting at|[A-Z]{1,3}\d+[-–]|[$¥]\d+[-–])\s*$", prefix, re.I)
-                or re.match(r"[\s,(]*(?:[-–~]\s*[$¥]?\d|(?:when )?billed (?:yearly|annually)|年付|按年|/user|/seat)", suffix, re.I)):
+        if (re.search(r"(?:from|start(?:s|ing)? at|[A-Z]{1,3}\d+[-–]|[$¥]\d+[-–])\s*$", prefix, re.I)
+                or re.match(r"[\s,(]*(?:[+＋]|起|[-–~]\s*[$¥]?\d|(?:when )?billed (?:yearly|annually)|年付|按年|/user|/seat)", suffix, re.I)):
             return
     if role in ("daily_orders", "active_workers") and not (value.is_integer() and 0 < value <= 1e10):
         return
     labels = {k: _label(c.get(k)) for k in ("metric_zh", "metric_en", "scope_zh", "scope_en")}
+    if cross.billing_conflict(dict(labels, unit=unit, title=h["title"], quote=quote)):
+        return
     if not all(labels.values()) or not (counts or _supported(quote, role, value, unit)):
         return
     # Do not let generated captions introduce unobserved quantities.
@@ -576,6 +622,9 @@ def retrieve_baseline(requirement, spec, countries, horizon, year, llm_fn, searc
     key = cache.key_for(_plain(requirement), spec, countries, horizon, year) + f"-{limit}"
     result = cache.cached(history, key, fetch, cancel_check)
     if result["cache"] == "hit" and result.get("anchors"):
+        result["anchors"] = [a for a in result["anchors"] if not cross.billing_conflict(a)]
+        if not result["anchors"]:
+            result["status"] = "unverified"
         _classify_demand(result["anchors"])
         result["checks"] = cross.compare(result["anchors"], spec, countries)
     return result

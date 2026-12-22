@@ -229,12 +229,12 @@ def _to_en_agent_name(raw_name: str) -> str:
     return "Panelist"
 
 
-def _to_en_agent_role(raw_role: str) -> str:
+def _to_en_agent_role(raw_role: str, max_length: int = 56) -> str:
     s = str(raw_role or "").strip()
     if not s:
         return "Stakeholder"
     if not re.search(r"[\u4e00-\u9fff]", s):
-        return _clean_text(s, 56)
+        return _clean_text(s, max_length)
     for zh_k, en_v in _CN_ROLE_MAP_EN.items():
         if zh_k in s:
             return en_v
@@ -1663,14 +1663,14 @@ def _publication_panel(lang: str, actions: List[Dict[str, Any]], terms: List[str
         short_n, fallback_role = _split_agent_name_role(raw_name, str(a.get("role") or ""))
         if is_zh:
             disp_name = short_n
-            disp_role = _clean_text(str(a.get("role") or fallback_role), 56)
+            disp_role = _clean_text(str(a.get("role") or fallback_role), 128)
             raw_rep = str(a.get("reply_to") or "").strip().lstrip("@")
             disp_reply = "" if re.match(r"^(?:agent[_\s-]?)?\d+$", raw_rep, re.I) else _clean_text(raw_rep, 36)
         else:
             en_name_raw = str(a.get("agent_name_en") or "").strip()
             disp_name = _to_en_agent_name(en_name_raw or short_n)
             en_role_raw = str(a.get("role_en") or "").strip()
-            disp_role = _to_en_agent_role(en_role_raw or str(a.get("role") or fallback_role))
+            disp_role = _to_en_agent_role(en_role_raw or str(a.get("role") or fallback_role), 128)
             raw_rep = str(a.get("reply_to_en") or a.get("reply_to") or "").strip().lstrip("@")
             if not raw_rep or re.match(r"^(?:agent[_\s-]?)?\d+$", raw_rep, re.I):
                 disp_reply = ""

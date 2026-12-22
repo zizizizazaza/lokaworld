@@ -232,6 +232,15 @@ def compare(rows, spec, countries):
     return checks
 
 
+def billing_conflict(row):
+    """A monthly equivalent with an annual commitment is not a month-to-month sale."""
+    if not str(row.get("unit", "")).endswith("/month"):
+        return False
+    context = " ".join(str(row.get(k) or "") for k in
+                       ("title", "quote", "scope_zh", "scope_en", "metric_zh", "metric_en"))
+    return bool(re.search(r"\b(?:annual(?:ly)?|yearly|per year)\b|/yr|/year|年付|按年|年缴|包年|年度合约", context, re.I))
+
+
 def compatible_observations(spec):
     """Recheck the exact group, matching IDs and domain families before a direct estimate."""
     bundle = spec.get("baseline_anchors") or {}
@@ -243,7 +252,7 @@ def compatible_observations(spec):
         return []
     from .v2_evidence import _source, _supported
     for row in rows:
-        if (row.get("verified") is not True or not isinstance(row.get("source"), str)
+        if (billing_conflict(row) or row.get("verified") is not True or not isinstance(row.get("source"), str)
                 or not _source(row["source"]) or row.get("check") not in ("single", "corroborated")
                 or number(row.get("value")) is None or not isinstance(row["value"], (float, int))
                 or not all(isinstance(row.get(k), str) for k in

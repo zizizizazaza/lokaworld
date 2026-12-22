@@ -4,14 +4,49 @@ import re
 from statistics import mean, median
 
 from .v2_crosscheck import RATES, compatible_observations, price_unit, _months, periods, window, sample_counts
-from .v2_metrics import number
+from .v2_metrics import number, RATE_LABELS
 
 
 def _result(res, method, value, display, zh, en, details, ids=()):
-    res["metric"].update(status="scenario", reason_zh=zh, reason_en=en)
+    basis = {"wilson": "sample", "benchmark_median": "benchmark"}.get(method, "history")
+    res["metric"].update(status="scenario", basis=basis, reason_zh=zh, reason_en=en)
     res.update(headline_num=value, headline_formatted=display, models_used=[method],
                used_anchor_ids=list(ids), tone="blue", statistics=details)
     return res
+
+
+def _predictive_counts(k, n, size):
+    """Equal-tail beta-binomial quantiles with Jeffreys prior. Bound work per request."""
+    if not 1 <= size <= 10000:
+        return
+    a, b = k + .5, n - k + .5
+    # Neighboring PMF ratios avoid factorials. Normalize in log space.
+    log_weights = [0.]
+    for i in range(size):
+        ratio = (size-i) * (a+i) / ((i+1) * (b+size-i-1))
+        log_weights.append(log_weights[-1] + math.log(ratio))
+    peak = max(log_weights)
+    weights = [math.exp(x-peak) for x in log_weights]
+    total = math.fsum(weights)
+    bounds, acc = [], 0.
+    for i, weight in enumerate(weights):
+        acc += weight
+        while len(bounds) < 2 and acc >= (.025, .975)[len(bounds)] * total:
+            bounds.append(i)
+    return bounds
+
+
+def _rate_with_base(history, target):
+    """Only accept an exact rate on an explicitly named denominator, without rounding."""
+    base = r"(?:样本量|样本数|分母|sample size|n)\s*(?:为|是|of|was|[:：=])?\s*(\d{2,10})"
+    expr = base + r"\s*[,，;；]\s*(?:" + RATES[target] + r")\s*(?:为|是|was|[:：=])?\s*(\d{1,3})(?:\.(\d{1,4}))?\s*[%％]"
+    matches = re.findall(expr, history, re.I)
+    if len(matches) != 1 or len(re.findall("[%％]", history)) != 1 or len(re.findall(base, history, re.I)) != 1:
+        return
+    n, whole, frac = matches[0]
+    k, rem = divmod(int(n) * int(whole + frac), 100 * 10**len(frac))
+    if not rem and 0 <= k <= int(n) <= 10**9:
+        return k, int(n)
 
 
 def _cohort(spec, res):
@@ -23,6 +58,7 @@ def _cohort(spec, res):
     if not span[1]:
         return
     data = spec.get("cohort")
+    reconstructed = False
     if data is None:
         # Only a clearly historical numerator/denominator for the requested event.
         # Do not infer successes from budgets, plan comparisons, or target percentages.
@@ -32,11 +68,16 @@ def _cohort(spec, res):
         if (not re.search(r"历史|过去|最近|上一批|上期|historical|previous cohort|\b(?:last|past)\b", text, re.I)
                 or re.search(r"目标|希望|假如|增加|改为|调整|变为|至少|超过|不到|约\d|\b(?:if|target|increase|switch|about|over \d+ of|at least)\b", text, re.I)):
             return
-        counts = sample_counts(text, target)
-        if not counts or set(periods(text)) != {span}:
+        if set(periods(text)) != {span}:
             return
         history = re.split(r"预测|下一批|未来|下批|,\s*predict\b|\bnext\b", text, maxsplit=1, flags=re.I)[0]
+        counts = sample_counts(text, target)
         if span not in periods(history) or sample_counts(history, target) != counts:
+            return
+        if not counts and not re.search(r"/|中有|\bout of\b|四舍五入|rounded", text, re.I):
+            counts = _rate_with_base(history, target)
+            reconstructed = bool(counts)
+        if not counts:
             return
         k, n = map(number, counts)
     elif (isinstance(data, dict) and data.get("metric") and data["metric"] in (target, spec.get("requested_metric"))
@@ -55,10 +96,19 @@ def _cohort(spec, res):
     details = dict(successes=int(k), trials=int(n), interval=[lo, hi],
                    zh=[f"同一观察期内，{int(k):,} ÷ {int(n):,} ≈ {display}。样本比例的 95% Wilson 区间为 {lo:g}%–{hi:g}%。"],
                    en=[f"{int(k):,} / {int(n):,} ≈ {display}. The 95% Wilson interval for the sample rate is {lo:g}%–{hi:g}%."])
-    # Planning interval for the expected count, not a prediction interval for actual outcomes.
-    low, high = max(0, center-width)*n, min(1, center+width)*n
-    details["zh"].append(f"若下一批仍有 {int(n):,} 个样本且条件相同，按当前比例预计约 {int(k):,} 个符合目标事件。把比例区间乘以样本量，对应期望数量约 {low:,.1f}–{high:,.1f}，实际数量可能超出该范围。")
-    details["en"].append(f"For another {int(n):,} observations under unchanged conditions, expect about {int(k):,} events. Scaling the rate interval gives {low:,.1f}–{high:,.1f} for the expected count. Actual counts can fall outside this range.")
+    if reconstructed:
+        details["zh"][0] += "按题中比例为精确值反推事件数。若比例经过取整，请以原始计数为准。"
+        details["en"][0] += " This treats the supplied percentage as exact. Use the original counts if rounded."
+    size = int(n)
+    counts = _predictive_counts(int(k), size, size)
+    cn_event = RATE_LABELS[target].removesuffix("率")
+    details["zh"].append(f"若下一批仍有 {size:,} 个样本且条件不变，按历史{cn_event}率计算，{cn_event}的期望数量约为 {int(k):,}。")
+    details["en"].append(f"For another {size:,} observations under unchanged conditions, the historical rate implies about {int(k):,} events.")
+    if counts:
+        lower, upper = counts
+        details.update(predictive_interval=counts, predictive_size=size)
+        details["zh"].append(f"同样规模下，下批实际{cn_event}数量的 95% 预测区间为 {lower:,}–{upper:,}。假设各样本独立且概率稳定，用 Jeffreys 先验的贝塔二项分布同时计入历史估计误差和新一批的随机波动。")
+        details["en"].append(f"For that batch size the 95% predictive interval is {lower:,}–{upper:,} events. A beta-binomial model with a Jeffreys prior allows for estimation error and new sampling noise, assuming independent trials at an unchanged rate.")
     return _result(res, "wilson", float(display[:-1]), display,
                    "用历史样本频率估计相同条件下的比例。区间只反映独立抽样的不确定性，不能覆盖环境改变。",
                    "The historical rate assumes unchanged conditions. The interval describes sampling uncertainty only.",
@@ -213,6 +263,7 @@ def _groups(spec, res):
                          "各组区间有重叠，先用相同条件并行复测，避免只按样本比例排序。")
     details["en"].append("At least two intervals are disjoint. Retest with matched eligibility before scaling." if separated else
                          "Intervals overlap. Retest in parallel under matched conditions before acting on a ranking.")
+    res["metric"]["basis"] = "sample"
     res.update(models_used=["wilson"], statistics=details)
     return _present(res, rows, "分别按同期历史样本估计各组比例。组间差异不能直接归因于方案，也不表示夺冠概率。",
                     "Each group uses its own matched historical sample. Differences do not imply causation or odds of winning.")

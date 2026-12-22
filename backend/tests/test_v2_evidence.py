@@ -47,6 +47,36 @@ def test_public_price_provenance_and_quantity():
     assert "48 " in calc["scenario"]["en"]["cases"][1]
 
 
+@pytest.mark.parametrize("title,text,excerpt", [
+    ("Founder interview", PRICE, PRICE),
+    ("Store", "Prices start at " + PRICE, PRICE),
+    ("Store", "Template $25+", "Template $25"),
+    ("Store", "Template $25+", "Template $25+"),
+])
+def test_ambiguous_or_anecdotal_prices_never_supply_volume(title, text, excerpt):
+    assert not ev.validate([dict(HIT, title=title, text=text)], [dict(ROW, quote=excerpt)], 2026)
+
+
+def test_monthly_equivalent_rejected_even_when_excerpt_omits_annual_contract():
+    hit = dict(HIT, unit="USD/month", text="$25/month")
+    price = dict(ROW, unit="USD/month", quote=hit["text"])
+    assert ev.validate([hit], [price], 2026)
+    for field, label in (("scope_en", "Basic billed annually"), ("scope_zh", "基础版按年计费")):
+        assert not ev.validate([hit], [dict(price, **{field: label})], 2026)
+
+
+def test_search_plan_preserves_domain_and_never_forwards_site_placeholder():
+    def planner(system, payload):
+        needs = json.loads(payload)["needs"]
+        assert needs["outcome"] == "rank" and needs["horizon"] == "6m"
+        return json.dumps(dict(queries=[
+            dict(q="site:store.example.org product plans", plan=1, product="store", unit="USD/month"),
+            dict(q="site:vendor-domain art", plan=2, product="art", unit="USD/item")]))
+    queries = ev._queries("compare", dict(SPEC, metric=dict(target="rank", horizon="6m")), [], 2026, planner)
+    assert "site:store.example.org" in queries[0]["query"]
+    assert "site:" not in queries[1]["query"]
+
+
 @pytest.mark.parametrize("change", [
     dict(value=5), dict(value=0), dict(value=True), dict(hit=True), dict(hit=4),
     dict(quote="Unit price $25.00"), dict(unit="CNY/item"), dict(unit="USD/month"),

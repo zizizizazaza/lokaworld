@@ -227,7 +227,13 @@ def mobility_scenario(spec, metric):
         en_work.append("If every human driving position disappears, retention in the original role is zero by definition. Reemployment and income after a switch require separate follow-up.")
     follow_zh = "对离岗司机单独回访，记录再就业、收入恢复和退出情况。" if mode == "displacement" else ""
     follow_en = " Track reemployment, income recovery and exits for displaced drivers separately." if mode == "displacement" else ""
+    # Restoring previous take-home contribution and covering fixed costs are
+    # separate decisions. The latter also depends on the pre-shock surplus.
+    zh_work.append(f"若需求不变、{capacity}增加 {mid}%，要保住原来的总贡献，单笔贡献就得提高 {mid}%。若需求也增加 {low}%，所需提升降到约 {(mid-low)/(100+low):.1%}。算法是供给倍数除以需求倍数再减 1。")
+    en_work.append(f"To maintain previous total contribution with {mid}% more capacity, contribution per order must rise {mid}% at flat demand or about {(mid-low)/(100+low):.1%} if demand grows {low}%. Divide the supply multiplier by the demand multiplier and subtract one.")
     zh = dict(
+        action=f"先看原有{agent}在相同工时内，单量乘单笔贡献能否覆盖固定支出。新进入者增加多少要单独核实。{follow_zh}",
+        stop="单笔贡献持平也可能因单量减少而亏损。若同期总贡献低于固定支出，暂停追加固定投入；若已覆盖支出但仍低于原水平，先调整接单时段，再比较同等工时的净收入。",
         stat=stat, summary=f"需求不变、{capacity}增加 5% 至 20% 的假设情景下，{agent}人均可分单量下降 {stat}。实际收入还取决于工时、单价和成本。",
         workings=zh_work, cases=zh_cases,
         decision=f"在同一市场按周记录订单与实际工时。若工时增长快于订单，先比较各时段扣除变动成本后的每小时收入，再把工时移向回报更高的时段。若总贡献仍低于固定支出，暂停新增固定投入。{follow_zh}",
@@ -235,6 +241,8 @@ def mobility_scenario(spec, metric):
                 f"如果订单原地不动，平均每人能分到的单量会少 {_loss(10):.1f}%。想判断能否维持生计，还得问他们干了多久、扣掉成本能带回多少钱。",
         sources=references(anchors))
     en = dict(
+        action=f"Check whether orders times contribution per order still covers fixed costs for existing {worker}s at comparable hours. Measure actual entry separately.{follow_en}",
+        stop="Stable pay per order can still leave a loss. Freeze new commitments if total contribution falls short of fixed costs. If costs are covered but the previous surplus has shrunk, test different shifts at equal hours.",
         stat=stat, summary=f"In hypothetical scenarios with flat demand and a 5% to 20% rise in effective capacity, orders per {worker} fall {stat}. "
                            "Take-home pay also depends on hours, rates and costs.",
         workings=en_work, cases=en_cases,
@@ -243,8 +251,11 @@ def mobility_scenario(spec, metric):
                 f"Orders must grow 10% to keep pace. With demand flat the average {worker} gets {_loss(10):.1f}% fewer orders. "
                 "To assess livelihoods, follow hours worked and cash left after expenses.",
         sources=references(anchors))
-    zh["article"] += f"如果同一时期订单也涨了 {high}%，人均单量就会转为增加 {change(high):.1f}%。决定要不要加班前，先对比相同时段扣掉每单支出后每小时还剩多少。"
-    en["article"] += f" If orders also rise by {high}%, volume per person instead grows by {change(high):.1f}%. Before adding hours, compare earnings after variable costs for matching shifts."
+    zh["article"] += f"订单不涨时，每单扣掉变动成本后要多留 {mid}%，才能守住原来的总贡献。如果同期订单涨了 {high}%，人均单量就会转为增加 {change(high):.1f}%。"
+    en["article"] += f" With flat demand, contribution per order must rise {mid}% to maintain total contribution. If orders instead grow {high}%, volume per person rises by {change(high):.1f}%."
+    if mode == "displacement":
+        zh["article"] = "出租车司机失去原岗，不等于外卖骑手就会少接单。要看有多少司机真的转做配送、跑了多少小时。" + zh["article"]
+        en["article"] = "The link between taxi jobs and delivery orders depends on drivers actually switching to delivery and the hours they work. " + en["article"]
     if ids:
         extra = math.ceil(orders * 10 / 100)
         zh["article"] += f"以 {refs} 日均约 {orders:,} 单的样本为例，运力多出 10% 时，要维持原人均单量，每天就要多约 {extra:,} 单。"

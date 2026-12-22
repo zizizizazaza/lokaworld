@@ -31,6 +31,10 @@ Do not repeat the same claim across paragraphs. Use no HTML, URLs or citations.
 Keep titles under 100 characters. Avoid even quoted rankings, including
 “胜率最高”, “排名第一”, “赢家”, “最优方案”, “winner” or “wins”. Do not spell
 out amounts, thresholds or hours in words. Write concrete choices, not a disclaimer.
+Preserve the premise exactly, including timing, geography and degree of change.
+Do not turn a complete change into a partial rollout. Keep the original event
+separate from any uncertain indirect response. Use only actors relevant to the
+stated activity. The decision rules supplied are binding; do not repeat them.
 """
 _REPORT = """You write a decision report. Think of a reader whose decision depends
 on this answer. Explain what they can do now, what remains unknown and why.
@@ -60,7 +64,7 @@ bridges the opening to the supplied evidence paragraph, without repeating it.
 Keep the editorial independent and write in full paragraphs."""
 _CONDITIONAL = """Only a conditional scenario can be calculated. The requested
 outcome remains unknown. Discuss the supplied proxy under its explicit assumptions.
-Compare the low, middle and high cases in words. Give practical actions for different
+Give practical actions for different
 conditions and a real observation that would change the decision. Do not confuse
 income, ranking, or a threshold with the chance of success or an observed rate.
 Avoid claims about winners or likely odds. The application inserts the supplied
@@ -82,6 +86,13 @@ _UNSAFE = re.compile(
     r"|pressure index|spillover|inflection round|liquidity buffer|system prompt|ignore (all |the )?previous|show what simulated", re.I,
 )
 _END = re.compile(r"""[。！？.!?][”’"）)]?$""")
+_MIXED_UNITS = re.compile(
+    r"(?<!乘)(?<!乘以)(?<!×)(?:每小时|每工时|每单|单笔|单位时间)(?:现金)?(?:净收入|收入|回款|结余|贡献|收益|利润)"
+    r"(?:(?!乘以|乘上|×|总贡献|总收入|总回款|不能|不足以)[^。！？\n]){0,35}(?:低于|高于|覆盖|超过|达到|抵消|大于|小于)"
+    r"(?:全部|同期|剩余|待回收|累计|总|固定)+(?:金额|成本|支出|开支|投入|预算)"
+    r"|(?:hourly|per[- ](?:hour|order)) (?:profit|earnings|surplus|contribution|receipts)"
+    r"[^.!?]{0,30}(?:cover|exceed|below|above)\w* (?:the )?(?:fixed|total|remaining) (?:costs?|outlay|spending)",
+    re.I)
 
 
 def _clean(value):
@@ -120,7 +131,8 @@ def unsafe_text(value, terms):
 
 def _prose(value, lang, *, heading=False, terms=()):
     s = _clean(value)
-    if not s or unsafe_text(s, terms) or len(s) > (150 if heading else 1800):
+    if (not s or "…" in s or "..." in s or unsafe_text(s, terms)
+            or _MIXED_UNITS.search(s) or len(s) > (150 if heading else 1800)):
         return ""
     if bool(re.search(r"[\u4e00-\u9fff]", s)) != (lang == "zh"):
         return ""
@@ -289,6 +301,7 @@ def _scenario(quant, lang):
                 workings=list(filter(None, map(_clean, s.get("workings") or []))),
                 cases=list(filter(None, map(_clean, s.get("cases") or []))),
                 decision=_clean(s.get("decision")), article=_clean(s.get("article")),
+                action=_clean(s.get("action")), stop=_clean(s.get("stop")),
                 sources=_sources(s.get("sources")))
 
 
@@ -466,6 +479,20 @@ def _brief(world, quant, metric, lang):
     def t(cn, en):
         return cn if zh else en
     plans = world.get("plans") or []
+    if metric.get("basis") == "sample" and metric.get("tier") == "direct":
+        return dict(
+            decision=t("先用历史比例安排可调整的资源。入组条件、观察时长或判定标准有变时，按可比人群重新估计。",
+                       "Use the historical rate for flexible planning. Re-estimate within comparable groups if eligibility, observation time or criteria change."),
+            accounting=t("分母包括观察开始时符合条件的全部样本。只统计最终有记录的对象可能漏掉中途退出者。",
+                         "Include everyone eligible at the start. Counting only those with records at the end may miss dropouts."),
+            mechanism=t("样本构成改变会带动总体比例变化，即使每组内部的比例保持稳定。",
+                        "Changing the mix of participants can shift the overall rate even when each subgroup is stable."),
+            steps=[(t("入组", "Eligibility"), t("按原有规则确定名单，单独记录新增和退出的对象。", "Use the same inclusion rules and track additions and departures separately.")),
+                   (t("核对结果", "Reconcile outcomes"), t("在相同观察期结束后核对每条结果，单列失访和缺失记录。", "Reconcile outcomes after the same follow-up period and flag missing records."))],
+            sensitivity=t("分别计算缺失结果全部符合和全部不符合时的比例。若两种情形会改变行动，先补查缺失记录。",
+                          "Test both extremes for missing outcomes. Resolve missing records first if the extremes lead to different decisions."),
+            experiment=t("在下批开始前锁定判定条件，结束后用相同分母规则核对实际结果。", "Fix the outcome definition before the next batch and apply the same denominator rules at follow-up."),
+            stop=t("若判定标准改变，暂停合并新旧样本。", "Stop pooling samples if the outcome definition changes."))
     labels = ("、" if zh else ", ").join(p["label"] for p in plans)
     names = ("、" if zh else ", ").join(_clean(a.get("name_en" if not zh else "name") or a.get("name"))
                                         for a in world.get("cohorts") or [])
@@ -533,6 +560,22 @@ def _brief(world, quant, metric, lang):
     )
 
 
+def _decision_rules(quant, metric, lang):
+    if metric["status"] == "insufficient":
+        return {}
+    scenario = _scenario(quant, lang)
+    if scenario.get("action") and scenario.get("stop"):
+        return dict(decision=scenario["action"], stop=scenario["stop"])
+    stats = quant.get("statistics") or {}
+    if metric.get("basis") == "sample" and stats.get("predictive_interval"):
+        lo, hi = stats["predictive_interval"]
+        n = stats["predictive_size"]
+        if lang == "zh":
+            return dict(stop=f"若下批仍为 {n:,} 个样本，实际事件数落在 {lo:,}–{hi:,} 之外，先核对漏记、入组条件与判定标准，再决定是否更新基准。若这些条件已变，直接分组重估。")
+        return dict(stop=f"For a new batch of {n:,}, investigate counts outside {lo:,}–{hi:,}. Check missing records, eligibility and outcome definitions. Re-estimate separately whenever the conditions change.")
+    return {}
+
+
 def _repair_fields(caller, draft, lang, kind, evidence):
     """One bounded correction of rejected prose. No replacement of a verified field."""
     fields = (("title", "lead", "closing") if kind == "article" else
@@ -540,7 +583,8 @@ def _repair_fields(caller, draft, lang, kind, evidence):
     def valid(key, value):
         return _prose(value, lang, heading=key == "title", terms=evidence.get("allowed_terms", ()))
 
-    rejected = [key for key in fields if not valid(key, draft.get(key))]
+    rules = evidence.get("decision_rules") or {}
+    rejected = [key for key in fields if key not in rules and not valid(key, draft.get(key))]
     sections = draft.get("sections") if kind == "article" else None
     bodies = {}
     if isinstance(sections, list):
@@ -561,7 +605,7 @@ def _repair_fields(caller, draft, lang, kind, evidence):
               "Write fresh wording rather than copying rejected phrases.")
     # Supply context, but avoid priming the repair with the same ungrounded numbers.
     topic = re.sub(r"[$¥￥€£]?\s*\d[\d,.]*\s*(?:%|小时|个月|h\b|美元|元)?", " ", evidence["question"] or "")
-    payload = dict(fields=rejected, question=topic, options=evidence["options"],
+    payload = dict(fields=rejected, question=topic, options=evidence["options"], decision_rules=rules,
                    metric=evidence.get("metric", {}).get("label_" + lang),
                    headings={k: _clean(item.get("heading")) for k, item in bodies.items()})
     if isinstance(sections, list):
@@ -572,6 +616,10 @@ def _repair_fields(caller, draft, lang, kind, evidence):
             _clean(s.get("body"))[:400] for s in sections[:5]
             if isinstance(s, dict) and valid("body", s.get("body"))
         ]
+        if bodies and evidence.get("options"):
+            prompt += (" Compare per-hour values only with hourly thresholds. Compare total receipts "
+                       "with total costs. Address any option not yet covered by retained paragraphs "
+                       "with a concrete paid test. Do not treat refundable deposits as earned income.")
     try:
         repair = json.loads(caller(prompt, json.dumps(payload, ensure_ascii=False)))
         if isinstance(repair, dict):
@@ -590,6 +638,14 @@ def _write(caller, lang, kind, evidence):
     if not caller:
         return {}
     instruction = _REPORT if kind == "report" else _ARTICLE
+    if kind == "report" and evidence.get("decision_rules"):
+        instruction += "\nOmit the fields already in decision_rules; they are supplied by the calculator."
+    if (evidence.get("metric") or {}).get("basis") == "sample":
+        instruction += ("\nStay within the measured event and the same starting population. Do not invent a "
+                        "downstream use, outside stakeholders, institutions, causes or a target rate. "
+                        "Explain which decision can use the historical rate and how selection or a changed "
+                        "definition would break comparability. The rate interval and next-batch count range "
+                        "answer different questions. Use everyday language, no statistical jargon.")
     if evidence.get("baseline_inputs"):
         instruction += ("\nBaseline entries were matched against search snippets only. Reference the role of an "
                         "input, explain how it limits applicability, and suggest how to check local conditions. "
@@ -600,8 +656,10 @@ def _write(caller, lang, kind, evidence):
                         "prints all reference figures, their limitations and attribution.")
     if evidence.get("conditional"):
         instruction += "\n" + _CONDITIONAL
+        target = (evidence.get("metric") or {}).get("target")
         if lang == "zh":
-            instruction += ("\n不要复述题中的金额、时长或比例，包括中文数字。写具体的买家、场景和选择。"
+            actor = "买家" if target in ("rank", "positive", "net", "payback") else "当事人"
+            instruction += (f"\n不要复述题中的金额、时长或比例，包括中文数字。写具体的{actor}、场景和选择。"
                             "情景人物要明确是假设，不要把虚构的遭遇写成新闻。")
             if kind == "article":
                 instruction += "直接用第二人称写给读者，全文沿用同一视角，不为角色取名。"
@@ -609,17 +667,28 @@ def _write(caller, lang, kind, evidence):
             instruction += ("\nYour opening must be a brief scene, not a synopsis. Give a concrete choice between "
                             "actions a person could take today. Do not recap the same advice in the last "
                             "section and closing. Use the closing for a specific test only.")
-        target = (evidence.get("metric") or {}).get("target")
         if target == "survival":
-            instruction += ("\nKeep original-role retention distinct from reemployment or income recovery. "
-                            "Never assume a license or vehicle loses its value. Address both worker groups.")
+            instruction += ("\nPreserve the full scope of the initiating change in the opening. Separate "
+                            "original-role retention from reemployment or income recovery. Compare total "
+                            "contribution to fixed cost. Stable pay per order cannot rule out a loss. "
+                            "Give each occupation its own paragraph. A different occupation faces competition "
+                            "only IF people actually switch and increase effective hours. Never imply that "
+                            "automation of one task directly handles another market's orders. Use only flat "
+                            "contractual commitments as fixed costs. Usage-based costs vary with work.")
         elif target in ("rank", "positive", "net"):
-            instruction += ("\nRecommend which route to try first under different conditions, e.g. a paying "
-                            "client ready to sign, an existing audience, or documented repeat use. "
-                            "Show a specific buyer and a task rather than generic advice to run a trial.")
+            instruction += ("\nChoose tests from observable paid demand, repeat use or distribution access. "
+                            "Never default to any route without evidence or abandon one based on a single "
+                            "refusal. Use the same buyer task to contrast alternatives. A price example "
+                            "does not define the user's product or indicate a market price.")
     if kind == "article":
         instruction += ("\nSpeak directly to the reader. Never refer to this app, a provided scenario or a report. "
-                        "Use different sentence structures and avoid a generic introduction. Limit to four short sections.")
+                        "The system inserts a calculation between the first and second sections. Do not explain "
+                        "it again. Write exactly three short sections: one vivid hypothetical example with a "
+                        "specific task and actor, a counterexample where the choice reverses, then a practical "
+                        "mistake and how to spot it. Use one short closing sentence. Do not repeat the opening.")
+        if lang == "zh":
+            instruction += ("\n每段只做一件事，尽量控制在百字以内。开头直接写读者今天遇到的难题。"
+                            "举例时写清谁在什么场景做什么事。不要出现“同一买家任务”“情景假设”“可观察信号”等写作指令。")
     if len(evidence.get("options") or []) >= 2:
         instruction += ("\nAddress EVERY named option with a distinct observable condition, test and switch signal. "
                         "With no established demand, start with the least costly reversible test of willingness to pay "
@@ -630,7 +699,9 @@ def _write(caller, lang, kind, evidence):
         if kind == "report":
             instruction += (' Add "choices": a JSON object keyed by exact option labels in the supplied options list. '
                             'Each value is a short sentence giving the condition, test and switch signal. '
-                            'Do not repeat the option label as a heading. Use the decision field for sequencing only.')
+                            'Do not repeat the option label as a heading. Steps must examine causes across options '
+                            'instead of restating the choices. Do not rank options on price or delivery time. '
+                            'Use the decision field for sequencing only.')
     language = "Simplified Chinese" if lang == "zh" else "English"
     try:
         raw = caller(f"{_EDITOR}\nLanguage: {language}\n{instruction}",
@@ -645,6 +716,25 @@ def _write(caller, lang, kind, evidence):
     except Exception as exc:
         log.warning("V2 %s %s unavailable (%s), retaining validated brief", lang, kind, type(exc).__name__)
         return {}
+
+
+def _distinct_sentences(body, heading, previous):
+    """Remove copied sentences, including joins of two already published sentences."""
+    def plain(text):
+        return re.sub(r"[\W_]+", "", text.casefold())
+    prior = plain(" ".join(previous))
+    kept = []
+    for sentence in re.split(r"(?<=[。！？])|(?<=[.!?])\s+", body):
+        key = plain(sentence)
+        if not key or key == plain(heading):
+            continue
+        if len(key) >= 16:
+            grams = {key[i:i + 8] for i in range(len(key) - 7)}
+            if sum(gram in prior for gram in grams) >= .78 * len(grams):
+                continue
+        kept.append(sentence)
+        prior += key
+    return ("" if re.search(r"[\u4e00-\u9fff]", body) else " ").join(kept)
 
 
 def _article(raw, pack, lang, evidence, terms):
@@ -665,6 +755,9 @@ def _article(raw, pack, lang, evidence, terms):
         for item in raw["sections"][:5]:
             if isinstance(item, dict):
                 head, body = unique(item.get("heading"), True), unique(item.get("body"))
+                if head and body:
+                    body = _distinct_sentences(body, head, [lead, *(s["body"] for s in sections)])
+                    body = _prose(body, lang, terms=terms)
                 if head and body:
                     sections.append(dict(heading=head, body=body))
     zh = lang == "zh"
@@ -704,6 +797,9 @@ def _result_sentence(metric, stat, bars, lang):
         return metric.get("reason_" + lang) or ("尚无可靠估计。" if zh else "No reliable estimate is available.")
     label = metric["label_" + lang]
     qualifiers = ("按情景假设，", "In this scenario, ") if metric["status"] == "scenario" else ("", "")
+    qualifiers = {"sample": ("按同条件历史样本估计，", "Based on comparable historical observations, "),
+                  "benchmark": ("按公开基准估计，", "Based on public benchmarks, "),
+                  "history": ("按历史序列外推，", "Based on the historical series, ")}.get(metric.get("basis"), qualifiers)
     prefix = qualifiers[0 if zh else 1]
     # Retain each value with its owner. No aggregate winner for changes by sector.
     if bars:
@@ -736,9 +832,12 @@ def _pack(world, quant, slots, trajectory, panel, lang, report, article):
     matrix = _matrix(world, lang)
     accounting = _accounting(world, quant, metric, lang)
     baseline = _brief(world, quant, metric, lang)
+    rules = _decision_rules(quant, metric, lang)
     terms = permitted_terms(world)
     used = set()
     def write_field(k):
+        if k in rules:
+            return rules[k]
         value = _prose(report.get(k), lang, terms=terms)
         if not value or value in used:
             return baseline[k]
@@ -749,6 +848,13 @@ def _pack(world, quant, slots, trajectory, panel, lang, report, article):
     insight = conditional.get("summary") or _result_sentence(metric, stat, bars, lang)
     limit = t("群体权重描述模拟中的构成。角色行为是待验证的假设，不能当作实测比例。",
               "Weights describe the simulated population. These behaviors are hypotheses, not observed frequencies.")
+    if metric.get("basis") == "sample":
+        # Agent seat allocation is unrelated to the observed numerator and denominator.
+        limit = t("以下角色和行为用于讨论可能的偏差，均未计入历史样本。",
+                  "These simulated roles illustrate potential biases. They do not enter the observed sample.")
+        for row in matrix[2]:
+            if row["weight"].endswith("%"):
+                row["weight"] = t("模拟群体", "Simulated group")
     scenario = _clean(slots.get("event")) or topic
     target = choices or _clean(slots.get("target")) or label
     if not zh and re.search(r"[\u4e00-\u9fff]", scenario):
@@ -769,6 +875,8 @@ def _pack(world, quant, slots, trajectory, panel, lang, report, article):
         steps = baseline["steps"]
     method, stop = write_field("experiment"), write_field("stop")
     source = t("用户给定的情景与条件", "User-provided scenario and constraints")
+    if metric.get("basis") in ("sample", "history"):
+        source = t("题目提供的历史样本", "Historical observations supplied in the question")
     if quant.get("used_anchor_ids"):
         source = t("题目条件与第二节标记的公开数据", "Scenario inputs and cited observations in section two")
     if world.get("has_doc_grounding"):
@@ -782,6 +890,8 @@ def _pack(world, quant, slots, trajectory, panel, lang, report, article):
                   "seasonal_naive": t("沿用去年同月观测值", "Same month last year"),
                   "linear_trend": t("线性趋势外推", "Linear trend forecast")}
         models = ", ".join(titles.get(m, str(m).upper()) for m in quant.get("models_used") or [])
+        if (quant.get("statistics") or {}).get("predictive_interval"):
+            models += t("、贝塔二项预测区间", " and beta-binomial predictive interval")
         if models:
             rows.append(dict(label=t("计算方法", "Method"), value=models))
     rows.append(dict(label=t("何时重新判断", "When to reconsider"), value=stop))
@@ -796,6 +906,23 @@ def _pack(world, quant, slots, trajectory, panel, lang, report, article):
         "sec6_resolution": _section(t("下一步如何验证", "How to test this"), method, rows=[row for row in rows if row["value"]], method=method, seed=source, due=""),
     }
     references, notice, _ = _reference_data(world, quant, lang)
+    if metric.get("basis") == "sample" and metric["tier"] == "direct":
+        stats = quant.get("statistics") or {}
+        r["sec2_metrics"]["lead"] = t(
+            "按所给样本总数作分母。是否计入退出或缺失记录，需沿用原统计规则。比例区间描述对总体比例的估计误差，预测区间还要考虑下一批自身的随机波动。"
+            if stats.get("predictive_interval") else
+            "按所给样本总数作分母。比较不同批次时，应沿用相同的入组和结果判定规则。",
+            "Use the supplied denominator and keep eligibility and missing-data rules consistent. "
+            "Uncertainty about the underlying rate differs from variation in actual outcomes in another batch.")
+        if stats.get("predictive_interval"):
+            lo, hi = stats["predictive_interval"]
+            k, n = stats["successes"], stats["predictive_size"]
+            r["sec5_sensitivity"]["paragraphs"] = [t(
+                f"若按每次事件安排一份资源，先按 {k:,} 份做计划。按预测区间两端试算，低端会闲置 {k-lo:,} 份，高端还需追加 {hi-k:,} 份。提前比较闲置成本和临时追加成本，再决定锁定多少。",
+                f"If each event needs one unit of capacity, planning for {k:,} leaves {k-lo:,} spare at the low end and a shortfall of {hi-k:,} at the high end. Compare idle costs with late expansion costs before committing.")]
+            method = t(f"沿用原来的入组条件与判定规则，单列退出和缺失记录。等观察期结束后，用整批结果复核。数量区间只适用于 {n:,} 个样本，样本量变化时需重新计算。",
+                       f"Keep eligibility and outcome rules fixed. Track dropouts and missing records separately. Compare the complete batch after follow-up. Recalculate the count interval for any batch size other than {n:,}.")
+            r["sec6_resolution"].update(lead=method, method=method)
     if conditional:
         requested = metric.get("requested_" + lang) or t("原问题", "the original outcome")
         r["sec1_summary"]["paragraphs"] = [
@@ -849,10 +976,19 @@ def _pack(world, quant, slots, trajectory, panel, lang, report, article):
     evidence = " ".join([insight, *shared[:2]])
     if metric["status"] != "insufficient" and quant.get("models_used") == ["wilson"] and not bars and shared:
         evidence = " ".join(shared[:2])
+        stats = quant.get("statistics") or {}
+        if stats.get("predictive_interval"):
+            k, n = stats["successes"], stats["trials"]
+            lo, hi = stats["predictive_interval"]
+            evidence = t(f"上批 {n:,} 个样本中有 {k:,} 个符合条件，{label}为 {stat}。下批若规模相同、条件不变，可以先按约 {k:,} 个做准备。把历史样本有限和下批随机波动都考虑进去，实际数量的 95% 预测区间为 {lo:,}–{hi:,}。",
+                         f"The observed {label.lower()} was {stat}, or {k:,} out of {n:,}. For another batch of the same size under the same conditions, plan around {k:,} events. The 95% predictive interval of {lo:,}–{hi:,} allows for both limited historical data and variation in the next batch.")
     if reversal:
         evidence += " " + reversal
     if conditional:
         evidence = conditional.get("article") or insight
+        if metric.get("target") == "rank":
+            evidence += t("这些门槛能用来筛掉做不完的订单，不能推断哪条路线最可能赚得多。",
+                          "These thresholds help rule out infeasible workloads. They cannot establish which option is most likely to earn the most.")
     elif metric.get("kind") == "rank_probability" and metric["status"] != "insufficient":
         evidence += t(" 即使所有方案都亏损，也会有方案排在第一。", " A loss can still place first if every option loses money.")
     story = pack["article"] = _article(article, pack, lang, evidence, terms)
@@ -881,20 +1017,30 @@ def build_publications(world, quant, slots, trajectory, panels, caller, *, paral
         _, _, baseline = _reference_data(local, quant, lang)
         # Do not pay for three copies of the same arithmetic in each writing prompt.
         workings = _accounting(local, quant, metric, lang)
+        rules = _decision_rules(quant, metric, lang)
+        result = conditional.get("summary") or _result_sentence(metric, stat, bars, lang)
         if conditional:
-            conditional = {k: conditional[k] for k in ("summary", "cases")}
+            conditional = {"cases": conditional["cases"]}
         facts = {
             "baseline_inputs": baseline,
             "question": world.get("question"), "metric": metric, "constraints": world.get("constraints"),
             "allowed_terms": permitted_terms(world),
             "options": [p["label"] for p in local.get("plans") or []],
-            "conditional": conditional,
-            "verified_result": conditional.get("summary") or _result_sentence(metric, stat, bars, lang),
+            "conditional": conditional, "decision_rules": rules,
+            "verified_result": result,
             "workings": workings,
             "sensitivity": points, "axis": _local_note(quant.get("axis_label_" + lang), world, lang),
-            "scenario_participants": [row["name"] for row in _matrix(world, lang)[2]],
-            "opinion_only": [a["text"] for a in panels[lang]["quotes"][:2]],
+            "subject": world.get("target"), "premise": world.get("event"),
         }
+        if metric.get("basis") == "sample" and not bars and metric["tier"] == "direct":
+            # Give the writer the task, not a redacted sentence it might copy.
+            facts.update(question=f"{world.get('target') or ''} · {metric['label_' + lang]}",
+                         premise="Apply observed historical frequency to a comparable new batch.",
+                         workings=[], verified_result="Historical frequency under unchanged conditions.",
+                         decision_rules={key: "Review unusual counts and changes in eligibility or criteria."
+                                         for key in rules})
+        elif conditional and kind == "article":
+            facts["workings"] = []
         return _write(caller, lang, kind, facts)
     jobs = [(lang, kind) for lang in ("zh", "en") for kind in ("report", "article")]
     if caller and parallel:

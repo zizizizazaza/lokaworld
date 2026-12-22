@@ -3,7 +3,7 @@ from threading import Lock
 from .v2_baseline_cache import VERSION
 
 # Report what the running process loaded, not the source currently mounted on disk.
-RUNTIME = {"rules": "v2.6", "baseline_cache": VERSION, "min_hourly_sellers": 3}
+RUNTIME = {"rules": "v2.7", "baseline_cache": VERSION, "min_hourly_sellers": 3}
 
 
 class Meter:

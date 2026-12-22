@@ -514,6 +514,9 @@ def build_v2_world(
         f"Seed Anchor Label: {seed_label or '(derive from question/context)'}\n"
         f"Structured Slots: {slots_json}\n"
         f"Initial Plan Candidates (if any): {plans_hint}\n"
+        "Preserve the exact scenario scope, timing and extent. Keep participants within the stated "
+        "activity. For historical rates group the original population by observable stages of that "
+        "event only. Do not invent institutions, adjacent markets, or downstream outcomes.\n"
         f"Public observations: {json.dumps(v2_evidence.for_model(fallback), ensure_ascii=False)}\n"
         "These are context only. Never equate a sample with an outcome, a shock or a probability.\n"
     )
@@ -1076,7 +1079,9 @@ def run_v2_agent_simulation(
     if quant_result.get("scenario"):
         # Discussion shares the same proxy and bounds as the published report.
         case = quant_result["scenario"]["zh"]
-        evidence["conditional_only"] = {k: case[k] for k in ("summary", "cases")}
+        evidence["conditional_only"] = {k: case[k] for k in ("summary", "action", "stop") if case.get(k)}
+        if not case.get("action"):
+            evidence["conditional_only"]["cases"] = case["cases"]
 
     all_actions: List[Dict[str, Any]] = []
     trajectory_rounds: List[Dict[str, Any]] = []

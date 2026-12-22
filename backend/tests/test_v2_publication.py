@@ -19,6 +19,17 @@ def _modules():
 verdict, econ, metrics = _modules()
 
 
+def test_guard_rate_vs_total_and_remove_copied_sentences():
+    module = importlib.import_module("_publication_test_services.v2_publication")
+    assert not module._prose("每小时结余能覆盖待回收支出，可以继续。", "zh")
+    assert not module._prose("若每单贡献连续低于总成本就停止。", "zh")
+    assert module._prose("先看单量乘以每单贡献能否覆盖固定支出。", "zh")
+    assert not module._prose("这批有…人通过，建议继续观察。", "zh")
+    intro = "交付时记录实际支出，比较不同项目的工时。"
+    extra = "需要返工时，先核对最初约定的范围。"
+    assert module._distinct_sentences("下一步。" + intro + extra, "下一步", [intro]) == extra
+
+
 def test_conditional_repair_changes_only_failed_copy_once():
     module = importlib.import_module("_publication_test_services.v2_publication")
     calls = []

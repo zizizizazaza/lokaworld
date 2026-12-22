@@ -3,7 +3,7 @@ can set the scale. Stress-test levels are assumptions, never observations.
 """
 from __future__ import annotations
 
-from decimal import Decimal, ROUND_CEILING
+from decimal import Decimal, ROUND_CEILING, ROUND_FLOOR
 from statistics import median
 import re
 from urllib.parse import parse_qsl, urlsplit
@@ -25,6 +25,7 @@ def localize_options(plans):
 
 def calculation_anchors(spec):
     """Do not compute from context, stale partial results, or unresolved citations."""
+    from .v2_crosscheck import billing_conflict
     bundle = spec.get("baseline_anchors")
     if not isinstance(bundle, dict) or bundle.get("status") != "ok":
         return []
@@ -41,7 +42,7 @@ def calculation_anchors(spec):
         if aid in seen:
             collisions.add(aid)
         seen.add(aid)
-        if row.get("verified") is not True or row.get("eligible") is not True:
+        if billing_conflict(row) or row.get("verified") is not True or row.get("eligible") is not True:
             continue
         if row.get("role") not in ("unit_price", "daily_orders", "active_workers"):
             continue
@@ -209,6 +210,9 @@ def _cash_threshold(spec, metric):
             net = n * price - spend
             head = quote(offer) if with_price else cited(plan, sample)
             line = t(f"{head} 需 {qty}，净额 {symbol}{_money(net)}", f"{head} takes {qty}, leaving {symbol}{_money(net)}")
+            if with_price and unit == "month":
+                line = t(f"{head} 需 {qty}。若每位客户都付满 {months} 个月，至少需要 {_ceil(Decimal(n) / months):,} 位客户",
+                         f"{head} takes {qty}. If each pays for all {months} months, that requires at least {_ceil(Decimal(n) / months):,} customers")
             if unit == "hour" and hours is not None and hours >= 0:
                 line += (t("（超出全部可用工时）", " (exceeds available hours)") if n > hours else
                          t(f"（占可用工时 {n / hours:.1%}）", f" ({n / hours:.1%} of available time)"))
@@ -231,6 +235,13 @@ def _cash_threshold(spec, metric):
             workings.append(time)
         if offers:
             workings += [quote(o) for o in offers]
+            if any(unit == "month" for _, _, unit, _ in offers):
+                workings.append(t("一个客户付费一个月记作一个客户月。续费可以累积客户月，不能把客户月直接当作客户人数。",
+                                  "Each paid month from one account counts once. Renewals add account-months without adding new customers."))
+            missing = sorted(label(p) for p in plans if not any(o[0]["id"] == p["id"] for o in offers))
+            if missing:
+                workings.append(t(f"{'、'.join(missing)} 没有匹配的报价。可用计划支出除以试卖实收单价，向上取整得到最低销量。",
+                                  f"No matched price for {', '.join(missing)}. Divide planned spending by receipts per trial sale and round up for minimum volume."))
             if len(offers) > len({p["id"] for p, *_ in offers}):
                 workings.append(t("同一方案下的不同产品分别试算，各自独立覆盖同一笔支出，所需销量不能相加。",
                                   "Each product example covers the same spending separately. Do not sum the volumes."))
@@ -258,6 +269,17 @@ def _cash_threshold(spec, metric):
         middle = symbol + _money(levels[1][1])
         article = t(f"手上的 {total} 不必一次花完。假设先花一半，要在 {months} 个月收回 {middle}，平均每月得有约 {symbol}{mid:,} 到账。",
                     f"Suppose you spend half of the {total} available. Recovering {middle} in {months} months takes about {symbol}{mid:,} in monthly receipts.")
+        # Dual of the price-to-volume calculation. Even options without a listed
+        # price can test their own delivery schedule against the same outlay.
+        stop = t("比较同等投入下各方案的累计回款减实际支出。若可交付量乘实收单价仍低于待回收金额，先缩小范围或降低支出，再复测。",
+                 "Compare cash surpluses at equal effort. If feasible volume times receipts per unit falls short of the unrecovered cost, reduce scope or cost before testing again.")
+        if months >= 3:
+            slow = months // 3
+            price_floor = (levels[1][1] / slow).quantize(Decimal(".01"), rounding=ROUND_CEILING)
+            boundary = t(f"若只能每季度收款一次，{months} 个月内按 {slow} 次结算，平均每次至少要收 {symbol}{_money(price_floor)}。",
+                         f"With one payment per completed quarter, {slow} payments in {months} months must average at least {symbol}{_money(price_floor)}.")
+            workings.append(t(f"同样支出 {middle}，每月收款一次需要每次约 {symbol}{mid:,}。", f"At {middle} in costs, one payment per month needs about {symbol}{mid:,}. ") + boundary)
+            article += t("", " ") + boundary
         if hours and hours > 0:
             # Hold outlay fixed. Only hours that can generate receipts enter the denominator.
             required = (levels[1][1] / (Decimal(str(hours)) / 2)).quantize(Decimal(".01"), rounding=ROUND_CEILING)
@@ -268,15 +290,39 @@ def _cash_threshold(spec, metric):
                          f"Give each option the same time. Record receipts, outlay and delivery hours. Under the half-budget, half-time assumption, retest options reaching {rate} per delivery hour and favor the larger cash surplus. If overhead takes more than half the time, recalculate using remaining hours and pause spending below that threshold.")
             article += t(f"再留一半时间找客户和做售后，交付时每小时平均要收回约 {rate}。试卖时把退款扣掉，再看这个速度能否持续。",
                          f" Set aside half your time for sales and support and each delivery hour needs to bring in about {rate}. Check whether you can sustain that pace after refunds.")
+            for offer in offers:
+                plan, sample, unit, price = offer
+                if unit == "hour":
+                    continue
+                units = _ceil(levels[1][1] / price)
+                allowance = (Decimal(str(hours)) * 30 / units).to_integral_value(rounding=ROUND_FLOOR)
+                name = cited(plan, sample)
+                qty = f"{units:,} {_UNITS[unit][0 if zh else 1]}"
+                limit = t(f"{allowance:,} 分钟" if allowance else "不到 1 分钟",
+                          f"{allowance:,} minutes" if allowance else "less than one minute")
+                if allowance >= 60:
+                    whole, minutes = divmod(int(allowance), 60)
+                    limit = t(f"{whole} 小时", f"{whole} hours")
+                    if minutes:
+                        limit += t(f" {minutes} 分钟", f" {minutes} minutes")
+                workings.append(t(f"{name} 按报价回本需 {qty}。分摊 {hours/2:g} 小时后，每单位交付时间上限约为 {limit}，含前期制作。",
+                                  f"{name} needs {qty} at the quoted price. Spreading {hours/2:g} hours across those units allows about {limit} each, including setup."))
         if months > 1:
             delay = max(1, months // 4)
             catch_up = _ceil(levels[1][1] / (months - delay))
             decision += t(f"若前 {delay} 个月没有回款，仍按半预算支出，余下 {months-delay} 个月月均需约 {symbol}{catch_up:,}。若已确认的需求达不到这个速度，先缩减支出或交付范围。",
                           f" With no receipts for {delay} month(s), recovering half the budget takes about {symbol}{catch_up:,} per month over the remaining {months-delay} month(s). Reduce scope or spending if confirmed demand cannot sustain that pace.")
         if offers:
-            article += t("假设按挂牌价全额回款，支出不随销量改变，分别算一笔账。", " Each listing below assumes full collection and unchanged spending, independently. ")
+            article += t("下面的例子各自按挂牌价全额回款，假设总支出不变。", " Each listing below assumes full collection and unchanged spending, independently. ")
             article += t("", " ").join(volume(o, levels[1][1], with_price=True) for o in offers)
-        scenario[lang] = dict(stat=span, summary=summary, workings=workings, cases=cases,
+        action = t("先用相同的时间分别报价，写清价格和交付范围。没人付款时，先换报价或缩小交付范围。有回款后，用回款减去现金支出，再除以包括获客和售后在内的总工时。优先复测每小时结余较高、能重复交付的方案。",
+                   "Offer a defined deliverable at a stated price to buyers you can reach in equal time. Without paid demand, test offers before committing to a route. Retest repeatable work with higher cash surplus per hour including sales and support.")
+        if len(plans) < 2:
+            action = t("先用小额试单记录实际回款、支出和总工时，再按能重复交付的数量判断能否回本。",
+                       "Track receipts, outlay and total hours on a paid trial. Check whether repeatable volume covers costs.")
+            stop = t("若可交付量乘实收单价不足以收回剩余支出，先降低成本或调整报价。",
+                     "If feasible volume at the realized price cannot recover remaining costs, reduce costs or adjust the offer.")
+        scenario[lang] = dict(stat=span, summary=summary, workings=workings, cases=cases, action=action, stop=stop,
                               decision=decision, article=article, sources=references(anchors))
     return dict(label_zh="月均回本所需回款", label_en="Monthly receipts to break even",
                 reason_zh="缺少可核实的销量、成本或波动记录，先计算回本门槛，无法据此估计收益排名或成功概率。",

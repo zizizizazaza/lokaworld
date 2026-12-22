@@ -9,7 +9,7 @@
 
 import './v2.css';
 import { comparisonSetup, measures, sandboxRoles, scenarioPlan } from './comparison.js';
-import { buildPublication, matrixView, isConditional, metricView, evidenceView, stripMdHeadingPrefix, sensitivityPoints } from './publication.js';
+import { buildPublication, matrixView, isConditional, metricView, metricBasis, evidenceView, stripMdHeadingPrefix, sensitivityPoints } from './publication.js';
 import { comparisonView, exampleCard, plazaCard, plazaFeed } from './plaza_card.js';
 import {
   CATS,
@@ -4591,9 +4591,10 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
       ${c.historical_warning ? `<p class="rp-notice" role="note">${esc(c.historical_warning)}</p>` : ''}`;
     const metricLabel = metricCaption(c);
     const measurement = metricView(c, state.uiLang);
+    const basis = metricBasis(c.metric, state.uiLang);
     const kpis = `<div class="rp-kpis">
       <div><div class="rp-kpi-lbl">${esc(metricLabel)}</div><div class="rp-kpi-val ${esc(c.tone || 'blue')} num">${esc(c.stat)}</div></div>
-      ${c.metric?.status === 'scenario' ? `<div><div class="rp-kpi-lbl">${en ? 'Basis' : '计算依据'}</div><div class="rp-kpi-val">${en ? 'Assumptions' : '情景假设'}</div></div>` : ''}
+      ${basis ? `<div><div class="rp-kpi-lbl">${en ? 'Basis' : '计算依据'}</div><div class="rp-kpi-val">${esc(basis)}</div></div>` : ''}
       ${!c.metric && c.sent?.length === 3 ? `<div><div class="rp-kpi-lbl">${esc(tr('kpiSent'))}</div><div class="rp-kpi-val num">${esc(c.sent[0])}% / ${esc(c.sent[2])}%</div></div>` : ''}
     </div>`;
 

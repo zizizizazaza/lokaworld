@@ -3,8 +3,17 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { comparisonSetup, sandboxRoles, scenarioPlan, slotsToHorizon } from '../src/screens/v2/comparison.js';
 import { setActiveRun, getActiveRun } from '../src/lib/participation_state.js';
-import { guardArchive, matrixView, buildPublication, completeProse, metricView, publicationFields, reportSources, sensitivityPoints, stripMdHeadingPrefix } from '../src/screens/v2/publication.js';
+import { guardArchive, matrixView, buildPublication, completeProse, metricView, metricBasis, publicationFields, reportSources, sensitivityPoints, stripMdHeadingPrefix } from '../src/screens/v2/publication.js';
 import { localizeCase } from '../src/screens/v2/v2_data.js';
+
+test('metric basis distinguishes observations, assumptions and unverified metrics', () => {
+  const metric = { status: 'scenario' };
+  assert.equal(metricBasis(metric, 'zh'), '情景假设');
+  assert.equal(metricBasis({ ...metric, basis: 'sample' }, 'zh'), '历史样本');
+  assert.equal(metricBasis({ ...metric, basis: 'benchmark' }, 'en'), 'Public benchmarks');
+  assert.equal(metricBasis({ ...metric, basis: 'history' }, 'zh'), '历史序列');
+  assert.equal(metricBasis({ status: 'insufficient', basis: 'history' }, 'zh'), '');
+});
 
 test('preview never borrows roles from example or previous run', () => {
   const active = { insts: [{ name: 'Example' }], cohorts: [{ w: '64%' }] };
