@@ -3,7 +3,7 @@ Run one personal-decision case end to end WITHOUT Flask, Postgres or Docker.
 
 It calls the same pipeline functions the workflow handlers call
 (app/services/personal/*), against the real DeepSeek endpoint from .env
-(and web search: DeepSeek Search API, Exa, Tavily), and writes every artifact into an
+(including DeepSeek Search), and writes every artifact into an
 output folder:
 
     00_personal_profile.json   extracted profile (what the user stated / missing)
@@ -36,7 +36,10 @@ import requests
 
 ROOT = Path(__file__).resolve().parents[2]          # repo root
 PERSONAL = ROOT / "backend" / "app" / "services" / "personal"
+sys.path.insert(0, str(PERSONAL.parent))
 sys.path.insert(0, str(PERSONAL))
+
+import web_search  # noqa: E402
 
 import pipeline  # noqa: E402
 import self_world  # noqa: E402
@@ -116,49 +119,11 @@ def make_complete_fn(max_tokens: int, temperature: float):
 
 
 def make_search_fn():
-    """DeepSeek Search API, then Exa, then Tavily (same order as app/services/web_search)."""
-    ds = os.environ.get("DEEPSEEK_SEARCH_API_KEY") or (
-        os.environ.get("LLM_API_KEY") if "deepseek" in (os.environ.get("LLM_BASE_URL") or "https://api.deepseek.com") else "") or ""
-    exa = os.environ.get("EXA_API_KEY") or ""
-    tav = os.environ.get("TAVILY_API_KEY") or ""
-    if not ds and not exa and not tav:
+    if not web_search.is_configured():
         return None
 
     def search(q: str):
-        errs = []
-        if ds:
-            try:
-                r = _post("https://api.deepseek.com/v1/tools/search", timeout=30,
-                          headers={"Authorization": f"Bearer {ds}"}, json={"query": q[:128], "count": 5})
-                r.raise_for_status()
-                return {"results": [{"title": x.get("title") or "", "url": x.get("url") or "",
-                                     "content": x.get("summary") or x.get("snippet") or "",
-                                     "published_date": x.get("date")}
-                                    for x in r.json().get("results") or []],
-                        "provider": "deepseek"}
-            except Exception as e:  # noqa: BLE001
-                errs.append(f"deepseek: {e}")
-        if exa:
-            try:
-                r = _post("https://api.exa.ai/search", timeout=30, headers={"x-api-key": exa},
-                          json={"query": q, "numResults": 4, "type": "auto",
-                                "contents": {"text": {"maxCharacters": 1500}}})
-                r.raise_for_status()
-                return {"results": [{"title": x.get("title") or "", "url": x.get("url") or "",
-                                     "content": x.get("text") or ""} for x in r.json().get("results") or []],
-                        "provider": "exa"}
-            except Exception as e:  # noqa: BLE001
-                errs.append(f"exa: {e}")
-        if tav:
-            try:
-                r = _post("https://api.tavily.com/search", timeout=30,
-                          json={"api_key": tav, "query": q, "max_results": 4,
-                                "search_depth": "basic", "include_answer": True})
-                r.raise_for_status()
-                return {**r.json(), "provider": "tavily"}
-            except Exception as e:  # noqa: BLE001
-                errs.append(f"tavily: {e}")
-        return {"results": [], "error": "; ".join(errs)}
+        return web_search.search(q, timeout=30, stage="personal")
 
     return search
 

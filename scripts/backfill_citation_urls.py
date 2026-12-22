@@ -8,7 +8,7 @@ runs whose prompt only produced domain-level citations — "(oecd.org)",
 the publisher's home page, which reads as weak sourcing.
 
 This script walks a report file, finds every parenthetical citation that is
-JUST a bare domain (no path), searches Tavily for the most likely source
+JUST a bare domain (no path), searches DeepSeek for the most likely source
 article using the surrounding sentence as the query, and rewrites the bare
 domain into a full deep link:
 
@@ -21,20 +21,20 @@ formatting untouched).
 
 Usage:
     # one report
-    TAVILY_API_KEY=xxx python scripts/backfill_citation_urls.py \
+    python scripts/backfill_citation_urls.py \
         src/data/reports/ai-whitecollar.js
 
     # dry run (show what WOULD change, hit the API, but don't write)
-    TAVILY_API_KEY=xxx python scripts/backfill_citation_urls.py \
+    python scripts/backfill_citation_urls.py \
         --dry-run src/data/reports/ai-whitecollar.js
 
     # all reports
-    TAVILY_API_KEY=xxx python scripts/backfill_citation_urls.py \
+    python scripts/backfill_citation_urls.py \
         src/data/reports/*.js
 
 Notes:
-  - Requires TAVILY_API_KEY (same key the backend uses). Without it the
-    script exits early rather than silently doing nothing.
+  - Configure DEEPSEEK_SEARCH_API_KEY or the official DeepSeek LLM endpoint
+    and its key in the environment. Disabled search exits early.
   - Idempotent-ish: citations that already carry a path are skipped, so
     re-running only touches domains that are still bare.
   - Conservative: if search returns no result on the same domain, the bare
@@ -44,11 +44,11 @@ from __future__ import annotations
 
 import argparse
 import html
-import os
 import re
 import sys
 import time
 from pathlib import Path
+from urllib.parse import urlsplit
 
 # Windows consoles default to GBK; force UTF-8 so the ✓ / → glyphs and any
 # non-ASCII source titles print without a UnicodeEncodeError.
@@ -58,50 +58,8 @@ try:
 except Exception:
     pass
 
-import requests
-
-TAVILY_ENDPOINT = "https://api.tavily.com/search"
-
-
-def _api_key() -> str | None:
-    key = os.environ.get("TAVILY_API_KEY", "").strip()
-    return key or None
-
-
-def _tavily_search(query: str, *, include_domains: list[str] | None = None,
-                   max_results: int = 5, timeout: float = 15.0) -> dict:
-    """Minimal self-contained Tavily call (mirrors backend web_search.search
-    but without the backend package's heavy imports)."""
-    key = _api_key()
-    if not key:
-        return {"results": [], "error": "no key"}
-    payload = {
-        "api_key": key,
-        "query": query,
-        "search_depth": "basic",
-        "max_results": max_results,
-        "include_answer": False,
-        "include_raw_content": False,
-        "include_images": False,
-    }
-    if include_domains:
-        payload["include_domains"] = include_domains
-    try:
-        r = requests.post(TAVILY_ENDPOINT, json=payload, timeout=timeout)
-    except Exception as e:
-        return {"results": [], "error": str(e)}
-    if r.status_code >= 400:
-        return {"results": [], "error": f"{r.status_code} {r.text[:160]}"}
-    try:
-        body = r.json()
-    except Exception:
-        return {"results": [], "error": "parse"}
-    results = []
-    for item in (body.get("results") or [])[:max_results]:
-        if isinstance(item, dict):
-            results.append({"title": item.get("title", ""),
-                            "url": (item.get("url") or "").strip()})
-    return {"results": results, "error": None}
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend" / "app" / "services"))
+import web_search  # noqa: E402
 
 
 # A parenthetical citation whose LAST domain token has NO path after it.
@@ -144,10 +102,7 @@ percent percentage points point year years quarter mid early late up down out
 
 
 def _build_query(domain: str, inner: str, context: str) -> str:
-    """A short, human-shaped search query. Tavily matches long verbatim report
-    sentences poorly, but hits reliably on "publisher-name + a few topic
-    keywords". So: take any real name from the citation's inner text (before
-    the domain) plus the highest-signal keywords from the surrounding sentence.
+    """Combine the publisher with a few keywords from the surrounding sentence.
     """
     # Source name from the citation, e.g. "McKinsey" from "McKinsey, mckinsey.com".
     name = re.split(r"[,(]", inner)[0].strip()
@@ -194,10 +149,8 @@ _JUNK_URL_BITS = ("sitemap", "/search", "/results", ".xml", "?sa=", "/tag/",
 def _is_deep_article(url: str, domain: str) -> bool:
     """True only if the url is on `domain` AND points at a real article, not a
     section landing / home page / sitemap / search page."""
-    if "//" not in url:
-        return False
-    host = url.split("/")[2]
-    if domain not in host:
+    host = urlsplit(url).hostname or ""
+    if host != domain and not host.endswith("." + domain):
         return False
     low = url.lower()
     if any(bit in low for bit in _JUNK_URL_BITS):
@@ -216,17 +169,13 @@ def _is_deep_article(url: str, domain: str) -> bool:
 
 
 def _best_url_for(domain: str, inner: str, context: str) -> str | None:
-    """Search Tavily restricted to `domain`, return the top result's URL that
+    """Search DeepSeek restricted to `domain`, return the top result's URL that
     is a real deep-link article (not a home / section page)."""
     if domain.lower() in _SKIP_DOMAINS:
         print(f"      (skipping low-value domain {domain})")
         return None
     query = _build_query(domain, inner, context)
-    try:
-        res = _tavily_search(query, include_domains=[domain], max_results=5)
-    except Exception as e:
-        print(f"    ! search error for {domain}: {e}")
-        return None
+    res = web_search.search(query, include_domains=[domain], max_results=5, stage="citation")
     if res.get("error"):
         print(f"    ! search error for {domain}: {res['error']}")
         return None
@@ -261,7 +210,7 @@ def backfill_file(path: Path, *, dry_run: bool) -> tuple[int, int]:
             continue  # identical citation string handled by replace-all
         seen_old.add(full)
         context = _context_for(text, m.start(), m.end())
-        print(f"    - {inner!r} -> searching {domain} ...")
+        print(f"    - searching {domain} ...")
         url = _best_url_for(domain, inner, context)
         time.sleep(0.4)  # be gentle on the API
         if not url:
@@ -270,7 +219,7 @@ def backfill_file(path: Path, *, dry_run: bool) -> tuple[int, int]:
         # Build the new citation: keep the original inner text, append the URL.
         new_full = f"({inner} — {url})"
         replacements.append((full, new_full))
-        print(f"      OK -> {url}")
+        print(f"      OK -> {domain}")
 
     if not replacements:
         print(f"  {path.name}: nothing to fill")
@@ -295,9 +244,8 @@ def main() -> int:
                     help="search + report, but don't write files")
     args = ap.parse_args()
 
-    if not _api_key():
-        print("ERROR: TAVILY_API_KEY is not set — nothing to search with.")
-        print("Set it in your environment (same key the backend uses) and retry.")
+    if not web_search.is_configured():
+        print("ERROR: DeepSeek search is disabled or has no key. Check DEEPSEEK_SEARCH_API_KEY and no-leak mode.")
         return 2
 
     total_found = total_filled = 0

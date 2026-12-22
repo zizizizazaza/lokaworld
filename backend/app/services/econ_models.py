@@ -7,14 +7,10 @@ Implements three real numerical solvers using ONLY the Python standard library
    Gaussian elimination + partial pivoting solving (I - A) x = dy.
 2. Computable General Equilibrium (CGE): Damped Walrasian supply-demand
    tâtonnement equilibrium solver with cross-sector labor/capacity spillovers.
-3. Monte Carlo (MC): 1,000 deterministic-seeded stochastic trials with Gaussian
-   + fat-tail shocks, yielding P10/P50/P90, breach probability, and exact
-   per-plan win rates when comparing multiple plans/options.
+3. Paired Monte Carlo trials on supplied option inputs.
 
-Plus:
-- Real 5-point sensitivity grid (buffer intensity 0 / 25 / 50 / 75 / 100%)
-  re-running the active numerical solver(s) at every point.
-- Logistic S-curve round-by-round trajectory anchored to the solver equilibrium.
+If the requested measure is not identifiable, try a transparent stress test
+before falling back to qualitative analysis.
 """
 
 from __future__ import annotations
@@ -22,7 +18,9 @@ from __future__ import annotations
 import math
 import random
 import statistics
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional
+
+from .v2_metrics import metric_for, number, options, plan_id
 
 
 # ---------------------------------------------------------------------------
@@ -79,123 +77,33 @@ def _clamp(v: float, lo: float, hi: float) -> float:
     return max(lo, min(hi, v))
 
 
-def _normalize_shock_fraction(raw_mag: Any, unit: str) -> float:
-    """Normalize shock_magnitude into a bounded fractional shock in [-0.85, +0.85]."""
-    mag = _safe_float(raw_mag, -0.25)
-    u = (unit or "%").strip().lower()
-    if u in ("%", "pct", "percent") and abs(mag) > 1.5:
-        mag = mag / 100.0
-    elif u in ("pt", "pts") and abs(mag) > 1.5:
-        mag = mag / 100.0
-    elif u in ("$", "usd") and abs(mag) > 2.0:
-        # Dollar-scale shocks represent relative pressure when running IO/CGE;
-        # keep sign and map smoothly into [-0.60, +0.60]
-        sign = -1.0 if mag < 0 else 1.0
-        mag = sign * _clamp(math.log10(abs(mag) + 1.0) * 0.08, 0.10, 0.55)
-    elif u in ("x", "×") and mag > 0:
-        mag = _clamp((mag - 1.0) * 0.35, -0.60, 0.65)
-    if abs(mag) < 0.03:
-        mag = -0.18 if mag <= 0 else 0.18
-    return _clamp(mag, -0.85, 0.85)
-
-
-def _extract_sectors(world_spec: Dict[str, Any]) -> List[Dict[str, Any]]:
-    """Build a normalized list of N >= 3 quantitative sectors from world_spec."""
-    raw = world_spec.get("sectors")
-    if not isinstance(raw, list) or len(raw) < 2:
-        raw = []
-        for idx, c in enumerate(world_spec.get("cohorts") or []):
-            if not isinstance(c, dict):
-                continue
-            raw.append({
-                "name": str(c.get("name") or f"Cohort {idx + 1}"),
-                "weight": _safe_float(c.get("weight"), 0.30),
-                "exposure": _safe_float(c.get("exposure"), -0.85 if idx == 0 else (-0.65 if idx == 1 else 0.35)),
-                "elasticity": _safe_float(c.get("elasticity"), 1.15 - idx * 0.15),
-                "adaptation_speed": 1.0 - _clamp(_safe_float(c.get("switching_friction"), 0.35 + idx * 0.12), 0.05, 0.92),
-                "kind": "cohort",
-            })
-        for idx, ins in enumerate(world_spec.get("insts") or []):
-            if not isinstance(ins, dict):
-                continue
-            raw.append({
-                "name": str(ins.get("name") or f"Institution {idx + 1}"),
-                "weight": _safe_float(ins.get("weight"), 0.25),
-                "exposure": _safe_float(ins.get("exposure"), 0.55 if idx == 0 else -0.30),
-                "elasticity": _safe_float(ins.get("elasticity"), 0.75 + idx * 0.10),
-                "adaptation_speed": _clamp(_safe_float(ins.get("adaptation_speed"), 0.45), 0.10, 0.90),
-                "kind": "institution",
-            })
-
-    if len(raw) < 3:
-        defaults = [
-            {"name": "Primary Affected Cohort", "weight": 0.38, "exposure": -0.95, "elasticity": 1.25, "adaptation_speed": 0.72, "kind": "cohort"},
-            {"name": "Adjacent Spillover Pool", "weight": 0.34, "exposure": -0.78, "elasticity": 1.40, "adaptation_speed": 0.65, "kind": "cohort"},
-            {"name": "Incumbent Operators", "weight": 0.28, "exposure": 0.62, "elasticity": 0.75, "adaptation_speed": 0.48, "kind": "institution"},
-        ]
-        existing_names = {str(s.get("name") or "").lower() for s in raw if isinstance(s, dict)}
-        for d in defaults:
-            if len(raw) >= 3:
-                break
-            if d["name"].lower() not in existing_names:
-                raw.append(d)
-
-    # Cap at 6 sectors for clean matrices and readable outputs
-    raw = raw[:6]
-    sectors: List[Dict[str, Any]] = []
-    total_w = 0.0
-    for idx, item in enumerate(raw):
-        if not isinstance(item, dict):
-            continue
-        w = max(0.05, _safe_float(item.get("weight"), 1.0 / len(raw)))
-        exp = _clamp(_safe_float(item.get("exposure"), -0.75 if idx < 2 else 0.45), -1.5, 1.5)
-        if abs(exp) < 0.08:
-            exp = -0.35 if idx % 2 == 0 else 0.25
-        elas = _clamp(_safe_float(item.get("elasticity"), 1.0), 0.25, 2.50)
-        if "adaptation_speed" in item and item["adaptation_speed"] is not None:
-            adapt = _clamp(_safe_float(item["adaptation_speed"], 0.5), 0.08, 0.95)
-        elif "switching_friction" in item and item["switching_friction"] is not None:
-            adapt = _clamp(1.0 - _safe_float(item["switching_friction"], 0.4), 0.08, 0.95)
-        else:
-            adapt = _clamp(0.55 - idx * 0.06, 0.15, 0.85)
-        sectors.append({
-            "name": str(item.get("name") or f"Sector {idx + 1}")[:48],
-            "weight": w,
-            "exposure": exp,
-            "elasticity": elas,
-            "adaptation_speed": adapt,
-            "switching_friction": round(1.0 - adapt, 4),
-            "kind": str(item.get("kind") or ("cohort" if idx < 3 else "institution")),
-        })
-        total_w += w
-
-    for s in sectors:
-        s["weight"] = round(s["weight"] / max(total_w, 1e-9), 4)
-    return sectors
-
-
-def _extract_plans(world_spec: Dict[str, Any]) -> List[Dict[str, Any]]:
-    raw_plans = world_spec.get("plans")
-    if not isinstance(raw_plans, list) or len(raw_plans) < 2:
+def _extract_sectors(spec):
+    """Require explicit transmission assumptions; never generate missing sectors."""
+    raw = spec.get("sectors")
+    if raw is None and "requested_metric" not in spec:
+        raw = spec.get("cohorts")
+    if not isinstance(raw, list) or not 2 <= len(raw) <= 24:
         return []
-    out: List[Dict[str, Any]] = []
-    for idx, p in enumerate(raw_plans[:6]):
-        if not isinstance(p, dict):
-            continue
-        label = str(p.get("label") or p.get("name") or f"Plan {chr(65 + idx)}").strip()[:64]
-        base_ret = _safe_float(p.get("base_return"), 100.0 - idx * 8.0)
-        cost = max(0.0, _safe_float(p.get("cost"), 35.0 + idx * 5.0))
-        risk = _clamp(_safe_float(p.get("risk"), 0.28 + idx * 0.05), 0.05, 0.90)
-        conv = _clamp(_safe_float(p.get("conversion"), 0.62 - idx * 0.04), 0.05, 0.98)
-        out.append({
-            "id": str(p.get("id") or f"plan_{chr(97 + idx)}"),
-            "label": label,
-            "base_return": base_ret,
-            "cost": cost,
-            "risk": risk,
-            "conversion": conv,
-        })
-    return out if len(out) >= 2 else []
+    sectors = []
+    for row in raw:
+        if not isinstance(row, dict) or not row.get("name"):
+            return []
+        w, exp, elas, speed = (number(row.get(k)) for k in ("weight", "exposure", "elasticity", "adaptation_speed"))
+        if None in (w, exp, elas, speed) or w <= 0 or abs(exp) > 1.5 or elas <= 0 or not 0 <= speed <= 1:
+            return []
+        sectors.append(dict(name=str(row["name"]), weight=w, exposure=exp, elasticity=elas,
+                            adaptation_speed=speed, switching_friction=1 - speed, kind="cohort"))
+    if len({s["name"] for s in sectors}) != len(sectors):
+        return []
+    total = sum(s["weight"] for s in sectors)
+    for sector in sectors:
+        sector["weight"] /= total
+    return sorted(sectors, key=lambda s: s["name"])
+
+
+def _extract_plans(spec):
+    raw = spec.get("plans")
+    return options(raw) if isinstance(raw, list) and len(raw) <= 12 else []
 
 
 # ---------------------------------------------------------------------------
@@ -524,20 +432,13 @@ def solve_cge(
 
 
 # ---------------------------------------------------------------------------
-# 3. Monte Carlo Solver — 1,000 Seeded Stochastic Trials (+ Multi-Plan Win Rate)
+# 3. Paired scenario sampling
 # ---------------------------------------------------------------------------
 
-def _percentile(sorted_vals: List[float], p: float) -> float:
-    if not sorted_vals:
-        return 0.0
-    if len(sorted_vals) == 1:
-        return sorted_vals[0]
-    k = (len(sorted_vals) - 1) * _clamp(p, 0.0, 1.0)
-    f = math.floor(k)
-    c = math.ceil(k)
-    if f == c:
-        return sorted_vals[int(k)]
-    return sorted_vals[f] + (k - f) * (sorted_vals[c] - sorted_vals[f])
+def _percentile(values, q):
+    position = (len(values) - 1) * q
+    lo, hi = math.floor(position), math.ceil(position)
+    return values[lo] + (values[hi] - values[lo]) * (position - lo)
 
 
 def solve_monte_carlo(
@@ -549,399 +450,267 @@ def solve_monte_carlo(
     seed: int = 42,
     spillover_scale: float = 1.0,
 ) -> Dict[str, Any]:
-    """Run 1,000 deterministic stochastic trials with Gaussian + fat-tail risk."""
-    rng = random.Random(seed)
-    avg_friction = sum(s["switching_friction"] * s["weight"] for s in sectors) if sectors else 0.4
-    avg_elas = sum(s["elasticity"] * s["weight"] for s in sectors) if sectors else 1.0
+    """Paired draws, using the same demand shock across options and seeds per option.
 
-    # Breach threshold: either crossing 1.15x base adverse shock or negative 20%
-    if base_headline_pct < 0:
-        breach_threshold = min(-12.0, base_headline_pct * 1.12)
-    else:
-        breach_threshold = max(12.0, base_headline_pct * 1.12)
-
-    outcomes: List[float] = []
-    breaches = 0
-    sign = -1.0 if base_headline_pct < 0 else 1.0
-    base_abs = max(4.0, abs(base_headline_pct))
-
-    for _ in range(trials):
-        shock_mult = max(0.25, rng.gauss(1.0, 0.17))
-        elas_mult = max(0.40, rng.gauss(1.0, 0.14))
-        friction_draw = _clamp(avg_friction + rng.gauss(0.0, 0.12), 0.05, 0.95)
-        spill_factor = (1.0 - 0.35 * (friction_draw - avg_friction)) * (0.6 + 0.4 * spillover_scale)
-
-        # 8% fat-tail macro event
-        tail = 0.0
-        u = rng.random()
-        if u < 0.055:
-            # Adverse fat-tail amplification
-            tail = rng.uniform(0.22, 0.52)
-        elif u < 0.085:
-            # Benign cushioning surprise
-            tail = -rng.uniform(0.15, 0.35)
-
-        val = sign * base_abs * shock_mult * (0.72 + 0.28 * elas_mult) * spill_factor * (1.0 + tail)
-        val = _clamp(val, -92.0, 180.0)
-        outcomes.append(val)
-
-        if (base_headline_pct < 0 and val <= breach_threshold) or (
-            base_headline_pct >= 0 and val >= breach_threshold
-        ):
-            breaches += 1
-
-    outcomes.sort()
-    p10 = round(_percentile(outcomes, 0.10), 2)
-    p50 = round(_percentile(outcomes, 0.50), 2)
-    p90 = round(_percentile(outcomes, 0.90), 2)
-    mean_v = round(statistics.fmean(outcomes), 2)
-    std_v = round(statistics.pstdev(outcomes), 2)
-    breach_prob = round(breaches / max(trials, 1), 4)
-
-    # Multi-plan stochastic comparison (org Plan A/B/C/D or personal option comparison)
-    plan_results: List[Dict[str, Any]] = []
-    if len(plans) >= 2:
-        k_plans = len(plans)
-        per_plan_vals: List[List[float]] = [[] for _ in range(k_plans)]
-        wins = [0] * k_plans
-        losses = [0] * k_plans
-
-        for _ in range(trials):
-            # Shared macro demand factor across plans in the same trial
-            macro_factor = max(0.35, rng.gauss(1.0, 0.16))
-            if rng.random() < 0.06:
-                macro_factor *= rng.uniform(0.62, 0.84)
-
-            trial_nets: List[float] = []
-            for p_idx, pl in enumerate(plans):
-                conv_draw = _clamp(rng.gauss(pl["conversion"], pl["risk"] * 0.22), 0.02, 0.99)
-                idio = max(0.20, rng.gauss(1.0, pl["risk"] * 0.55))
-                cost_mult = max(0.75, rng.gauss(1.0, pl["risk"] * 0.25))
-                gross = pl["base_return"] * (conv_draw / max(pl["conversion"], 0.05)) * macro_factor * idio
-                net = gross - pl["cost"] * cost_mult
-                per_plan_vals[p_idx].append(net)
-                trial_nets.append(net)
-                if net < 0:
-                    losses[p_idx] += 1
-
-            best_idx = max(range(k_plans), key=lambda idx: trial_nets[idx])
-            wins[best_idx] += 1
-
-        for p_idx, pl in enumerate(plans):
-            arr = sorted(per_plan_vals[p_idx])
-            wr = round(wins[p_idx] / max(trials, 1) * 100.0, 1)
-            plan_results.append({
-                "id": pl["id"],
-                "label": pl["label"],
-                "win_rate": wr,
-                "median_outcome": round(_percentile(arr, 0.50), 2),
-                "p10": round(_percentile(arr, 0.10), 2),
-                "p90": round(_percentile(arr, 0.90), 2),
-                "mean_outcome": round(statistics.fmean(arr), 2),
-                "loss_prob": round(losses[p_idx] / max(trials, 1), 4),
-            })
-
-        plan_results.sort(key=lambda r: (-r["win_rate"], -r["median_outcome"]))
-
-    return {
-        "model": "mc",
-        "trials": trials,
-        "seed": seed,
-        "p10": p10,
-        "p50": p50,
-        "p90": p90,
-        "mean": mean_v,
-        "std": std_v,
-        "breach_threshold": round(breach_threshold, 2),
-        "breach_prob": breach_prob,
-        "breach_prob_pct": round(breach_prob * 100.0, 1),
-        "plan_comparison": plan_results,
-        "winning_plan": plan_results[0] if plan_results else None,
-        "runner_up": plan_results[1] if len(plan_results) >= 2 else None,
-    }
-
-
-# ---------------------------------------------------------------------------
-# 4. Real 5-Point Sensitivity Grid & Round-by-Round Trajectory
-# ---------------------------------------------------------------------------
-
-def _combined_headline(
-    io_res: Optional[Dict[str, Any]],
-    cge_res: Optional[Dict[str, Any]],
-    mc_res: Optional[Dict[str, Any]],
-    shock_fraction: float,
-) -> float:
-    """Blend active numerical solver equilibria into a single consistent headline (%)."""
-    vals: List[Tuple[float, float]] = []
-    if io_res is not None:
-        vals.append((float(io_res["headline_pct"]), 0.45))
-    if cge_res is not None:
-        vals.append((float(cge_res["headline_price_shift_pct"]), 0.35))
-    if mc_res is not None:
-        vals.append((float(mc_res["p50"]), 0.20))
-    if not vals:
-        return round(shock_fraction * 100.0, 2)
-    w_sum = sum(w for _, w in vals)
-    return round(sum(v * w for v, w in vals) / max(w_sum, 1e-9), 2)
-
-
-def _compute_sensitivity_grid(
-    sectors: List[Dict[str, Any]],
-    shock_fraction: float,
-    shock_unit: str,
-    active_models: List[str],
-    rounds: int,
-    base_headline: float,
-    plans: List[Dict[str, Any]],
-    seed: int,
-) -> List[Dict[str, Any]]:
-    """Re-run the active quantitative solver(s) at 5 buffer/intervention levels:
-    0%, 25%, 50%, 75%, 100%.
+    base_return is expected gross cash received at the given conversion rate, cost
+    is total paid, both over the same horizon. Risk is a user-specified relative
+    dispersion. A zero risk means no randomness. Ties share first place.
     """
-    grid: List[Dict[str, Any]] = []
-    base_abs = max(1.0, abs(base_headline))
+    plans = sorted(plans, key=lambda p: str(p.get("id") or plan_id(p["label"])))
+    shared = random.Random(seed)
+    market = [shared.gauss(0, 1) for _ in range(trials)]
+    paths = []
+    for plan in plans:
+        rng = random.Random(f"{seed}:{plan.get('id') or plan_id(plan['label'])}")
+        risk = plan["risk"]
+        conversion = plan["conversion"]
+        nets = []
+        for shared_draw in market:
+            # Unit normal demand innovation with shared and idiosyncratic components.
+            draw = (shared_draw + rng.gauss(0, 1)) / math.sqrt(2)
+            rate = _clamp(conversion * (1 + risk * draw), 0, 1)
+            receipts = plan["base_return"] * (rate / conversion)
+            paid = plan["cost"] * max(0, 1 + risk * rng.gauss(0, 1))
+            nets.append(round(receipts - paid, 2))
+        paths.append(nets)
 
-    for u in (0, 25, 50, 75, 100):
-        frac = u / 100.0
-        # Buffer attenuates unbuffered spillover & exogenous shock with diminishing returns
-        spill_scale = max(0.22, 1.0 - 0.66 * (frac ** 0.85))
-        shock_atten = max(0.32, 1.0 - 0.56 * (frac ** 0.82))
-        # Fiscal / efficiency trade-off cost rises convexly with intervention intensity
-        tradeoff_cost_pct = round((0.06 * frac + 0.14 * (frac ** 2)) * 100.0, 1)
+    wins = [0.0] * len(plans)
+    for values in zip(*paths):
+        top = max(values)
+        tied = values.count(top)
+        for i, val in enumerate(values):
+            if val == top:
+                wins[i] += 1 / tied
 
-        io_u = solve_input_output(
-            sectors, shock_fraction,
-            spillover_scale=spill_scale, shock_attenuation=shock_atten,
-        ) if "io" in active_models else None
-
-        cge_u = solve_cge(
-            sectors, shock_fraction,
-            spillover_scale=spill_scale, shock_attenuation=shock_atten,
-        ) if "cge" in active_models else None
-
-        pre_mc = _combined_headline(io_u, cge_u, None, shock_fraction * shock_atten)
-        mc_u = solve_monte_carlo(
-            sectors, pre_mc, plans,
-            trials=250, seed=seed + u, spillover_scale=spill_scale,
-        ) if "mc" in active_models else None
-
-        if u == 0:
-            headline_u = base_headline
-        else:
-            headline_u = _combined_headline(io_u, cge_u, mc_u, shock_fraction * shock_atten)
-            # Ensure monotonic softening of adverse shock (or enhancement for positive plans)
-            if base_headline < 0 and headline_u < base_headline:
-                headline_u = round(base_headline * shock_atten, 2)
-
-        # For multi-plan win-rate mode, show buffered winning probability uplift
-        if plans and mc_u and mc_u.get("winning_plan"):
-            # Slight trade-off at high buffer intensity
-            wr_u = _clamp(mc_u["winning_plan"]["win_rate"] + 5.0 * frac - 3.5 * (frac ** 2), 25.0, 96.0)
-            disp_num = round(wr_u, 1)
-            formatted = f"{int(round(disp_num))}%"
-        else:
-            disp_num = round(headline_u, 1)
-            formatted = format_metric_value(disp_num, shock_unit if shock_unit == "%" else "%")
-
-        spill_red = round(max(0.0, (1.0 - abs(headline_u) / base_abs) * 100.0), 1)
-        if u == 0:
-            spill_red = 0.0
-
-        # Turning round shifts slightly later under stronger buffers
-        base_turn = max(2, min(rounds - 1, int(round(rounds * 0.50))))
-        turning_round = min(rounds, base_turn + (1 if u >= 50 else 0) + (1 if u >= 100 and rounds >= 6 else 0))
-
-        grid.append({
-            "pct": u,
-            "headline_num": disp_num,
-            "formatted_val": formatted,
-            "spillover_reduction_pct": spill_red,
-            "tradeoff_cost_pct": tradeoff_cost_pct,
-            "turning_round": turning_round,
+    rows = []
+    for plan, series, wins_count in zip(plans, paths, wins):
+        series.sort()
+        rows.append({
+            "id": plan.get("id") or plan_id(plan["label"]), "label": plan["label"],
+            "win_rate": wins_count * 100 / trials,
+            "rank_prob": wins_count / trials,
+            "loss_prob": sum(v < 0 for v in series) / trials,
+            "positive_prob": sum(v > 0 for v in series) / trials,
+            "median_outcome": round(_percentile(series, .5), 2),
+            "mean_outcome": round(statistics.fmean(series), 2),
+            "p10": round(_percentile(series, .10), 2), "p90": round(_percentile(series, .90), 2),
         })
-
-    return grid
-
-
-def _compute_round_trajectory(
-    final_headline: float,
-    shock_unit: str,
-    rounds: int,
-    *,
-    is_win_rate: bool = False,
-) -> List[Dict[str, Any]]:
-    """Logistic S-curve spillover propagation anchored exactly to final equilibrium."""
-    n_rounds = max(2, int(rounds or 6))
-    r0 = n_rounds * 0.48
-    k = 1.15 if n_rounds <= 6 else 0.78
-
-    def _sigmoid(x: float) -> float:
-        return 1.0 / (1.0 + math.exp(-k * (x - r0)))
-
-    s_start = _sigmoid(1.0)
-    s_end = _sigmoid(float(n_rounds))
-    span = max(s_end - s_start, 1e-6)
-
-    # Identify sharpest marginal slope round as the turning point
-    raw_fracs: List[float] = []
-    for r in range(1, n_rounds + 1):
-        # Normalized S-curve from ~0.08 at R1 to 1.00 at R{n_rounds}
-        norm = (_sigmoid(float(r)) - s_start) / span
-        frac = 0.08 + 0.92 * norm
-        if r == n_rounds:
-            frac = 1.0
-        raw_fracs.append(frac)
-
-    deltas = [raw_fracs[i] - (raw_fracs[i - 1] if i > 0 else 0.0) for i in range(n_rounds)]
-    # Turning point is the round with steepest marginal acceleration (excluding R1)
-    turning_idx = max(range(1, n_rounds), key=lambda i: deltas[i]) if n_rounds >= 3 else (n_rounds - 1)
-
-    traj: List[Dict[str, Any]] = []
-    for idx in range(n_rounds):
-        r = idx + 1
-        frac = raw_fracs[idx]
-        if is_win_rate:
-            # Starts near 50% prior and converges to final win rate
-            val = round(50.0 + (final_headline - 50.0) * frac, 1)
-            fmt = f"{int(round(val))}%"
-        else:
-            val = round(final_headline * frac, 1)
-            fmt = format_metric_value(val, shock_unit if shock_unit == "%" else "%")
-
-        pressure = int(round(_clamp(18.0 + 78.0 * frac, 10.0, 98.0)))
-        traj.append({
-            "round": r,
-            "label": f"R{r}",
-            "metric_num": val,
-            "formatted_val": fmt,
-            "pressure_index": pressure,
-            "turning_point": idx == turning_idx,
-        })
-    return traj
+    rows.sort(key=lambda p: (-p["win_rate"], p["id"]))
+    best = rows[0] if rows and (len(rows) == 1 or rows[0]["win_rate"] > rows[1]["win_rate"]) else None
+    return {"model": "mc", "trials": trials, "seed": seed, "plan_comparison": rows,
+            "winning_plan": best, "runner_up": rows[1] if best and len(rows) > 1 else None,
+            **{k: best[key] if best else None for k, key in (
+                ("p10", "p10"), ("p50", "median_outcome"), ("p90", "p90"), ("mean", "mean_outcome"))}}
 
 
-# ---------------------------------------------------------------------------
-# Public Entrypoint
-# ---------------------------------------------------------------------------
+def _display(value, metric):
+    unit = metric["unit"]
+    if metric["kind"] in ("probability", "rank_probability"):
+        return f"{value:.1f}".removesuffix(".0") + "%"
+    if metric["kind"] == "amount":
+        symbol = {"USD": "$", "CNY": "¥", "EUR": "€"}.get(unit, unit + " ")
+        return ("-" if value < 0 else "") + symbol + f"{abs(value):,.2f}".removesuffix(".00")
+    if metric["kind"] == "duration":
+        return f"{value:g} mo"
+    return f"{value:+.2f}".removesuffix(".00") + "%"
 
-def run_economic_models(
+
+def _empty(metric, rounds, seed):
+    metric.update(status="insufficient",
+                  reason_zh="缺少与目标匹配的基准数据或计算方法。请先明确可观察的结果和对照条件。",
+                  reason_en="No grounded baseline or calculation for this outcome. Define a measurable result and a comparison first.")
+    if metric["target"] in ("positive", "rank", "net"):
+        metric.update(reason_zh="需要各方案同期实收、实付和统一币种。估计概率还需给出转化率和波动假设。预算不等于成本。",
+                      reason_en="Provide receipts and spending in a common currency over the same period. For probabilities also specify conversion and volatility. A budget is not a cost.")
+    if metric["target"] == "survival":
+        metric.update(reason_zh="请先定义存活标准，提供各群体基期人数、期末仍达标人数及对照情景。不能从产出变化直接推出存活率。",
+                      reason_en="Define survival and supply starting and qualifying end counts by group and a control scenario. Output changes cannot establish survival.")
+    if metric["target"] == "probability_change":
+        metric.update(reason_zh="请提供相同口径的基准概率和对照情景概率，并明确比较百分点还是相对变化。",
+                      reason_en="Supply comparable baseline and alternative probabilities. Specify percentage points or relative change.")
+    return dict(metric=metric, seed=seed, rounds=rounds, models_used=[], io=None, cge=None, mc=None,
+                primary_metric_label=metric["label_zh"], headline_num=None, headline_formatted="",
+                bars_numeric=[], plan_comparison=[], sensitivity_grid=[], round_trajectory=[],
+                tone="muted", is_win_rate=False, sectors=[])
+
+
+def _present(res, rows, reason_zh, reason_en, status="scenario"):
+    """Rows contain comparable options only. Never pad charts with unrelated data."""
+    metric = res["metric"]
+    metric.update(status=status, reason_zh=reason_zh, reason_en=reason_en)
+    lower_wins = metric["kind"] == "duration"
+    rows.sort(key=lambda p: (p["raw_num"] if lower_wins else -p["raw_num"], p["id"]))
+    max_abs = max(abs(r["raw_num"]) for r in rows) or 1
+    prob = metric["kind"] in ("rank_probability", "probability")
+    for row in rows:
+        value = row["raw_num"]
+        row.update(val=_display(value, metric),
+                   pct=round(value if prob else abs(value) / max_abs * 100, 1),
+                   tone="neg" if value < 0 else "blue" if value == rows[0]["raw_num"] else "muted")
+    first = rows[0]
+    res.update(headline_num=first["raw_num"], headline_formatted=first["val"], tone=first["tone"],
+               bars_numeric=rows, is_win_rate=prob,
+               headline_ids=[r["id"] for r in rows if r["val"] == first["val"]])
+    if len(res["headline_ids"]) > 1:
+        metric["reason_zh"] += " 有并列结果，无唯一第一名。"
+        metric["reason_en"] += " Tied results, no unique leader."
+    # These are discussion rounds, not interpolated measurements.
+    res["round_trajectory"] = [
+        dict(round=i, label=f"R{i}", metric_num=None, formatted_val="", turning_point=False)
+        for i in range(1, res["rounds"] + 1)
+    ]
+    return res
+
+
+def _cash_schedule(res, plans):
+    metric = res["metric"]
+    h = metric["horizon"]
+    months = int(h[:-1]) * (12 if h.endswith("y") else 1) if h.endswith(("m", "y")) and h[:-1].isdigit() else 0
+    if h == "52w":
+        months = 12
+    if not months or not metric["currency"]:
+        return res
+    rows = []
+    for p in plans:
+        values = p.get("monthly_cashflows")
+        if not isinstance(values, list) or len(values) != months or any(number(x) is None for x in values):
+            return res
+        total, first = 0, None
+        for i, amount in enumerate(values, 1):
+            total += round(float(amount) * 100)
+            if total >= 0 and first is None:
+                first = i
+        if metric["target"] == "payback" and (first is None or float(values[0]) >= 0):
+            metric.update(reason_zh="无法统一比较回本时间，请核实初期支出以及期限内是否已回本。",
+                          reason_en="Check initial spending and whether each option recovered its cost within the horizon.")
+            return res
+        rows.append(dict(id=p["id"], label=p["label"], raw_num=first if metric["target"] == "payback" else total / 100))
+    res.update(models_used=["cashflow"])
+    return _present(res, rows, "按所给月度净现金流逐月累加，回本月指累计额首次不小于零的月份。",
+                    "Supplied monthly net flows are accumulated. Payback is the first nonnegative cumulative balance.", "computed")
+
+
+def _compare(res, plans):
+    metric = res["metric"]
+    target = metric["target"]
+    if not plans or (target == "rank" and len(plans) < 2):
+        return res
+    if any(p.get("currency") and str(p["currency"]).upper() != metric["currency"] for p in plans):
+        return res
+    if target in ("net", "payback") and any("monthly_cashflows" in p for p in plans):
+        return _cash_schedule(res, plans)
+    if target not in ("positive", "rank", "net"):
+        return res
+    for p in plans:
+        for key in ("base_return", "cost"):
+            p[key] = number(p.get(key))
+            if p[key] is None or p[key] < 0:
+                return res
+    if target == "net":
+        if not metric["currency"]:
+            return res
+        res.update(models_used=["cashflow"], plan_comparison=plans)
+        rows = [dict(id=p["id"], label=p["label"], raw_num=round(p["base_return"] - p["cost"], 2)) for p in plans]
+        return _present(res, rows, "同一期间实收减实付，未计入个人工时的机会成本。",
+                        "Receipts less spending for the same period, excluding the opportunity cost of unpaid work.", "computed")
+
+    for p in plans:
+        p["risk"] = number(p.get("risk"))
+        p["conversion"] = number(p.get("conversion"))
+        if p["risk"] is None or not 0 <= p["risk"] <= 1 or not p["conversion"] or not 0 < p["conversion"] <= 1:
+            return res
+
+    key = "positive_prob" if target == "positive" else "rank_prob"
+    mc = solve_monte_carlo([], 0, plans, seed=res["seed"])
+    res.update(models_used=["mc"], mc=mc, plan_comparison=mc["plan_comparison"])
+    rows = [dict(id=p["id"], label=p["label"], raw_num=round(100 * p[key], 1)) for p in mc["plan_comparison"]]
+    zh, en = (("统计实收严格大于实付的路径比例，打平不计成功。", "Only receipts strictly above spending count as success.")
+              if target == "positive" else
+              ("比较同一路径净收益，并列均分第一名。全亏也可排第一。", "Compare paired net returns and split ties equally. Even a loss may rank first."))
+    _present(res, rows, zh + "依据所给参数模拟 1,000 次，转化率含共同需求波动，支出独立波动。属于条件情景。",
+             en + " 1,000 conditional trials use shared demand variation in conversion and independent spending shocks.")
+    # Same draws and fixed headline option as baseline. Test increases in total cost only.
+    leader = rows[0]
+    if len(res["headline_ids"]) == 1 and next(p["cost"] for p in plans if p["id"] == leader["id"]) > 0:
+        res.update(axis_label_zh=f"{leader['label']} 总支出增幅", axis_label_en=f"{leader['label']} spending increase")
+        for pct in (0, 25, 50, 75, 100):
+            value = leader["raw_num"]
+            comparison = {r["id"]: r["raw_num"] for r in rows}
+            if pct:
+                amended = [dict(p, cost=p["cost"] * (1 + pct / 100)) if p["id"] == leader["id"] else p for p in plans]
+                rerun = solve_monte_carlo([], 0, amended, seed=res["seed"])
+                comparison = {p["id"]: round(p[key] * 100, 1) for p in rerun["plan_comparison"]}
+                value = comparison[leader["id"]]
+            # Compare within the same rerun. Ranking probabilities of the
+            # unaffected plans can also move when the leader's costs rise.
+            best = max(comparison.values())
+            ahead = [r for r in rows if comparison[r["id"]] == best and best > value]
+            zh_note = f"{leader['label']} 支出增加 {pct}%，其他假设不变。" if pct else "基准情景，所有方案维持原假设。"
+            en_note = f"Spending on {leader['label']} rises by {pct}% with all other inputs held fixed." if pct else "Baseline with the original inputs."
+            if ahead:
+                names = ", ".join(r["label"] for r in ahead)
+                zh_note += f"此时 {names} 为 {_display(best, metric)}，高于 {leader['label']} 的 {_display(value, metric)}。"
+                en_note += f" The estimate for {names} is {_display(best, metric)}, above {_display(value, metric)} for {leader['label']}."
+            res["sensitivity_grid"].append(dict(
+                pct=pct, headline_num=value, formatted_val=_display(value, metric),
+                values_by_plan=comparison, overtaken=bool(ahead), note_zh=zh_note, note_en=en_note))
+    return res
+
+
+def _solve_requested_metric(
     world_spec: Dict[str, Any],
     models: Optional[List[str]] = None,
     rounds: int = 6,
     seed: int = 42,
 ) -> Dict[str, Any]:
-    """Run quantitative economic solvers (IO / CGE / MC + 5-point sensitivity +
-    round trajectory) from a structured world_spec.
-    """
-    spec = world_spec if isinstance(world_spec, dict) else {}
-    raw_models = [str(m).strip().lower() for m in (models or []) if str(m).strip()]
-    active_models = [m for m in raw_models if m in ("io", "cge", "mc")]
-    if not active_models:
-        active_models = ["io", "cge"]
-    # Preserve order while deduplicating
-    seen_m: set[str] = set()
-    active_models = [m for m in active_models if not (m in seen_m or seen_m.add(m))]
+    spec = world_spec or {}
+    metric = metric_for(spec)
+    res = _empty(metric, max(2, min(24, rounds)), seed)
+    raw_models = {str(m).lower() for m in (models or ["io", "cge"])}
+    if spec.get("plans"):
+        _compare(res, _extract_plans(spec))
+        # Legacy direct calls may request extra diagnostics alongside financial results.
+        if "requested_metric" in spec or not res["bars_numeric"]:
+            return res
+    elif metric["target"] not in ("price", "output"):
+        return res
 
-    shock_unit = str(spec.get("shock_unit") or "%").strip() or "%"
-    shock_fraction = _normalize_shock_fraction(spec.get("shock_magnitude", -0.25), shock_unit)
+    shock = number(spec.get("shock_magnitude"))
+    if shock is None or spec.get("shock_unit", "%") != "%" or abs(shock) > 100:
+        return res
+    if abs(shock) > 1:
+        shock /= 100
     sectors = _extract_sectors(spec)
-    plans = _extract_plans(spec)
-    n_rounds = max(2, min(24, int(rounds or 6)))
-
-    # If multi-plan comparison is active, always run Monte Carlo so win_rates are real
-    if plans and "mc" not in active_models:
-        active_models.append("mc")
-
-    io_res = solve_input_output(sectors, shock_fraction) if "io" in active_models else None
-    cge_res = solve_cge(sectors, shock_fraction) if "cge" in active_models else None
-
-    structural_headline = _combined_headline(io_res, cge_res, None, shock_fraction)
-    mc_res = (
-        solve_monte_carlo(sectors, structural_headline, plans, trials=1000, seed=seed)
-        if "mc" in active_models
-        else None
-    )
-
-    headline_pct = _combined_headline(io_res, cge_res, mc_res, shock_fraction)
-
-    # Multi-plan headline uses the winning plan's exact Monte Carlo win rate
-    is_win_rate = bool(plans and mc_res and mc_res.get("winning_plan"))
-    if is_win_rate:
-        win_plan = mc_res["winning_plan"]
-        headline_num = round(float(win_plan["win_rate"]), 1)
-        headline_formatted = f"{int(round(headline_num))}%"
-        tone = "blue"
+    if not sectors:
+        return res
+    io = solve_input_output(sectors, shock) if "io" in raw_models else None
+    cge = solve_cge(sectors, shock) if "cge" in raw_models else None
+    res.update(io=io, cge=cge, sectors=sectors, shock_magnitude_fraction=shock, shock_unit="%")
+    res["models_used"].extend(k for k in ("io", "cge") if res[k])
+    if spec.get("plans"):
+        return res
+    if metric["target"] == "price" and cge and cge["converged"]:
+        estimates = cge["price_changes_pct"]
+    elif metric["target"] == "output" and io:
+        estimates = io["total_effects"]
     else:
-        headline_num = round(headline_pct, 1)
-        headline_formatted = format_metric_value(headline_num, "%" if shock_unit == "%" else "%")
-        tone = "neg" if headline_num < 0 else "blue"
+        return res
+    rows = [dict(id=plan_id(k), label=k, raw_num=v) for k, v in estimates.items()]
+    # A single headline must correspond to the actual target, not the largest effect.
+    target = str(spec.get("target") or "")
+    if target:
+        rows = [r for r in rows if r["label"].casefold() == target.casefold()]
+        if not rows:
+            return res
+    result = _present(res, rows, "按给定基准和行业传导假设测算各组相对变化。",
+                      "Changes are relative to the supplied baseline under sector transmission assumptions.")
+    if len(rows) > 1:
+        result.update(headline_num=None, headline_formatted="", headline_ids=[])
+    return result
 
-    sensitivity_grid = _compute_sensitivity_grid(
-        sectors=sectors,
-        shock_fraction=shock_fraction,
-        shock_unit=shock_unit,
-        active_models=active_models,
-        rounds=n_rounds,
-        base_headline=headline_pct,
-        plans=plans,
-        seed=seed,
-    )
 
-    round_trajectory = _compute_round_trajectory(
-        final_headline=headline_num,
-        shock_unit=shock_unit,
-        rounds=n_rounds,
-        is_win_rate=is_win_rate,
-    )
-
-    # Assemble 4 grounded quantitative bars for downstream report synthesis
-    bars_numeric: List[Dict[str, Any]] = []
-    if is_win_rate and mc_res and mc_res.get("plan_comparison"):
-        for idx, pr in enumerate(mc_res["plan_comparison"][:4]):
-            wr = pr["win_rate"]
-            med = pr["median_outcome"]
-            bars_numeric.append({
-                "label": pr["label"],
-                "val": f"{int(round(wr))}%",
-                "median_outcome": med,
-                "pct": int(_clamp(round(wr), 18, 94)),
-                "tone": "blue" if idx == 0 else "muted",
-            })
-    else:
-        source_map = (
-            io_res["total_effects"]
-            if io_res is not None
-            else (cge_res["price_changes_pct"] if cge_res is not None else {})
-        )
-        ranked_sectors = sorted(source_map.items(), key=lambda kv: abs(kv[1]), reverse=True)
-        max_abs = max((abs(v) for _, v in ranked_sectors), default=30.0) or 30.0
-        for name, val in ranked_sectors[:4]:
-            t = "neg" if val < 0 else ("blue" if abs(val) >= max_abs * 0.45 else "muted")
-            bars_numeric.append({
-                "label": name,
-                "val": format_metric_value(val, "%"),
-                "raw_num": val,
-                "pct": int(_clamp(round(24.0 + (abs(val) / max_abs) * 68.0), 18, 94)),
-                "tone": t,
-            })
-
-    return {
-        "models_used": active_models,
-        "seed": seed,
-        "rounds": n_rounds,
-        "shock_magnitude_fraction": round(shock_fraction, 4),
-        "shock_unit": shock_unit,
-        "primary_metric_label": str(spec.get("primary_metric_label") or spec.get("primary_metric_zh") or "Primary Impact"),
-        "headline_num": headline_num,
-        "headline_formatted": headline_formatted,
-        "is_win_rate": is_win_rate,
-        "tone": tone,
-        "sectors": sectors,
-        "io": io_res,
-        "cge": cge_res,
-        "mc": mc_res,
-        "plan_comparison": (mc_res or {}).get("plan_comparison") or [],
-        "sensitivity_grid": sensitivity_grid,
-        "round_trajectory": round_trajectory,
-        "bars_numeric": bars_numeric,
-    }
+def run_economic_models(world_spec, models=None, rounds=6, seed=42):
+    """Prefer the requested measure. Never reinterpret a scenario range as a probability."""
+    from .v2_scenarios import apply_evidence_tier
+    result = _solve_requested_metric(world_spec, models=models, rounds=rounds, seed=seed)
+    return apply_evidence_tier(world_spec or {}, result)

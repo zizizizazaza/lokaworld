@@ -1649,192 +1649,15 @@ def ensure_v2_verdict(
 # Loka World 2.0 LLM-Powered Bilingual 6-Section Verdict & Report Engine
 # ---------------------------------------------------------------------------
 
-_V2_VERDICT_SYS = (
-    "You are Loka World 2.0's chief quantitative economist and bilingual research editor.\n"
-    "Synthesize a complete, publication-grade BILINGUAL (`zh` and `en`) verdict & 6-section "
-    "research report strictly grounded in the provided `world_spec`, numerical `quant_result` "
-    "(IO / CGE / Monte Carlo + 5-point sensitivity grid), and real multi-agent `actions`.\n"
-    "Strict Rules:\n"
-    "- NEVER invent or alter quantitative numbers: every headline stat, sensitivity point "
-    "(0/25/50/75/100%), and round KPI MUST match `quant_result` exactly.\n"
-    "- Both `zh` and `en` must be idiomatic, sharp, insightful, and non-robotic (not literal translation).\n"
-    "- In `report6.sec3_causal.steps`, provide EXACTLY 4 steps: step 1 initial shock (`cls: \"\"`), "
-    "step 2 first-order (`cls: \"\"`), step 3 second-order peak (`cls: \"peak\"`), step 4 steady state (`cls: \"final\"`).\n"
-    "- In `quotes`, select 3 sharpest distinct voices grounded in real agent actions, each with 2 follow-up `chips` and a sharp `reply`.\n"
-    "- In `copy`, provide publication-ready `x` (concise X thread), `xhs` (Xiaohongshu note), "
-    "`linkedin` (analytical post), and `script` (35-45s spoken video script).\n"
-    "- Output STRICT JSON only with top-level keys `zh` and `en`. No markdown fences, no commentary."
-)
+def _publication_panel(lang: str, actions: List[Dict[str, Any]], terms: List[str], cohorts=()) -> Dict[str, Any]:
+    """Retain actual statements and their source IDs. Never synthesize testimony."""
+    from .v2_publication import unsafe_text
 
-
-def _extract_json_for_v2(raw: str) -> Optional[Dict[str, Any]]:
-    if not raw or not isinstance(raw, str):
-        return None
-    text = re.sub(r"<think>[\s\S]*?</think>", "", raw).strip()
-    text = re.sub(r"^```(?:json)?\s*\n?", "", text, flags=re.IGNORECASE)
-    text = re.sub(r"\n?```\s*$", "", text).strip()
-    try:
-        obj = json.loads(text)
-        return obj if isinstance(obj, dict) else None
-    except Exception:
-        pass
-    start = text.find("{")
-    end = text.rfind("}")
-    if start != -1 and end > start:
-        try:
-            obj = json.loads(text[start : end + 1])
-            return obj if isinstance(obj, dict) else None
-        except Exception:
-            pass
-    try:
-        from ..utils.llm_client import _salvage_truncated_json
-        if start != -1:
-            salvaged = _salvage_truncated_json(text[start:])
-            if isinstance(salvaged, dict):
-                return salvaged
-    except Exception:
-        pass
-    return None
-
-
-def _build_deterministic_v2_lang_pack(
-    lang: str,
-    *,
-    world_spec: Dict[str, Any],
-    quant_result: Dict[str, Any],
-    trajectory: Dict[str, Any],
-    actions: List[Dict[str, Any]],
-    slots: Dict[str, Any],
-) -> Dict[str, Any]:
-    """Build a complete, numbers-exact `zh` or `en` verdict & 6-section report pack."""
     is_zh = lang == "zh"
-    q = str(world_spec.get("question") or "Loka World Simulation").strip()
-    stat = str(quant_result.get("headline_formatted") or "0%")
-    tone = str(quant_result.get("tone") or ("neg" if stat.startswith("-") else "blue"))
-    if tone not in ("neg", "blue"):
-        tone = "neg" if stat.startswith("-") else "blue"
-
-    models_used = quant_result.get("models_used") or ["io", "cge"]
-    models_label = " + ".join(m.upper() for m in models_used)
-    io_res = quant_result.get("io") or {}
-    cge_res = quant_result.get("cge") or {}
-    mc_res = quant_result.get("mc") or {}
-    sharp = io_res.get("sharpest_spillover") or {}
-    win_plan = mc_res.get("winning_plan")
-    runner_up = mc_res.get("runner_up")
-    due = str(world_spec.get("due_date") or "2027-06-30")
-    seed_lbl = str(
-        world_spec.get("seed_label" if is_zh else "seed_label_en")
-        or world_spec.get("seed_label")
-        or ("多智能体结构化基准锚点" if is_zh else "Multi-agent structural baseline anchor")
-    )
-    horizon = str(world_spec.get("time_horizon") or "12w")
-    agents_n = int(trajectory.get("agent_count") or 100)
-    rounds_n = int(trajectory.get("rounds") or quant_result.get("rounds") or 6)
-    sent = trajectory.get("overall_sentiment") or [30, 25, 45]
-    if not (isinstance(sent, list) and len(sent) == 3):
-        sent = [30, 25, 45]
-    sent = [int(sent[0]), int(sent[1]), max(0, 100 - int(sent[0]) - int(sent[1]))]
-
-    # Headline title & insight
-    if is_zh:
-        title = q[:72]
-        if win_plan:
-            insight = (
-                f"1,000 次蒙特卡洛推演显示「{win_plan['label']}」胜率达 {win_plan['win_rate']:.0f}% "
-                f"（中位净收益 {win_plan['median_outcome']:+.1f}），显著领先次优方案"
-                + (f"「{runner_up['label']}」({runner_up['win_rate']:.0f}%)。" if runner_up else "。")
-            )
-        elif sharp:
-            insight = (
-                f"{models_label} 均衡测算显示核心指标收于 {stat}，"
-                f"最剧烈的二阶溢出落在「{sharp.get('sector')}」（总效应 {sharp.get('formatted_total')}，"
-                f"其中间接溢出 {sharp.get('formatted_indirect')}，列昂惕夫乘数 {io_res.get('leontief_multiplier', 1.4)}×）。"
-            )
-        else:
-            insight = f"{agents_n} 位智能体经 {rounds_n} 轮演化与 {models_label} 测算，核心指标收敛于 {stat}。"
-    else:
-        title = q[:88] if q.isascii() else f"Loka World Verdict: {world_spec.get('primary_metric_en') or 'Systemic Shift'} ({stat})"
-        if win_plan:
-            insight = (
-                f"Across 1,000 Monte Carlo trials, '{win_plan['label']}' wins {win_plan['win_rate']:.0f}% "
-                f"of runs (median net {win_plan['median_outcome']:+.1f}), outperforming "
-                + (f"'{runner_up['label']}' ({runner_up['win_rate']:.0f}%)." if runner_up else "alternatives.")
-            )
-        elif sharp:
-            insight = (
-                f"{models_label} equilibrium settles at {stat}; the sharpest second-order hit lands on "
-                f"'{sharp.get('sector')}' ({sharp.get('formatted_total')} total, {sharp.get('formatted_indirect')} indirect, "
-                f"Leontief multiplier {io_res.get('leontief_multiplier', 1.4)}x)."
-            )
-        else:
-            insight = f"Across {agents_n} agents and {rounds_n} rounds ({models_label}), the primary metric settles at {stat}."
-
-    # Bars (4 items strictly anchored to quant_result)
-    raw_bars = quant_result.get("bars_numeric") or []
-    bars: List[Dict[str, Any]] = []
-    for b in raw_bars[:4]:
-        bt = b.get("tone") or ("neg" if str(b.get("val", "")).startswith("-") else "blue")
-        if bt not in ("neg", "blue", "muted"):
-            bt = "neg" if bt == "neg" else ("blue" if bt == "pos" else "muted")
-        bars.append({
-            "label": str(b.get("label") or "Metric")[:42],
-            "val": str(b.get("val") or "0%"),
-            "pct": int(max(15, min(95, int(b.get("pct") or 50)))),
-            "tone": bt,
-        })
-    while len(bars) < 4:
-        idx = len(bars)
-        if idx == 3 and mc_res:
-            bp = round(float(mc_res.get("breach_prob_pct") or 35.0))
-            bars.append({
-                "label": "尾部突破阈值概率" if is_zh else "Tail Breach Probability",
-                "val": f"{bp}%",
-                "pct": max(18, min(92, bp)),
-                "tone": "neg" if bp >= 45 else "muted",
-            })
-        else:
-            bars.append({
-                "label": (f"第 {idx + 1} 维压力指数" if is_zh else f"Pressure Factor {idx + 1}"),
-                "val": stat,
-                "pct": max(20, 75 - idx * 14),
-                "tone": "muted",
-            })
-
-    # Compare pill
-    if len(bars) >= 2:
-        compare_obj = {
-            "left": f"{bars[0]['label']} {bars[0]['val']}",
-            "right": f"{bars[1]['label']} {bars[1]['val']}",
-            "pct": int(max(20, min(85, bars[0]["pct"]))),
-        }
-    else:
-        compare_obj = {"left": stat, "right": f"{agents_n} agents", "pct": 60}
-
-    # Insts & Cohorts formatted for V2 UI
-    insts_out: List[Dict[str, Any]] = []
-    for ins in (world_spec.get("insts") or [])[:4]:
-        insts_out.append({
-            "name": str(ins.get("name" if is_zh else "name_en") or ins.get("name") or ""),
-            "w": str(ins.get("w" if is_zh else "w_en") or ins.get("w") or ""),
-            "d": str(ins.get("d" if is_zh else "d_en") or ins.get("d") or ""),
-            "p": ins.get("p" if is_zh else "p_en") or ins.get("p") or [],
-        })
-
-    cohorts_out: List[Dict[str, Any]] = []
-    for coh in (world_spec.get("cohorts") or [])[:4]:
-        cohorts_out.append({
-            "name": str(coh.get("name" if is_zh else "name_en") or coh.get("name") or ""),
-            "w": str(coh.get("w" if is_zh else "w_en") or coh.get("w") or ""),
-            "d": str(coh.get("d" if is_zh else "d_en") or coh.get("d") or ""),
-            "p": coh.get("p" if is_zh else "p_en") or coh.get("p") or [],
-        })
-
-    # Debates (6-12 real exchanges from actions)
-    debates_out: List[Dict[str, Any]] = []
-    for a in actions:
-        txt = str(a.get("content_zh" if is_zh else "content_en") or _extract_action_text(a)).strip()
-        if len(txt) < 10:
+    debates_out = []
+    for idx, a in enumerate(actions):
+        txt = str(a.get("content_" + lang) or "").strip()
+        if not txt or unsafe_text(txt, terms) or (not is_zh and re.search(r"[\u4e00-\u9fff]", txt)):
             continue
         raw_name = str(a.get("agent_name") or f"Agent {a.get('agent_id', 0)}")
         short_n, fallback_role = _split_agent_name_role(raw_name, str(a.get("role") or ""))
@@ -1861,438 +1684,36 @@ def _build_deterministic_v2_lang_pack(
             "role": disp_role,
             "r": f"R{int(a.get('round_num') or a.get('round') or 1)}",
             "stance": stance,
-            "text": _clean_text(txt, 260),
+            "text": txt,
+            "source_id": str((a.get("action_args") or {}).get("post_id") or a.get("id") or f"action_{idx+1}"),
             "reply_to": disp_reply,
         })
-    # Pick 6-12 spread evenly across rounds
-    if len(debates_out) > 12:
-        step = len(debates_out) / 12.0
-        debates_out = [debates_out[int(i * step)] for i in range(12)]
-
-    # Quotes (3 sharpest distinct voices)
-    quotes_out: List[Dict[str, Any]] = []
-    used_speakers: set[str] = set()
-    for target_st in ("bear", "bull", "neutral"):
-        for d_item in debates_out:
-            if d_item["stance"] == target_st and d_item["n"] not in used_speakers:
-                used_speakers.add(d_item["n"])
-                quotes_out.append({
-                    "name": d_item["n"],
-                    "role": d_item["role"],
-                    "text": f"「{d_item['text']}」" if is_zh else f'"{d_item["text"]}"',
-                    "chips": (
-                        ["如果加 50% 缓冲能稳住吗？", "最大风险点在哪？"]
-                        if is_zh
-                        else ["Would a 50% buffer stabilize this?", "What breaks first?"]
-                    ),
-                    "reply": (
-                        f"按敏感度模型测算，50% 缓冲可将冲击收敛至 {(quant_result.get('sensitivity_grid') or [{}]*3)[2].get('formatted_val', stat)}，但结构性分化仍在。"
-                        if is_zh
-                        else f"At 50% buffer intensity, the shock narrows to {(quant_result.get('sensitivity_grid') or [{}]*3)[2].get('formatted_val', stat)}, though structural dispersion persists."
-                    ),
-                })
-                break
-    for d_item in debates_out:
-        if len(quotes_out) >= 3:
+    if len(debates_out) > MAX_DEBATE_MESSAGES:
+        step = len(debates_out) / MAX_DEBATE_MESSAGES
+        debates_out = [debates_out[int(i * step)] for i in range(MAX_DEBATE_MESSAGES)]
+    quotes = []
+    groups = set()
+    # Prefer the affected people to spokespeople for institutions and avoid
+    # personifying abstract constraints that older worlds may have generated.
+    names = {str(c.get("name_en" if not is_zh else "name") or "").strip().casefold() for c in cohorts}
+    def group_of(d):
+        return re.split(r"[·|｜]", d["role"], maxsplit=1)[0].strip().casefold()
+    candidates = sorted(debates_out, key=lambda d: group_of(d) not in names)
+    for stance in ("bear", "bull", "neutral"):
+        for d in candidates:
+            if d["stance"] != stance or any(q["name"] == d["n"] or q["text"] == d["text"] for q in quotes):
+                continue
+            group = group_of(d)
+            if re.search(r"约束|机制|负担|constraint|mechanism|burden", group):
+                continue
+            if group and group in groups:
+                continue
+            groups.add(group)
+            quotes.append(dict(name=d["n"], role=d["role"], text=d["text"], source_id=d["source_id"],
+                               chips=["你会验证哪个假设？", "什么会让你改变看法？"] if is_zh else
+                               ["What assumption would you test?", "What would change your mind?"]))
             break
-        if d_item["n"] in used_speakers:
-            continue
-        used_speakers.add(d_item["n"])
-        quotes_out.append({
-            "name": d_item["n"],
-            "role": d_item["role"],
-            "text": f"「{d_item['text']}」" if is_zh else f'"{d_item["text"]}"',
-            "chips": (["如何应对？", "拐点何时出现？"] if is_zh else ["How to adapt?", "When is the turning point?"]),
-            "reply": insight[:160],
-        })
-
-    # Sensitivity grid (EXACT 5 points from quant_result)
-    s_grid = quant_result.get("sensitivity_grid") or []
-    sens_points: List[Dict[str, Any]] = []
-    for pt in s_grid:
-        pct_lvl = int(pt.get("pct", 0))
-        fval = str(pt.get("formatted_val") or stat)
-        red = pt.get("spillover_reduction_pct", 0)
-        cost = pt.get("tradeoff_cost_pct", 0)
-        tr = pt.get("turning_round", max(2, rounds_n // 2))
-        note = (
-            f"溢出收敛 {red:.0f}% · 政策/效率代价 {cost:.1f}% · 拐点 R{tr}"
-            if is_zh
-            else f"Spillover cut {red:.0f}% · Trade-off cost {cost:.1f}% · Inflection R{tr}"
-        )
-        sens_points.append({"pct": pct_lvl, "val": fval, "note": note})
-    if len(sens_points) != 5:
-        sens_points = [
-            {"pct": u, "val": stat, "note": (f"缓冲强度 {u}%" if is_zh else f"Buffer intensity {u}%")}
-            for u in (0, 25, 50, 75, 100)
-        ]
-
-    # Replay (exact KPI values from trajectory / quant_result)
-    traj_list = trajectory.get("trajectory") or quant_result.get("round_trajectory") or []
-    replay_out: List[Dict[str, Any]] = []
-    for idx, step in enumerate(traj_list):
-        r_num = int(step.get("round") or idx + 1)
-        is_tp = bool(step.get("turning_point"))
-        if is_zh:
-            phase = "拐点加速" if is_tp else ("冲击启动" if r_num == 1 else ("新稳态收敛" if r_num == len(traj_list) else "二阶传导"))
-            desc = str(step.get("catalyst_zh") or f"第 {r_num} 轮核心指标演进至 {step.get('formatted_val', stat)}。")
-        else:
-            phase = "Inflection Peak" if is_tp else ("Shock Onset" if r_num == 1 else ("New Equilibrium" if r_num == len(traj_list) else "Second-Order Ripple"))
-            desc = str(step.get("catalyst_en") or f"Round {r_num} KPI evolves to {step.get('formatted_val', stat)}.")
-        replay_out.append({
-            "r": f"R{r_num}",
-            "phase": phase,
-            "v": str(step.get("formatted_val") or stat),
-            "d": _clean_text(desc, 160),
-            "trigger": str(step.get("catalyst_agent") or (f"压力指数 {step.get('pressure_index', 50)}" if is_zh else f"Pressure {step.get('pressure_index', 50)}/100")),
-        })
-
-    # 6-Section Report
-    turn_step = next((s for s in traj_list if s.get("turning_point")), traj_list[len(traj_list) // 2] if traj_list else {})
-    turn_r = int(turn_step.get("round") or max(2, rounds_n // 2))
-    turn_v = str(turn_step.get("formatted_val") or stat)
-
-    assumptions = {
-        "event": str(slots.get("event") or slots.get("change") or q[:60]),
-        "target": str(slots.get("target") or (cohorts_out[0]["name"] if cohorts_out else "")),
-        "metric": str(world_spec.get("primary_metric_zh" if is_zh else "primary_metric_en") or ""),
-        "horizon": str(slots.get("horizon") or horizon),
-    }
-
-    matrix_rows = []
-    for actor in (insts_out[:3] + cohorts_out[:3]):
-        c_str = " · ".join(f"{kv[0]}:{kv[1]}" for kv in (actor.get("p") or [])[:3])
-        matrix_rows.append({
-            "name": actor["name"],
-            "weight": actor["w"],
-            "behavior": actor["d"],
-            "constraints": c_str,
-        })
-
-    if is_zh:
-        cge_note = (
-            f"CGE 瓦尔拉斯均衡经 {cge_res.get('iterations', 12)} 轮出清，主价格/薪资偏移 {cge_res.get('headline_price_shift_pct', 0):+.1f}%。"
-            if cge_res else ""
-        )
-        mc_note = (
-            f"蒙特卡洛 1,000 次抽样区间 P10={mc_res.get('p10', 0):+.1f}% / P50={mc_res.get('p50', 0):+.1f}% / P90={mc_res.get('p90', 0):+.1f}%，突破临界阈值概率 {mc_res.get('breach_prob_pct', 0):.0f}%。"
-            if mc_res else ""
-        )
-        report6 = {
-            "sec1_summary": {"lead": insight, "assumptions": assumptions},
-            "sec2_metrics": {"lead": f"基于 {models_label} 数值求解与 {agents_n} 智能体博弈，核心输出指标对比如下。{cge_note}{mc_note}".strip()},
-            "sec3_causal": {
-                "lead": f"系统冲击在第 {turn_r} 轮突破临界斜率（指标到达 {turn_v}），最终在 R{rounds_n} 收敛至 {stat}。",
-                "steps": [
-                    {"k": "01", "title": "外生冲击启动", "desc": f"事件「{assumptions['event'][:48]}」触发初始扰动，机构率先调整定价与配额策略。", "cls": ""},
-                    {"k": "02", "title": "一阶直接响应", "desc": f"{insts_out[0]['name'] if insts_out else '核心机构'}与受冲击群体出现立场分化，供给与需求曲线同步移位。", "cls": ""},
-                    {"k": "03", "title": f"二阶溢出拐点（R{turn_r}）", "desc": f"低切换摩擦群体承接跨界溢流，指标在 R{turn_r} 加速演进至 {turn_v}，引发多方激烈博弈。", "cls": "peak"},
-                    {"k": "04", "title": "新稳态与分化格局", "desc": f"市场在第 {rounds_n} 轮出清至 {stat}，情绪定格为 看多 {sent[0]}% / 中性 {sent[1]}% / 看空 {sent[2]}%。", "cls": "final"},
-                ],
-            },
-            "sec4_matrix": {"rows": matrix_rows},
-            "sec5_sensitivity": {
-                "lead": f"在 0%–100% 五档政策/策略缓冲强度下重跑 {models_label} 求解器，0% 无缓冲结果为 {sens_points[0]['val']}，100% 满额干预可收敛至 {sens_points[-1]['val']}。",
-                "points": sens_points,
-            },
-            "sec6_resolution": {
-                "seed": seed_lbl,
-                "due": due,
-                "method": f"在 {due} 对照公开行业统计/平台财报/实际业务回执检验「{assumptions['metric']}」是否落入模型预测区间（{models_label}）。",
-            },
-        }
-    else:
-        cge_note = (
-            f"Walrasian CGE cleared in {cge_res.get('iterations', 12)} iterations (primary price shift {cge_res.get('headline_price_shift_pct', 0):+.1f}%). "
-            if cge_res else ""
-        )
-        mc_note = (
-            f"1,000-trial Monte Carlo spans P10={mc_res.get('p10', 0):+.1f}% / P50={mc_res.get('p50', 0):+.1f}% / P90={mc_res.get('p90', 0):+.1f}% (breach prob {mc_res.get('breach_prob_pct', 0):.0f}%)."
-            if mc_res else ""
-        )
-        report6 = {
-            "sec1_summary": {"lead": insight, "assumptions": assumptions},
-            "sec2_metrics": {"lead": f"Quantitative equilibrium across {models_label} paired with {agents_n} simulated agents. {cge_note}{mc_note}".strip()},
-            "sec3_causal": {
-                "lead": f"Second-order spillover inflects at R{turn_r} ({turn_v}) before settling at {stat} by R{rounds_n}.",
-                "steps": [
-                    {"k": "01", "title": "Initial Exogenous Shock", "desc": f"The trigger shifts marginal incentives and prompts immediate institutional repricing.", "cls": ""},
-                    {"k": "02", "title": "First-Order Reallocation", "desc": f"{insts_out[0]['name'] if insts_out else 'Lead actors'} adjust capacity while affected cohorts begin migrating.", "cls": ""},
-                    {"k": "03", "title": f"Second-Order Peak (R{turn_r})", "desc": f"Cross-sector spillover accelerates past the inflection point at R{turn_r} ({turn_v}), squeezing low-friction pools.", "cls": "peak"},
-                    {"k": "04", "title": "New Equilibrium", "desc": f"System clears at {stat} by R{rounds_n} with sentiment split {sent[0]}% bull / {sent[1]}% neutral / {sent[2]}% bear.", "cls": "final"},
-                ],
-            },
-            "sec4_matrix": {"rows": matrix_rows},
-            "sec5_sensitivity": {
-                "lead": f"Re-solving {models_label} across 5 buffer intensities moves the equilibrium from {sens_points[0]['val']} (0% buffer) to {sens_points[-1]['val']} (100% buffer).",
-                "points": sens_points,
-            },
-            "sec6_resolution": {
-                "seed": seed_lbl,
-                "due": due,
-                "method": f"Verify '{assumptions['metric']}' on {due} against public benchmarks or realized operating metrics ({models_label}).",
-            },
-        }
-
-    # Storyboard scenes (4-5 slides)
-    top_q = quotes_out[0] if quotes_out else {"name": "Agent", "role": "Participant", "text": insight}
-    if is_zh:
-        scenes_out = [
-            {"t": title[:34], "s": f"{agents_n} 位智能体 × {rounds_n} 轮 × {models_label} 推演", "c": insight[:76]},
-            {"t": f"核心裁决：{stat}", "s": f"{bars[0]['label']} {bars[0]['val']} · {bars[1]['label']} {bars[1]['val']}", "c": report6["sec3_causal"]["lead"][:76]},
-            {"t": top_q["text"][:36], "s": f"{top_q['name']} · {top_q['role']}", "c": top_q["text"][:80]},
-            {"t": f"50% 缓冲可收敛至 {sens_points[2]['val']}", "s": f"0% 无缓冲 {sens_points[0]['val']} → 100% 满额 {sens_points[-1]['val']}", "c": f"验收锚点 {due} · 点击 Remix 调整变量重新推演。"},
-        ]
-    else:
-        scenes_out = [
-            {"t": title[:46], "s": f"{agents_n} agents · {rounds_n} rounds · {models_label}", "c": insight[:100]},
-            {"t": f"Headline Verdict: {stat}", "s": f"{bars[0]['label']} {bars[0]['val']} · {bars[1]['label']} {bars[1]['val']}", "c": report6["sec3_causal"]["lead"][:100]},
-            {"t": top_q["text"][:48], "s": f"{top_q['name']} · {top_q['role']}", "c": top_q["text"][:100]},
-            {"t": f"50% Buffer Narrows Impact to {sens_points[2]['val']}", "s": f"0% {sens_points[0]['val']} -> 100% {sens_points[-1]['val']} · Due {due}", "c": "Remix any variable on Loka World to test alternative policy paths."},
-        ]
-
-    # Publication-ready social & script copy
-    bar_bullets = "\n".join(f"• {b['label']}: {b['val']}" for b in bars[:4])
-    if is_zh:
-        copy_out = {
-            "x": (
-                f"1/ 我们用 Loka World 跑了 {agents_n} 智能体 × {rounds_n} 轮推演（{models_label}）：\n"
-                f"{title}\n\n核心裁决：{stat}\n{insight}\n\n"
-                f"2/ 关键量化指标：\n{bar_bullets}\n\n"
-                f"3/ 敏感度测试：0% 缓冲 {sens_points[0]['val']} → 50% 缓冲 {sens_points[2]['val']} → 100% 缓冲 {sens_points[-1]['val']}。\n"
-                f"验证日：{due} #LokaWorld"
-            ),
-            "xhs": (
-                f"{title}｜答案可能和你想的反着来\n\n"
-                f"用 {agents_n} 个 AI 智能体结合 {models_label} 经济模型跑完 {rounds_n} 轮推演，最扎心的结论是：{stat}\n\n"
-                f"{insight}\n\n关键数字：\n{bar_bullets}\n\n"
-                f"如果加到 50% 缓冲干预，结果可以收敛到 {sens_points[2]['val']}。\n"
-                f"你站哪一边？评论区聊聊 👇\n#LokaWorld #多智能体推演 #经济模型"
-            ),
-            "linkedin": (
-                f"【Loka World 2.0 推演报告】{title}\n\n"
-                f"核心裁决：{stat}\n{insight}\n\n"
-                f"模型组合：{models_label}（{agents_n} 智能体 / {rounds_n} 轮博弈）\n"
-                f"{bar_bullets}\n\n"
-                f"缓冲敏感度区间：{sens_points[0]['val']}（无干预）→ {sens_points[-1]['val']}（满额干预）。验证基准日：{due}。"
-            ),
-            "script": (
-                f"先说反常识结论：{title}——核心指标最终落点是 {stat}。"
-                f"我们用 {agents_n} 个智能体叠加 {models_label} 模型跑完 {rounds_n} 轮，发现真正的拐点在第 {turn_r} 轮。"
-                f"{insight}"
-                f"不过把缓冲拉到 50%，冲击能收窄到 {sens_points[2]['val']}。你会怎么选？"
-            ),
-        }
-    else:
-        copy_out = {
-            "x": (
-                f"1/ We simulated {agents_n} agents over {rounds_n} rounds ({models_label}) on Loka World:\n"
-                f"{title}\n\nVerdict: {stat}\n{insight}\n\n"
-                f"2/ Key equilibrium shifts:\n{bar_bullets}\n\n"
-                f"3/ Buffer sensitivity: 0% ({sens_points[0]['val']}) -> 50% ({sens_points[2]['val']}) -> 100% ({sens_points[-1]['val']}).\n"
-                f"Resolution check: {due} #LokaWorld"
-            ),
-            "xhs": (
-                f"{title}\n\n"
-                f"Simulated {agents_n} agents × {rounds_n} rounds ({models_label}). Headline verdict: {stat}.\n"
-                f"{insight}\n\n{bar_bullets}\n\n#LokaWorld #MultiAgentSimulation"
-            ),
-            "linkedin": (
-                f"{title} — Headline Verdict: {stat}\n\n"
-                f"{insight}\n\n"
-                f"Methodology: {models_label} coupled with {agents_n}-agent, {rounds_n}-round behavioral simulation.\n"
-                f"Key outputs:\n{bar_bullets}\n\n"
-                f"Policy sensitivity spans {sens_points[0]['val']} (unbuffered) to {sens_points[-1]['val']} (full buffer). Verification date: {due}."
-            ),
-            "script": (
-                f"Here is the non-obvious verdict on {title}: {stat}. "
-                f"We ran {agents_n} agents across {rounds_n} rounds with {models_label} solvers. "
-                f"The inflection hits at Round {turn_r}. {insight} "
-                f"A 50% transition buffer narrows the outcome to {sens_points[2]['val']}. What variable would you test next?"
-            ),
-        }
-
-    return {
-        "title": title,
-        "stat": stat,
-        "tone": tone,
-        "insight": insight,
-        "seed": seed_lbl,
-        "compare": compare_obj,
-        "bars": bars,
-        "insts": insts_out,
-        "cohorts": cohorts_out,
-        "quotes": quotes_out,
-        "sent": sent,
-        "debates": debates_out,
-        "report6": report6,
-        "replay": replay_out,
-        "scenes": scenes_out,
-        "copy": copy_out,
-    }
-
-
-def _merge_llm_lang_pack(raw_pack: Any, fallback: Dict[str, Any], quant_result: Dict[str, Any]) -> Dict[str, Any]:
-    """Safely overlay LLM-generated prose onto the numbers-exact fallback pack."""
-    out = dict(fallback)
-    if not isinstance(raw_pack, dict):
-        return out
-
-    # Preserve exact numeric anchors from quant_result; accept sharper titles/prose from LLM
-    for k in ("title", "insight", "seed"):
-        v = str(raw_pack.get(k) or "").strip()
-        if len(v) >= 6:
-            cap = 320 if k == "insight" else 220
-            out[k] = _clean_text(v, cap)
-
-    raw_cmp = raw_pack.get("compare")
-    if isinstance(raw_cmp, dict) and raw_cmp.get("left") and raw_cmp.get("right"):
-        out["compare"] = {
-            "left": _clean_text(str(raw_cmp["left"]), 56),
-            "right": _clean_text(str(raw_cmp["right"]), 56),
-            "pct": int(max(15, min(90, int(raw_cmp.get("pct") or out["compare"]["pct"])))),
-        }
-
-    # Bars: keep exact 4 items, allow refined labels if count matches
-    raw_bars = raw_pack.get("bars")
-    if isinstance(raw_bars, list) and len(raw_bars) >= 3:
-        cleaned_bars = []
-        for idx, b in enumerate(raw_bars[:4]):
-            if not isinstance(b, dict):
-                continue
-            lbl = str(b.get("label") or "").strip()[:44]
-            val = str(b.get("val") or "").strip()[:24]
-            if not lbl or not val:
-                continue
-            tone_b = str(b.get("tone") or "muted")
-            if tone_b not in ("neg", "blue", "muted"):
-                tone_b = "neg" if val.startswith("-") else ("blue" if idx == 0 else "muted")
-            try:
-                pct_b = int(max(15, min(95, int(round(float(b.get("pct", 55)))))))
-            except (TypeError, ValueError):
-                pct_b = 55
-            cleaned_bars.append({"label": lbl, "val": val, "pct": pct_b, "tone": tone_b})
-        if len(cleaned_bars) >= 3:
-            out["bars"] = cleaned_bars
-
-    # Quotes: accept up to 3 if structured cleanly
-    raw_quotes = raw_pack.get("quotes")
-    if isinstance(raw_quotes, list) and len(raw_quotes) >= 2:
-        cq = []
-        for q_item in raw_quotes[:3]:
-            if not isinstance(q_item, dict):
-                continue
-            name = str(q_item.get("name") or "").strip()[:36]
-            text = str(q_item.get("text") or "").strip()[:220]
-            if not name or len(text) < 10:
-                continue
-            chips = q_item.get("chips")
-            if not (isinstance(chips, list) and len(chips) >= 2):
-                chips = out["quotes"][0]["chips"] if out["quotes"] else ["Key threshold?", "Next move?"]
-            cq.append({
-                "name": name,
-                "role": str(q_item.get("role") or "Stakeholder")[:48],
-                "text": text,
-                "chips": [str(chips[0])[:36], str(chips[1])[:36]],
-                "reply": str(q_item.get("reply") or out["insight"])[:220],
-            })
-        if len(cq) >= 2:
-            out["quotes"] = cq
-
-    # Report6: accept sharper leads/causal steps/resolution, ALWAYS lock exact 5 sensitivity points
-    raw_r6 = raw_pack.get("report6")
-    if isinstance(raw_r6, dict):
-        r6 = dict(out["report6"])
-        if isinstance(raw_r6.get("sec1_summary"), dict):
-            s1 = dict(r6["sec1_summary"])
-            if raw_r6["sec1_summary"].get("lead"):
-                s1["lead"] = _clean_text(str(raw_r6["sec1_summary"]["lead"]), 560)
-            if isinstance(raw_r6["sec1_summary"].get("assumptions"), dict):
-                a_merged = dict(s1["assumptions"])
-                for ak in ("event", "target", "metric", "horizon"):
-                    av = str(raw_r6["sec1_summary"]["assumptions"].get(ak) or "").strip()
-                    if av:
-                        a_merged[ak] = _clean_text(av, 160)
-                s1["assumptions"] = a_merged
-            r6["sec1_summary"] = s1
-
-        if isinstance(raw_r6.get("sec2_metrics"), dict) and raw_r6["sec2_metrics"].get("lead"):
-            r6["sec2_metrics"] = {"lead": _clean_text(str(raw_r6["sec2_metrics"]["lead"]), 560)}
-
-        if isinstance(raw_r6.get("sec3_causal"), dict):
-            s3 = dict(r6["sec3_causal"])
-            if raw_r6["sec3_causal"].get("lead"):
-                s3["lead"] = str(raw_r6["sec3_causal"]["lead"])[:320]
-            raw_steps = raw_r6["sec3_causal"].get("steps")
-            if isinstance(raw_steps, list) and len(raw_steps) == 4:
-                norm_steps = []
-                for idx_s, st in enumerate(raw_steps):
-                    if not isinstance(st, dict):
-                        break
-                    cls_val = "peak" if idx_s == 2 else ("final" if idx_s == 3 else "")
-                    norm_steps.append({
-                        "k": f"0{idx_s + 1}",
-                        "title": str(st.get("title") or f"Step {idx_s + 1}")[:48],
-                        "desc": str(st.get("desc") or "")[:200],
-                        "cls": cls_val,
-                    })
-                if len(norm_steps) == 4:
-                    s3["steps"] = norm_steps
-            r6["sec3_causal"] = s3
-
-        if isinstance(raw_r6.get("sec5_sensitivity"), dict):
-            s5 = dict(r6["sec5_sensitivity"])
-            if raw_r6["sec5_sensitivity"].get("lead"):
-                s5["lead"] = str(raw_r6["sec5_sensitivity"]["lead"])[:320]
-            # Lock exact 5 numerical values from quant_result; accept improved notes
-            raw_pts = raw_r6["sec5_sensitivity"].get("points")
-            if isinstance(raw_pts, list) and len(raw_pts) == 5:
-                merged_pts = []
-                for base_pt, llm_pt in zip(s5["points"], raw_pts):
-                    note = str(llm_pt.get("note") or base_pt["note"]).strip()[:120] if isinstance(llm_pt, dict) else base_pt["note"]
-                    merged_pts.append({
-                        "pct": base_pt["pct"],
-                        "val": base_pt["val"],
-                        "note": note,
-                    })
-                s5["points"] = merged_pts
-            r6["sec5_sensitivity"] = s5
-
-        if isinstance(raw_r6.get("sec6_resolution"), dict):
-            s6 = dict(r6["sec6_resolution"])
-            if raw_r6["sec6_resolution"].get("method"):
-                s6["method"] = str(raw_r6["sec6_resolution"]["method"])[:260]
-            if raw_r6["sec6_resolution"].get("seed"):
-                s6["seed"] = str(raw_r6["sec6_resolution"]["seed"])[:120]
-            r6["sec6_resolution"] = s6
-
-        out["report6"] = r6
-
-    # Scenes (4-6 slides)
-    raw_scenes = raw_pack.get("scenes")
-    if isinstance(raw_scenes, list) and 4 <= len(raw_scenes) <= 6:
-        cs = []
-        for sc in raw_scenes:
-            if isinstance(sc, dict) and sc.get("t"):
-                cs.append({
-                    "t": str(sc.get("t"))[:68],
-                    "s": str(sc.get("s") or "")[:110],
-                    "c": str(sc.get("c") or "")[:140],
-                })
-        if len(cs) >= 4:
-            out["scenes"] = cs
-
-    # Social copy
-    raw_copy = raw_pack.get("copy")
-    if isinstance(raw_copy, dict):
-        merged_copy = dict(out["copy"])
-        for ck in ("x", "xhs", "linkedin", "script"):
-            cv = str(raw_copy.get(ck) or "").strip()
-            if len(cv) >= 24:
-                merged_copy[ck] = cv[:1600]
-        out["copy"] = merged_copy
-
-    return out
+    return dict(debates=debates_out, quotes=quotes)
 
 
 def generate_v2_verdict_llm(
@@ -2307,99 +1728,22 @@ def generate_v2_verdict_llm(
     slots: Optional[Dict[str, Any]] = None,
     scope: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Generate the version-2 bilingual (`zh` + `en`) verdict & 6-section report JSON
-    via 1 focused structured LLM synthesis call, with rock-solid deterministic fallback.
-    Saves `05f_verdict.json` to `project_dir`.
-    """
+    """Generate independently edited reports and articles over one set of solver facts."""
+    from .v2_publication import build_publications, permitted_terms
+
     pdir = Path(project_dir)
     eff_slots = dict(slots or {})
     eff_scope = str(scope or world_spec.get("scope") or "world")
-
-    fb_zh = _build_deterministic_v2_lang_pack(
-        "zh",
-        world_spec=world_spec,
-        quant_result=quant_result,
-        trajectory=trajectory,
-        actions=actions,
-        slots=eff_slots,
-    )
-    fb_en = _build_deterministic_v2_lang_pack(
-        "en",
-        world_spec=world_spec,
-        quant_result=quant_result,
-        trajectory=trajectory,
-        actions=actions,
-        slots=eff_slots,
-    )
-
     caller = llm_fn
     if caller is None:
-        try:
-            from .v2_engine import make_default_llm_fn
-            caller = make_default_llm_fn(temperature=0.35, max_tokens=4200)
-        except Exception:
-            caller = None
+        from .v2_engine import make_default_llm_fn
+        caller = make_default_llm_fn(temperature=0.35, max_tokens=3600)
 
-    zh_pack = fb_zh
-    en_pack = fb_en
-
-    if caller is not None:
-        compact_quant = {
-            "models_used": quant_result.get("models_used"),
-            "headline_formatted": quant_result.get("headline_formatted"),
-            "headline_num": quant_result.get("headline_num"),
-            "tone": quant_result.get("tone"),
-            "bars_numeric": quant_result.get("bars_numeric"),
-            "io": {
-                k: (quant_result.get("io") or {}).get(k)
-                for k in ("leontief_multiplier", "sharpest_spillover", "total_effects")
-            } if quant_result.get("io") else None,
-            "cge": {
-                k: (quant_result.get("cge") or {}).get(k)
-                for k in ("converged", "iterations", "price_changes_pct", "headline_price_shift_pct")
-            } if quant_result.get("cge") else None,
-            "mc": {
-                k: (quant_result.get("mc") or {}).get(k)
-                for k in ("trials", "p10", "p50", "p90", "breach_prob_pct", "plan_comparison")
-            } if quant_result.get("mc") else None,
-            "sensitivity_grid": quant_result.get("sensitivity_grid"),
-            "round_trajectory": quant_result.get("round_trajectory"),
-        }
-        sample_actions = [
-            {
-                "r": f"R{a.get('round_num', 1)}",
-                "name": a.get("agent_name"),
-                "role": a.get("role"),
-                "stance": a.get("stance"),
-                "zh": str(a.get("content_zh") or "")[:120],
-                "en": str(a.get("content_en") or "")[:120],
-            }
-            for a in actions[:14]
-        ]
-        user_prompt = (
-            f"Question: {world_spec.get('question')}\n"
-            f"Scope: {eff_scope} | Category: {world_spec.get('category')} | Due: {world_spec.get('due_date')}\n"
-            f"World Spec Summary: {world_spec.get('summary_zh')} / {world_spec.get('summary_en')}\n"
-            f"Quantitative Solver Output (GROUND TRUTH NUMBERS — DO NOT ALTER):\n"
-            f"{json.dumps(compact_quant, ensure_ascii=False)}\n\n"
-            f"Real Agent Actions Sample:\n{json.dumps(sample_actions, ensure_ascii=False)}\n\n"
-            "Produce STRICT JSON with top-level keys `zh` and `en`. Each language object MUST include:\n"
-            "  title, insight, seed, compare:{left,right,pct}, bars (4 items: {label,val,pct,tone}), "
-            "quotes (3 items: {name,role,text,chips:[s1,s2],reply}), "
-            "report6: {sec1_summary:{lead,assumptions:{event,target,metric,horizon}}, sec2_metrics:{lead}, "
-            "sec3_causal:{lead,steps:[4 items {k,title,desc,cls}]}, sec5_sensitivity:{lead,points:[5 items {pct,val,note}]}, "
-            "sec6_resolution:{seed,due,method}}, "
-            "scenes (4 items: {t,s,c}), copy:{x,xhs,linkedin,script}."
-        )
-        try:
-            raw_out = caller(_V2_VERDICT_SYS, user_prompt)
-            parsed = _extract_json_for_v2(raw_out)
-            if isinstance(parsed, dict):
-                zh_pack = _merge_llm_lang_pack(parsed.get("zh"), fb_zh, quant_result)
-                en_pack = _merge_llm_lang_pack(parsed.get("en"), fb_en, quant_result)
-        except Exception:
-            zh_pack = fb_zh
-            en_pack = fb_en
+    terms = permitted_terms(world_spec)
+    panels = {lang: _publication_panel(lang, actions, terms, world_spec.get("cohorts") or ()) for lang in ("zh", "en")}
+    zh_pack, en_pack = build_publications(
+        world_spec, quant_result, eff_slots, trajectory, panels, caller, parallel=llm_fn is None,
+    )
 
     # Map category to both V2 `cats` list and legacy `cat`
     v2_cat = str(world_spec.get("category") or "world")
@@ -2433,7 +1777,8 @@ def generate_v2_verdict_llm(
             "role": d["role"],
             "stance": "support" if d["stance"] == "bull" else ("oppose" if d["stance"] == "bear" else "neutral"),
             "text": d["text"],
-            "likes": max(1, 6 - (idx % 5)),
+            "likes": 0,
+            "source_id": d["source_id"],
         }
         for idx, d in enumerate(zh_pack["debates"])
     ]
@@ -2445,6 +1790,9 @@ def generate_v2_verdict_llm(
 
     verdict: Dict[str, Any] = {
         "version": 2,
+        "content_version": 3,
+        "article": zh_pack["article"],
+        "metric": zh_pack["metric"],
         "id": project_id,
         "isReal": True,
         "cat": legacy_cat,
@@ -2457,9 +1805,9 @@ def generate_v2_verdict_llm(
         "tone": zh_pack["tone"],
         "sub": zh_pack["insight"],
         "insight": zh_pack["insight"],
-        "agents": int(trajectory.get("agent_count") or 100),
-        "rounds": int(trajectory.get("rounds") or quant_result.get("rounds") or 6),
-        "due": str(world_spec.get("due_date") or ""),
+        "agents": int(trajectory.get("agent_count") or 0),
+        "rounds": int(trajectory.get("rounds") or quant_result.get("rounds") or 0),
+        "due": str(world_spec.get("due_date") or "") if eff_scope == "polymarket" else "",
         "seed": zh_pack["seed"],
         "compare": zh_pack["compare"],
         "bars": zh_pack["bars"],
@@ -2474,21 +1822,23 @@ def generate_v2_verdict_llm(
         "scenes": zh_pack["scenes"],
         "copy": top_copy,
         "report6": zh_pack["report6"],
-        "models_used": quant_result.get("models_used") or ["io", "cge"],
+        "models_used": quant_result.get("models_used") or [],
         "econ_quant": quant_result,
         "zh": zh_pack,
         "en": en_pack,
     }
 
-    if pdir.exists() and pdir.is_dir():
-        try:
-            (pdir / CACHE_FILENAME).write_text(
-                json.dumps(verdict, ensure_ascii=False, indent=2),
-                encoding="utf-8",
-            )
-        except Exception:
-            pass
-
+    # Generated V3 content is a workflow artifact, not the optional legacy GET
+    # cache. A failed write must fail the node, leaving the previous file intact.
+    from tempfile import NamedTemporaryFile
+    pdir.mkdir(parents=True, exist_ok=True)
+    with NamedTemporaryFile(dir=pdir, prefix=".verdict-", suffix=".tmp", delete=False) as handle:
+        staged = Path(handle.name)
+    try:
+        staged.write_text(json.dumps(verdict, ensure_ascii=False, allow_nan=False, indent=2), encoding="utf-8")
+        staged.replace(pdir / CACHE_FILENAME)
+    finally:
+        staged.unlink(missing_ok=True)
     return verdict
 
 
@@ -2499,6 +1849,9 @@ def render_v2_report_markdown(verdict: Dict[str, Any], lang: str = "zh") -> str:
     pack = verdict.get("zh" if is_zh else "en")
     if not isinstance(pack, dict):
         pack = verdict
+    if pack.get("content_version") == 3:
+        from .v2_publication import markdown
+        return markdown(pack, "zh" if is_zh else "en")
 
     title = str(pack.get("title") or verdict.get("title") or "Loka World Report")
     stat = str(pack.get("stat") or verdict.get("stat") or "")

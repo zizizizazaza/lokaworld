@@ -8,6 +8,8 @@
 //           + 推演回放 (200-Agent Interactive Canvas Arena)
 
 import './v2.css';
+import { comparisonSetup, measures, scenarioPlan } from './comparison.js';
+import { buildPublication, isConditional, metricView, evidenceView, stripMdHeadingPrefix, sensitivityPoints } from './publication.js';
 import {
   CATS,
   PRESETS,
@@ -84,89 +86,6 @@ function normalizeUrlInput(str) {
   const s = String(str || '').trim();
   if (/^https?:\/\//i.test(s)) return s;
   return `https://${s}`;
-}
-
-function computeSensMetric(statStr, pct) {
-  const m = String(statStr || '').match(/([+-]?\$?)([\d,.]+)(.*)/);
-  if (!m) return String(statStr || '');
-  const prefix = m[1];
-  const num = parseFloat(m[2].replace(/,/g, ''));
-  const suffix = m[3];
-  const factor = prefix.includes('-') ? (1 - pct * 0.0062) : (1 + pct * 0.0022);
-  const val = num * factor;
-  const formatted = Number.isInteger(num) && Math.abs(num) >= 100
-    ? Math.round(val).toLocaleString()
-    : (Number.isInteger(num) ? Math.round(val) : val.toFixed(1));
-  return `${prefix}${formatted}${suffix}`;
-}
-
-/**
- * Interpolate a real 5-point sensitivity curve from report6.sec5_sensitivity.points
- * (e.g. [{ buffer_pct: 0, value: -31, label: '-31%', note: '...' }, ...]).
- */
-function interpolateRealSensitivity(points, pct, statFallback) {
-  if (!Array.isArray(points) || !points.length) return null;
-  const parseNumeric = (str) => {
-    const m = String(str || '').replace(/,/g, '').match(/-?\d+(?:\.\d+)?/);
-    return m ? parseFloat(m[0]) : null;
-  };
-  const norm = points
-    .map(p => {
-      const label = p.label || p.formatted || p.val || '';
-      const explicitY = typeof p.value === 'number'
-        ? p.value
-        : (typeof p.metric_value === 'number'
-            ? p.metric_value
-            : (typeof p.metric_num === 'number' ? p.metric_num : parseNumeric(label)));
-      return {
-        x: Number(p.buffer_pct ?? p.pct ?? p.intensity ?? p.x ?? 0),
-        y: explicitY,
-        label,
-        note: p.note || p.summary || p.description || '',
-        unit: p.unit || '',
-      };
-    })
-    .sort((a, b) => a.x - b.x);
-
-  const clamped = Math.max(0, Math.min(100, Number(pct) || 0));
-  // Exact match
-  const exact = norm.find(p => Math.abs(p.x - clamped) < 0.5);
-  if (exact) {
-    return {
-      display: exact.label || (exact.y != null ? `${exact.y > 0 ? '+' : ''}${exact.y}${exact.unit}` : statFallback),
-      note: exact.note,
-    };
-  }
-  // Bracket interpolation
-  let lo = norm[0];
-  let hi = norm[norm.length - 1];
-  for (let i = 0; i < norm.length - 1; i++) {
-    if (clamped >= norm[i].x && clamped <= norm[i + 1].x) {
-      lo = norm[i];
-      hi = norm[i + 1];
-      break;
-    }
-  }
-  const span = (hi.x - lo.x) || 1;
-  const t = Math.max(0, Math.min(1, (clamped - lo.x) / span));
-  let display = t < 0.5 ? lo.label : hi.label;
-  if (lo.y != null && hi.y != null) {
-    const interp = lo.y + (hi.y - lo.y) * t;
-    const refLabel = lo.label || hi.label || statFallback || '';
-    const m = String(refLabel).match(/^([+-]?\$?)([\d,.]+)(.*)$/);
-    if (m) {
-      const hasDollar = m[1].includes('$');
-      const suffix = m[3] || lo.unit || '';
-      const sign = interp > 0 && m[1].includes('+') ? '+' : (interp < 0 ? '-' : '');
-      const absVal = Math.abs(interp);
-      const numStr = absVal >= 100 ? Math.round(absVal).toLocaleString() : absVal.toFixed(1).replace(/\.0$/, '');
-      display = `${sign}${hasDollar ? '$' : ''}${numStr}${suffix}`;
-    } else {
-      display = `${interp > 0 ? '+' : ''}${interp.toFixed(1)}${lo.unit}`;
-    }
-  }
-  const nearest = t < 0.5 ? lo : hi;
-  return { display: display || statFallback, note: nearest.note };
 }
 
 function readUrlProjectAndShare() {
@@ -335,6 +254,8 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
             <p class="s2-seed hidden" data-ref="s2Seed"></p>
           </div>
 
+          <div data-ref="comparisonEditor"></div>
+
           <div class="s2-analyzing hidden" data-ref="s2Analyzing">
             <span class="v2-spinner"></span>
             <span data-ref="s2AnalyzingText">AI 正在拆解命题的核心机构与受影响群体…</span>
@@ -394,10 +315,11 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
               <label class="chk-row"><span data-ref="lblIO">Input-Output 投入产出</span><input type="checkbox" checked data-model="IO" /></label>
               <label class="chk-row"><span data-ref="lblCGE">CGE 一般均衡</span><input type="checkbox" checked data-model="CGE" /></label>
               <label class="chk-row"><span data-ref="lblMC">Monte Carlo 随机扰动</span><input type="checkbox" data-model="MC" /></label>
-              <label class="chk-row"><span data-ref="lblLedger">完成后发布到公开广场</span><input type="checkbox" checked data-ref="chkPublish" /></label>
+              <label class="chk-row" data-ref="publishSetting"><span data-ref="lblLedger">完成后发布到公开广场</span><input type="checkbox" checked data-ref="chkPublish" /></label>
             </div>
           </div>
 
+          <div data-ref="comparisonPublish" class="hidden"></div>
           <div class="inline-progress hidden" data-ref="inlineProg">
             <div class="prog-head">
               <span class="prog-text" data-ref="progText">准备启动推演…</span>
@@ -465,6 +387,7 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
 
                 <div class="vp-verdict-block">
                   <div class="vp-stat num" data-ref="vpStat">64%</div>
+                  <div class="vp-metric" data-ref="vpMetric"></div>
                   <p class="vp-sub" data-ref="vpSub"></p>
                 </div>
 
@@ -800,7 +723,13 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
   }
 
   function lc(c) {
-    return localizeCase(c, state.uiLang);
+    const view = localizeCase(c, state.uiLang);
+    if (!view?._isReal) return view;
+    return {
+      ...view,
+      insight: stripMdHeadingPrefix(view.historical_warning || view.insight),
+      bars: isConditional(view.metric) ? [] : view.bars,
+    };
   }
 
   function allCases() {
@@ -1420,6 +1349,10 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     )).join('');
   }
 
+  function metricCaption(c) {
+    return c.metric ? metricView(c, state.uiLang).caption : tr('kpiVerdict');
+  }
+
   function renderPlaza() {
     const grid = q('plazaGrid');
     if (!grid) return;
@@ -1433,13 +1366,14 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
       const cmp = c.compare || { left: c.stat, right: '', pct: 60 };
       const metaLeft = `${esc(c.views || '1')} ${esc(tr('views'))}`;
       return `
-      <article class="card" data-open-case="${esc(c.id)}">
+      <article class="card${isConditional(c.metric) ? ' conditional' : ''}" data-open-case="${esc(c.id)}">
         <h3 class="card-q">${esc(c.title)}</h3>
         <div class="card-verdict-row">
           <span class="stat-hero ${esc(c.tone || 'blue')} num">${esc(c.stat)}</span>
-          <span class="dur num">▶ ${esc(c.duration || '0:45')}</span>
+          ${c._isReal ? (c.videoReady && !c.historical_warning ? `<span class="dur num">▶ ${state.uiLang === 'en' ? 'Video' : '视频'}</span>` : '') : `<span class="dur num">▶ ${esc(c.duration || '')}</span>`}
         </div>
         <div class="tension-wrap">
+          ${c.metric ? `<div class="card-metric">${esc(c.historical_warning || metricCaption(c))}</div>` : `
           <div class="tension-labels">
             <span class="left-lbl ${isNeg ? 'neg' : ''}">${esc(cmp.left)}</span>
             <span>${esc(cmp.right)}</span>
@@ -1447,7 +1381,7 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
           <div class="tension-bar">
             <div class="tension-fill ${isNeg ? 'neg' : ''}" style="width:${Math.max(10, Math.min(90, Number(cmp.pct) || 55))}%"></div>
             <div class="tension-fill rest" style="width:${100 - Math.max(10, Math.min(90, Number(cmp.pct) || 55))}%"></div>
-          </div>
+          </div>`}
         </div>
         <div class="card-foot">
           <span class="crowd-text num">${metaLeft}</span>
@@ -1625,7 +1559,7 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     }
   }
 
-  function remixCase(id, { bufferPct = null } = {}) {
+  function remixCase(id) {
     const raw = findCaseById(id) || state.active;
     if (!raw) return;
     const c = lc(raw);
@@ -1644,14 +1578,6 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
 
     state.active = raw;
     state.slots = { ...c.slots };
-    if (bufferPct != null && bufferPct > 0) {
-      const suffix = state.uiLang === 'en'
-        ? ` (with ${bufferPct}% policy buffer)`
-        : `（叠加 ${bufferPct}% 外部缓冲干预）`;
-      if (state.slots.event && !state.slots.event.includes(`${bufferPct}%`)) {
-        state.slots.event = `${state.slots.event}${suffix}`;
-      }
-    }
     state.seed = c.seed || '';
     state.seedBadge = '';
     state.docTexts = [];
@@ -1715,6 +1641,20 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     state.analyzedInsts = null;
     state.analyzedCohorts = null;
     state.topicAnalysis = null;
+    state.comparison = comparisonSetup(state.slots, state.scope);
+    // The additional assumptions appear in public reports. Keep this control
+    // visible during comparisons and restore the prior preference elsewhere.
+    if (state.comparison) {
+      state.previousPublish ??= q('chkPublish').checked;
+      q('chkPublish').checked = false;
+      q('comparisonPublish').append(q('publishSetting'));
+    } else if (state.previousPublish != null) {
+      q('advPanel').append(q('publishSetting'));
+      q('chkPublish').checked = state.previousPublish;
+      delete state.previousPublish;
+    }
+    q('comparisonPublish').classList.toggle('hidden', !state.comparison);
+    q('comparisonEditor').replaceChildren();
     goScreen(2);
 
     if (isLoggedIn()) {
@@ -1758,7 +1698,88 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     };
   }
 
+  function renderComparisonEditor() {
+    const box = q('comparisonEditor');
+    const setup = state.comparison;
+    if (!setup || box.lang === state.uiLang && box.childElementCount) return;
+    const previous = [...box.querySelectorAll('input')].map(input => input.value);
+    const expanded = box.querySelector('details')?.open;
+    const currency = box.querySelector('[data-currency]')?.value ?? setup.currency;
+    const kind = box.querySelector('[data-measure]')?.value ?? setup.kind;
+    const en = state.uiLang === 'en';
+    const fields = [
+      ['base_return', en ? 'Receipts' : '累计实收'],
+      ['cost', en ? 'Spending' : '累计支出'],
+      ['conversion', en ? 'Paid conversion (%)' : '付费转化率 (%)'],
+      ['risk', en ? 'Volatility (%)' : '波动率 (%)'],
+    ];
+    box.lang = state.uiLang;
+    box.innerHTML = `
+      <div class="plan-config">
+        <label>${en ? 'Compare by' : '比较指标'}
+          <select data-measure>
+            ${Object.entries(measures).map(([key, names]) => `<option value="${key}" ${kind === key ? 'selected' : ''}>${esc(names[state.uiLang])}</option>`).join('')}
+          </select>
+        </label>
+        <p>${en ? 'You can leave these fields blank. Where possible, the report will show a range or threshold under stated assumptions. Otherwise, it will explain what to check next.' : '可以留空。条件允许时，报告会列出假设并估算区间或门槛。依据不足时，会说明还需要核实什么。'}</p>
+        <details ${expanded ? 'open' : ''}>
+          <summary>${en ? 'Add cash flow assumptions (optional)' : '补充现金流假设（可选）'}</summary>
+          <p>${en ? 'Use totals over the full horizon. Receipts are expected payments at the stated conversion rate. Volatility is the relative standard deviation of conversion and spending.' : '填写整个周期的累计金额。实收按所填转化率估算，波动率是转化率及支出的相对标准差。'}</p>
+          <label>${en ? 'Currency' : '币种'}
+            <select data-currency>
+              <option value="">${en ? 'Select currency' : '请选择'}</option>
+              ${['USD', 'CNY', 'EUR', 'GBP', 'JPY', 'HKD'].map(code => `<option ${code === currency ? 'selected' : ''}>${code}</option>`).join('')}
+            </select>
+          </label>
+          ${setup.labels.map(label => `<fieldset><legend>${esc(label)}</legend>
+            ${fields.map(([key, name], i) => `<label>${name}
+              <input type="number" data-assumption="${key}" step="any" min="${key === 'conversion' ? '0.000001' : '0'}" ${i > 1 ? 'max="100"' : ''}>
+            </label>`).join('')}
+          </fieldset>`).join('')}
+        </details>
+      </div>`;
+    box.querySelectorAll('input').forEach((input, i) => { input.value = previous[i] || ''; });
+    const syncMeasure = () => {
+      const measure = box.querySelector('[data-measure]').value;
+      state.slots.metric = measures[measure][state.uiLang];
+      box.querySelector('.plan-config').classList.toggle('net-only', measure === 'net');
+      q('s2Title').textContent = slotsToQuestion(state.slots, state.uiLang, state.scope, state.extraPlans);
+      syncSlots(false);
+    };
+    box.querySelector('[data-measure]').addEventListener('change', syncMeasure);
+    syncMeasure();
+  }
+
+  function readComparison() {
+    const box = q('comparisonEditor');
+    const netOnly = box.querySelector('[data-measure]').value === 'net';
+    const currency = box.querySelector('[data-currency]');
+    const plans = [];
+    for (const [index, group] of [...box.querySelectorAll('fieldset')].entries()) {
+      const inputs = {};
+      for (const input of group.querySelectorAll('input')) {
+        const key = input.dataset.assumption;
+        if (netOnly && (key === 'risk' || key === 'conversion')) continue;
+        if (!input.checkValidity()) {
+          box.querySelector('details').open = true;
+          input.reportValidity();
+          return null;
+        }
+        inputs[key] = input.value;
+      }
+      if (!currency.value && Object.values(inputs).some(Boolean)) {
+        box.querySelector('details').open = true;
+        currency.focus();
+        toast(state.uiLang === 'en' ? 'Choose a currency for all options.' : '请选择对比方案所用的币种。');
+        return null;
+      }
+      plans.push(scenarioPlan(state.comparison.labels[index], currency.value, inputs));
+    }
+    return plans;
+  }
+
   function renderSandbox() {
+    renderComparisonEditor();
     const titleEl = q('s2Title');
     if (titleEl) {
       titleEl.textContent = slotsToQuestion(state.slots, state.uiLang, state.scope, state.extraPlans);
@@ -1879,6 +1900,10 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
       .filter(Boolean);
     const question = slotsToQuestion(state.slots, state.uiLang, state.scope, extraPlansClean);
     const timeHorizon = slotsToHorizon(state.slots);
+    if (!timeHorizon) {
+      toast(state.uiLang === 'en' ? 'Enter a time period such as 90 days or 12 months.' : '请填写明确的时间范围，例如 90 天或 12 个月。');
+      return;
+    }
     const models = [...root.querySelectorAll('[data-ref="advPanel"] input[data-model]:checked')]
       .map(el => el.dataset.model);
     const publishPublic = Boolean(q('chkPublish')?.checked);
@@ -1895,6 +1920,14 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
       delete cleanSlots.planA;
       delete cleanSlots.planB;
       delete cleanSlots.extraPlans;
+      if (state.comparison) {
+        cleanSlots.plans = readComparison();
+        if (!cleanSlots.plans) return;
+        cleanSlots.currency = q('comparisonEditor').querySelector('[data-currency]').value;
+      } else if (Array.isArray(cleanSlots.plans)) {
+        // Never attach stale financial inputs to a newly edited question.
+        delete cleanSlots.plans;
+      }
     }
     const seedLabel = state.scope === 'org' && state.orgContexts.length
       ? state.orgContexts.map(x => x.label).join(' · ')
@@ -2120,6 +2153,7 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
   }
 
   function extractReplaySeries(c) {
+    if (c.historical_warning || c.content_version >= 3) return [];
     const rep = (c && Array.isArray(c.replay) && c.replay.length) ? c.replay : [];
     const nums = rep.map(item => {
       if (typeof item.metric_value === 'number' && !Number.isNaN(item.metric_value)) {
@@ -2139,6 +2173,7 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
         return last;
       });
     }
+    if (c?._isReal) return [];
     const fallback = c && c.tone === 'neg'
       ? [82, 74, 62, 48, 39, 34]
       : [22, 31, 44, 58, 65, 68];
@@ -2265,7 +2300,9 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     const isPoly = cats.includes('polymarket') || /polymarket/i.test((c && c.title) || '');
     const isOrg = (c && c.scope === 'org') || cats.includes('org') || cats.includes('project');
     let cta;
-    if (isPoly) {
+    if (c.metric?.status === 'insufficient') {
+      cta = isEn ? 'Scan to refine the assumptions' : '扫码补充假设并重跑';
+    } else if (isPoly) {
       cta = isEn ? 'Odds off? Scan to test your view' : '盘口高估还是低估？扫码重跑';
     } else if (isOrg) {
       cta = isEn ? 'Scan to run your own A/B sim' : '扫码重跑你的多路径推演';
@@ -2305,7 +2342,7 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     const c = lc(raw);
     if (!c) return;
     const isEn = state.uiLang === 'en';
-    const agents = state.fromRun ? (TIERS[state.tier]?.agents || c.agents || 100) : (c.agents || 100);
+    const agents = c.agents || TIERS[state.tier]?.agents;
 
     const poster = q('verdictPoster');
     if (poster) {
@@ -2318,23 +2355,28 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
 
     const stat = q('vpStat');
     if (stat) {
-      stat.className = 'vp-stat num';
-      if (state.fromRun) {
+      stat.className = isConditional(c.metric) ? 'vp-stat num conditional' : 'vp-stat num';
+      if (state.fromRun && !c.metric) {
         animateStatRoll(stat, c.stat);
       } else {
         stat.textContent = String(c.stat || '');
       }
     }
 
+    q('vpMetric').textContent = c.metric && !c.historical_warning ? metricCaption(c) : '';
     const vpSub = q('vpSub');
     if (vpSub) vpSub.textContent = stripMdHeadingPrefix(c.insight || '');
 
     const vpSpark = q('vpSpark');
-    if (vpSpark) vpSpark.innerHTML = renderVerdictSparkSvg(c);
+    if (vpSpark) {
+      vpSpark.innerHTML = renderVerdictSparkSvg(c);
+      vpSpark.classList.toggle('hidden', !vpSpark.innerHTML);
+    }
 
-    const segs = computeMonolithShares(c.bars);
+    const segs = c.content_version >= 3 ? c.bars : computeMonolithShares(c.bars);
     const stripEl = q('vpRatioStrip');
     if (stripEl) {
+      stripEl.classList.toggle('hidden', c.content_version >= 3 || !segs.length);
       stripEl.innerHTML = segs.map((seg, i) => (
         `<div class="vp-ratio-seg ${i === 0 ? 'lead' : `s${i}`}" style="flex-grow:${seg.pct};flex-basis:0;"></div>`
       )).join('');
@@ -2373,9 +2415,13 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     const rTitle = q('rTitle');
     if (rTitle) rTitle.textContent = c.title;
 
+    q('pubBtn-video')?.classList.toggle('hidden', Boolean(c.historical_warning));
+    q('rtab-replay')?.classList.toggle('hidden', Boolean(c.historical_warning || !c.replay?.length));
+    if (c.historical_warning && state.pubType === 'video') state.pubType = 'posts';
+    if (state.rTab === 'replay' && (c.historical_warning || !c.replay?.length)) state.rTab = 'report';
     const pubBtn = q('btnPublishPlaza');
     if (pubBtn) {
-      if (c._isReal && c.projectId && !getShareToken()) {
+      if (c._isReal && c.projectId && !getShareToken() && !c.historical_warning) {
         pubBtn.classList.remove('hidden');
         pubBtn.classList.toggle('published', Boolean(c.published));
         pubBtn.textContent = c.published ? tr('publishedPlaza') : tr('publishPlaza');
@@ -2440,13 +2486,6 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     }
   }
 
-  function stripMdHeadingPrefix(txt) {
-    return String(txt || '')
-      .replace(/^#{1,6}\s*(?:\d+\.?\s*)?(?:Conclusion|Executive Summary|Summary|结论|核心结论)\s*[:：-]?\s*/i, '')
-      .replace(/^#{1,6}\s+/gm, '')
-      .trim();
-  }
-
   function isLegacyDummyReport6(r6) {
     if (!r6 || typeof r6 !== 'object') return true;
     if (r6.is_legacy_fallback) return true;
@@ -2460,180 +2499,61 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     return Boolean(hasRepeatedStub && (hasGenericMatrix || method === 'Multi-agent simulation artifacts'));
   }
 
-  function htmlToPlainExcerpt(htmlStr, maxLen = 420) {
-    const tmp = document.createElement('div');
-    tmp.innerHTML = String(htmlStr || '');
-    const txt = (tmp.textContent || tmp.innerText || '').replace(/\s+/g, ' ').trim();
-    if (!maxLen || txt.length <= maxLen) return txt;
-    let cut = txt.slice(0, maxLen);
-    const sp = cut.lastIndexOf(' ');
-    if (sp > maxLen * 0.6) cut = cut.slice(0, sp);
-    return `${cut.replace(/[ ,;:\-]+$/, '')}…`;
-  }
-
-  /* ---- Sub-view 2: Publishable Editorial Article ---- */
-  function ensureSentenceEnd(txt, isEn) {
-    const s = stripMdHeadingPrefix(txt);
-    if (!s) return '';
-    if (/[.!?。！？…]$/.test(s)) return s;
-    return isEn ? `${s}.` : `${s}。`;
-  }
-
-  function buildPubArticleData(raw) {
-    const src = raw || state.active;
-    const c = lc(src);
-    const isEn = state.uiLang === 'en';
-    const agents = state.fromRun ? (TIERS[state.tier]?.agents || c.agents || 100) : (c.agents || 100);
-    const rounds = state.fromRun ? (TIERS[state.tier]?.rounds || c.rounds || 6) : (c.rounds || 6);
-    const r6 = c.report6 && typeof c.report6 === 'object' ? c.report6 : null;
-    const rep = Array.isArray(c.report) ? c.report : [];
-    const bars = Array.isArray(c.bars) ? c.bars : [];
-    const replayList = Array.isArray(c.replay) ? c.replay : [];
-    const shareUrl = getLiveShareUrl(src);
-    const cleanInsight = ensureSentenceEnd(c.insight, isEn);
-
-    // If this is a legacy full-markdown project whose report6 is a generic fallback stub,
-    // extract clean, non-repeating chapters directly from the real report sections!
-    const hasRealLegacySections = Boolean(
-      c._isReal && isLegacyDummyReport6(r6) && c.rawReport && Array.isArray(c.rawReport.sections) && c.rawReport.sections.length >= 2,
-    );
-    if (hasRealLegacySections) {
-      const realSecs = c.rawReport.sections.slice(0, 4).map((s, idx) => ({
-        h: `${idx + 1}. ${stripMdHeadingPrefix(s.title || `Section ${idx + 1}`)}`,
-        b: htmlToPlainExcerpt(s.body, 520),
-        bullets: [],
-      })).filter(s => s.b);
-      const lead = cleanInsight || (realSecs[0] ? realSecs[0].b : c.title);
-      const hook = isEn
-        ? `Read the full interactive breakdown in the "Full Report" tab or remix this simulation: ${shareUrl}`
-        : `切换到「完整报告」可查看全部原始章节与对比表，或改参数重跑推演：${shareUrl}`;
-      const plain = [c.title, '', lead, '', ...realSecs.flatMap(s => [s.h, s.b, '']), hook].join('\n');
-      return { c, isEn, lead, secs: realSecs, hook, plain };
-    }
-
-    const sec1Body = ensureSentenceEnd(r6?.sec1_summary?.lead || rep[1]?.b || c.insight || '', isEn);
-    const sec2Lead = ensureSentenceEnd(r6?.sec3_causal?.lead || rep[2]?.b || '', isEn);
-    const rawSteps = Array.isArray(r6?.sec3_causal?.steps) && r6.sec3_causal.steps.length
-      ? r6.sec3_causal.steps.map(st => ({
-          k: st.k || st.stage || st.step || '',
-          t: st.t || st.title || st.metric || '',
-          d: ensureSentenceEnd(st.d || st.desc || st.detail || '', isEn),
-        }))
-      : replayList.slice(0, 4).map(rp => ({
-          k: rp.r || '',
-          t: `${rp.t || ''}${rp.v ? ` (${rp.v})` : ''}`.trim(),
-          d: ensureSentenceEnd(rp.d || '', isEn),
-        }));
-    const causalBullets = rawSteps
-      .filter(st => st.t || st.d)
-      .map(st => {
-        const prefix = st.k ? `[${st.k}] ` : '';
-        if (st.t && st.d) return `${prefix}${st.t}${isEn ? ': ' : '：'}${st.d}`;
-        return `${prefix}${st.t || st.d}`.trim();
-      });
-
-    const sec3Base = ensureSentenceEnd(r6?.sec5_sensitivity?.lead || rep[3]?.b || '', isEn);
-    const debVoice = (c.debates && c.debates[2]) || (c.debates && c.debates[0]) || null;
-    const debName = debVoice ? localizeAgentName(debVoice.n, isEn) : '';
-    const debRole = debVoice ? localizeAgentRole(debVoice.role, isEn) : '';
-    const debQuoteText = debVoice ? stripMdHeadingPrefix(String(debVoice.text || '').trim()) : '';
-
-    const topWinner = bars.find(b => b.tone === 'blue' || String(b.val || '').startsWith('+'));
-    const topLoser = bars.find(b => b.tone === 'neg' || String(b.val || '').startsWith('-'));
-    const actionCue = isEn
-      ? (topWinner && topLoser
-          ? `Watch the divergence between ${topWinner.label} (${topWinner.val}) and ${topLoser.label} (${topLoser.val}); build liquidity buffer before the inflection round.`
-          : 'Stress-test your core buffer and exit thresholds before the second-order inflection hits.')
-      : (topWinner && topLoser
-          ? `重点盯紧「${topWinner.label}」（${topWinner.val}）与「${topLoser.label}」（${topLoser.val}）的剪刀差，在拐点轮次到来前提前留足安全垫。`
-          : '在二阶拐点全面传导前，优先加固现金流缓冲并设定明确的切换阈值。');
-
-    const lead = isEn
-      ? `${cleanInsight} Using Loka World's multi-agent sandbox (${agents} agents · ${rounds} rounds), here is what breaks first — and what to do instead.`
-      : `${cleanInsight} 我们用 Loka World 多智能体沙盒（${agents} 位智能体 · ${rounds} 轮博弈）推演了真实传导路径，以下是核心结论。`;
-
-    const secs = isEn ? [
-      {
-        h: '1. The counter-intuitive takeaway',
-        b: `${sec1Body} Headline readout: ${c.stat}.${bars[0] ? ` ${bars[0].label} shifts to ${bars[0].val}${bars[1] ? `, while ${bars[1].label} moves to ${bars[1].val}` : ''}.` : ''}`,
-        bullets: [],
-      },
-      {
-        h: '2. Why it unfolds this way',
-        b: sec2Lead || cleanInsight,
-        bullets: causalBullets,
-      },
-      {
-        h: '3. Practical takeaway',
-        b: [
-          actionCue,
-          sec3Base,
-          debVoice && debQuoteText ? `Key panel voice — ${debName}${debRole ? ` (${debRole})` : ''}: "${debQuoteText}"` : '',
-        ].filter(Boolean).join(' '),
-        bullets: [],
-      },
-    ] : [
-      {
-        h: '一、最反常识的核心结论',
-        b: `${sec1Body} 综合裁决：${c.stat}。${bars[0] ? `其中「${bars[0].label}」达到 ${bars[0].val}${bars[1] ? `，「${bars[1].label}」为 ${bars[1].val}` : ''}。` : ''}`,
-        bullets: [],
-      },
-      {
-        h: '二、为什么会这样演化？',
-        b: sec2Lead || cleanInsight,
-        bullets: causalBullets,
-      },
-      {
-        h: '三、普通人 / 团队可以怎么做？',
-        b: [
-          actionCue,
-          sec3Base,
-          debVoice && debQuoteText ? `场内代表观点（${debName}${debRole ? ` · ${debRole}` : ''}）：“${debQuoteText}”` : '',
-        ].filter(Boolean).join(' '),
-        bullets: [],
-      },
-    ];
-
-    const hook = isEn
-      ? `What is your bet before ${c.due || 'resolution'}? Remix your own assumptions: ${shareUrl}`
-      : `在 ${c.due || '验收日'} 前，你更看好哪一边？欢迎改参数重跑推演：${shareUrl}`;
-
-    const plain = [
-      c.title, '', lead, '',
-      ...secs.flatMap(s => [s.h, s.b, ...(s.bullets || []).map(bl => `- ${bl}`), '']),
-      hook,
-    ].join('\n');
-    return { c, isEn, lead, secs, hook, plain };
+  function renderEvidence({ heading, notice, sources }) {
+    if (!notice && !sources.length) return '';
+    return `<aside class="rp-sources">
+      <h4>${esc(heading)}</h4>
+      ${notice ? `<div role="note">${esc(notice)}</div>` : ''}
+      <ul>${sources.map(s => `<li>
+        <a href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">${esc(s.title)} ↗</a>
+        ${s.title !== s.host ? `<span>${esc(s.host)}</span>` : ''}
+        ${(s.notes || []).map(note => `<div>${esc(note)}</div>`).join('')}
+      </li>`).join('')}</ul>
+    </aside>`;
   }
 
   function renderPubArticle() {
     const card = q('pubArticleCard');
     if (!card || !state.active) return;
-    const { c, isEn, lead, secs, hook } = buildPubArticleData(state.active);
-    const dataUrl = renderVerdictDataUrl(state.active);
+    const c = lc(state.active);
+    const en = state.uiLang === 'en';
+    const { title, label, qualifier, lead, sections, closing, authored, evidence } = buildPublication(c, state.uiLang);
+    const image = c.historical_warning ? '' : renderVerdictDataUrl(state.active);
+    const brief = authored && c.article.source === 'brief';
+    q('paAsideTitle').textContent = label;
+    q('paAsideNote').textContent = brief
+      ? (en ? 'This brief summarizes the available evidence. See the report for assumptions and limitations.' : '简报概括现有依据，完整报告列出了假设和局限。')
+      : authored ? tr('paAsideNote') : c.historical_warning ||
+        (en ? 'Read the full report for the original tables and context.' : '原始表格和上下文请见完整报告。');
+    q('btnCopyArticle').textContent = brief ? (en ? 'Copy brief' : '复制简报')
+      : authored ? tr('copyArticle') : (en ? 'Copy excerpt' : '复制摘录');
     card.innerHTML = `
-      <div class="pa-eyebrow">${esc(isEn ? `PUBLISH ARTICLE · #${c.id}` : `发布长文 · #${c.id}`)}</div>
-      <h3 class="pa-title">${esc(c.title)}</h3>
-      <p class="pa-lead">${esc(lead)}</p>
-      <div class="pa-img-wrap"><img src="${dataUrl}" alt="Verdict summary poster" /></div>
-      ${secs.map(s => `
+      <div class="pa-eyebrow">${esc(label)} · #${esc(c.id)}</div>
+      <h3 class="pa-title">${esc(title)}</h3>
+      ${qualifier ? `<p class="vp-metric">${esc(qualifier)}</p>` : ''}
+      ${lead ? `<p class="pa-lead">${esc(lead)}</p>` : ''}
+      ${image ? `<div class="pa-img-wrap"><img src="${image}" alt="${en ? 'Verdict summary poster' : '结论海报'}" /></div>` : ''}
+      ${sections.map(s => `
         <div class="pa-sec">
-          <h5>${esc(s.h)}</h5>
-          <p>${esc(s.b)}</p>
-          ${s.bullets && s.bullets.length ? `<ul class="pa-steps">${s.bullets.map(bl => `<li>${esc(bl)}</li>`).join('')}</ul>` : ''}
+          ${s.heading ? `<h5>${esc(s.heading)}</h5>` : ''}
+          <p>${esc(s.body)}</p>
         </div>`).join('')}
-      <div class="pa-hook">${esc(hook)}</div>
+      ${closing ? `<div class="pa-hook">${esc(closing)}</div>` : ''}
+      ${renderEvidence(evidence)}
     `;
   }
 
   async function copyPubArticle() {
     if (!state.active) return;
-    const { plain } = buildPubArticleData(state.active);
-    try { await navigator.clipboard.writeText(plain); } catch {}
-    toast(tr('copiedArticle'));
+    const { plain } = buildPublication(lc(state.active), state.uiLang);
+    try {
+      await navigator.clipboard.writeText(plain);
+      toast(tr('copiedArticle'));
+    } catch {
+      toast(state.uiLang === 'en' ? 'Could not copy. Select the text manually.' : '复制失败，请手动选择正文。');
+    }
   }
 
-  /* ---- One-Click Share Modal ---- */
   function buildShareText(plat, pubType) {
     const raw = state.active;
     const c = lc(raw);
@@ -2651,14 +2571,16 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
       return `${clean}\n\n${url}`;
     };
 
+    if (c.historical_warning) return withUrl(`${c.title}\n\n${c.historical_warning}`);
     if (pubType === 'article') {
-      const { plain } = buildPubArticleData(raw);
-      if (plat === 'x') {
-        return `${c.title}\n\n${c.stat} — ${c.insight}\n\n${isEn ? 'Full article & remix:' : '完整长文与重跑推演：'} ${url}`;
-      }
-      return plain;
+      const { title, qualifier, lead, plain } = buildPublication(c, state.uiLang);
+      return withUrl(plat === 'x' ? [title, qualifier, lead].filter(Boolean).join('\n\n') : plain);
     }
 
+    if (isConditional(c.metric)) {
+      const body = pubType === 'video' && plat !== 'x' && c.copy?.script ? c.copy.script : c.insight;
+      return withUrl([c.title, metricCaption(c), body].filter(Boolean).join('\n\n'));
+    }
     if (pubType === 'video') {
       const rawScript = c.copy?.script || '';
       const script = (rawScript && (!isEn || !hasCjk(rawScript)))
@@ -2968,7 +2890,8 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
           <span class="vc42-spec">${esc(ratioLbl)} · ${esc(subLbl)}</span>
         </div>
         <div class="vc42-center">
-          <div class="${statClass} num">${esc(c.stat)}</div>
+          ${isConditional(c.metric) ? `<span class="vc42-measure">${esc(metricCaption(c))}</span>` : ''}
+          <div class="${statClass} num${isConditional(c.metric) ? ' conditional' : ''}">${esc(c.stat)}</div>
           <h5 class="vc42-title">${esc(c.title)}</h5>
           ${insightText ? `<p class="vc42-insight">${esc(insightText)}</p>` : ''}
         </div>
@@ -2980,7 +2903,7 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
   }
 
   async function checkRealVideoStatus(caseObj) {
-    if (!caseObj || !caseObj._isReal || !caseObj.projectId) return;
+    if (!caseObj || !caseObj._isReal || !caseObj.projectId || caseObj.historical_warning) return;
     stopVideoPoll();
     try {
       const st = await getVideoStatus(caseObj.projectId, caseObj.shareToken || null);
@@ -3084,9 +3007,9 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     if (!c) return '';
     const isEn = state.uiLang === 'en';
     const isNeg = c.tone === 'neg';
-    const agents = state.fromRun && TIERS[state.tier] ? TIERS[state.tier].agents : (c.agents || 100);
+    const agents = c.agents || TIERS[state.tier]?.agents;
     const hk = getPosterHookCopy(src, isEn);
-    const segs = computeMonolithShares(c.bars);
+    const segs = c.content_version >= 3 ? c.bars : computeMonolithShares(c.bars);
 
     const P = {
       bg: '#f8f8f6',
@@ -3150,6 +3073,11 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
 
     // Focus 2: Oversized verdict figure + single crisp takeaway
     const statStr = String(c.stat || '');
+    if (c.metric && !c.historical_warning) {
+      ctx.fillStyle = P.muted;
+      ctx.font = `600 24px ${BODY}`;
+      ctx.fillText(metricCaption(c), padX, qBottom + 42, innerW);
+    }
     const statPx = statStr.length > 11 ? 86 : (statStr.length > 8 ? 106 : 132);
     const statBaseY = qBottom + 64 + statPx * 0.85;
     ctx.fillStyle = P.stat;
@@ -3158,7 +3086,7 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
 
     ctx.fillStyle = P.sub;
     ctx.font = `500 29px ${BODY}`;
-    const insLines = wrapCanvasLines(ctx, c.insight, innerW - 16, 3);
+    const insLines = wrapCanvasLines(ctx, stripMdHeadingPrefix(c.insight), innerW - 16, 3);
     const insStartY = statBaseY + 52;
     insLines.forEach((ln, idx) => ctx.fillText(ln, padX, insStartY + idx * 42));
     const verdictBottom = insStartY + (Math.max(1, insLines.length) - 1) * 42 + 16;
@@ -3248,7 +3176,7 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     const segGap = 6;
     const totalGap = Math.max(0, segs.length - 1) * segGap;
     const availW = innerW - totalGap;
-    segs.forEach((seg, i) => {
+    if (!(c.content_version >= 3)) segs.forEach((seg, i) => {
       const isLast = i === segs.length - 1;
       const sw = isLast ? (padX + innerW - curX) : Math.round((seg.pct / 100) * availW);
       canvasRoundRectPath(ctx, curX, dataTop, Math.max(12, sw), 24, 4);
@@ -3257,7 +3185,7 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
       curX += sw + segGap;
     });
 
-    const cols = isFour ? 2 : Math.max(1, segs.length);
+    const cols = segs.length > 4 ? 3 : isFour ? 2 : Math.max(1, segs.length);
     const gGapX = isFour ? 44 : 28;
     const gGapY = 28;
     const cellW = (innerW - gGapX * (cols - 1)) / cols;
@@ -3423,7 +3351,7 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
       : (negBars[0]?.label || cmp.right || (isEn ? 'Downside risk cohort' : '受损 / 风险敞口'));
 
     const doorBStat = isNegHero
-      ? String(posBars[0]?.val || computeSensMetric(c.stat, 60))
+      ? String(posBars[0]?.val || '—')
       : String(c.stat || posBars[0]?.val || `${sent[0]}%`);
     const doorBSub = isNegHero
       ? (posBars[0]?.label || (isEn ? 'With 60% buffer / hedge' : '叠加 60% 缓冲干预后'))
@@ -3459,7 +3387,7 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
   }
 
   function exportEditorialCardCanvas(cardType, c) {
-    if (!c) return null;
+    if (!c || c.metric || c.historical_warning) return null;
     const isEn = state.uiLang === 'en';
     const SERIF = '"Noto Serif SC", "Songti SC", "STSong", Georgia, "Times New Roman", serif';
     const SANS = '"Plus Jakarta Sans", -apple-system, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif';
@@ -4056,6 +3984,10 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
           toast(filename);
           return;
         } catch (err) {
+          if (c.metric || c.historical_warning) {
+            toast(state.uiLang === 'en' ? 'This format is unavailable. Use the verdict PNG instead.' : '此格式暂不可用，请下载结论图 PNG。');
+            return;
+          }
           console.warn('[v2] backend social-card unavailable, falling back to Canvas:', err);
         }
       }
@@ -4314,7 +4246,7 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
 
   function renderDebate() {
     const c = lc(state.active);
-    const [b, n, r] = Array.isArray(c.sent) && c.sent.length === 3 ? c.sent : [40, 25, 35];
+    const [b, n, r] = c.sent || [];
     root.querySelectorAll('[data-ref="debateFilterBar"] .df-tab').forEach(btn => {
       btn.classList.toggle('active', btn.dataset.df === state.debateFilter);
     });
@@ -4324,8 +4256,8 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     const pivot = (c.replay && c.replay[3]) || (c.replay && c.replay[c.replay.length - 1]) || { r: 'R4', d: c.insight };
     const cmp = c.compare || { left: c.stat, right: '' };
       const cleanInsight = stripMdHeadingPrefix(c.insight);
-      side.innerHTML = `
-      <div>
+    side.innerHTML = `
+      ${c.sent?.length === 3 ? `<div>
         <h4 class="side-title">${esc(tr('sentTitle'))}</h4>
         <div class="sent-stats" style="margin-top:12px;">
           <div><div class="sent-stat-val blue num">${b}%</div><div class="sent-stat-lbl">${esc(tr('sentBull'))}</div></div>
@@ -4337,11 +4269,11 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
           <div style="width:${n}%;background:#d6d3d1"></div>
           <div style="width:${r}%;background:var(--red)"></div>
         </div>
-      </div>
+      </div>` : ''}
       <div class="clash-list">
         <h4 class="side-title">${esc(tr('clashTitle'))}</h4>
-        <div class="clash-item"><strong class="clash-head">${esc(cmp.left)} vs ${esc(cmp.right)}</strong><p class="clash-body">${esc(cleanInsight)}</p></div>
-        <div class="clash-item"><strong class="clash-head">${esc(tr('pivotLbl'))} · ${esc(pivot.r)}</strong><p class="clash-body">${esc(stripMdHeadingPrefix(pivot.d))}</p></div>
+        <div class="clash-item"><strong class="clash-head">${c.metric ? esc(metricCaption(c)) : `${esc(cmp.left)} vs ${esc(cmp.right)}`}</strong><p class="clash-body">${esc(cleanInsight)}</p></div>
+        ${c._isReal ? '' : `<div class="clash-item"><strong class="clash-head">${esc(tr('pivotLbl'))} · ${esc(pivot.r)}</strong><p class="clash-body">${esc(stripMdHeadingPrefix(pivot.d))}</p></div>`}
       </div>
       <div class="mod-ask">
         <h4 class="side-title">${esc(tr('modAskTitle'))}</h4>
@@ -4469,48 +4401,14 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
 
   /* ---- Tab 2: Article (Exact 6-Section Editorial Report for BOTH Real V2 & Showcase) ---- */
   function updateSens(val) {
-    state.sensValue = Number(val) || 0;
-    const c = lc(state.active);
-    const pEl = q('sensPct');
-    const vEl = q('sensVal');
-    const nEl = q('sensNote');
-    const rBtn = q('btnSensRemix');
-    if (!pEl || !vEl || !nEl || !c) return;
-    pEl.textContent = `${state.sensValue}%`;
-
-    const realPts = c.report6?.sec5_sensitivity?.points || c.report6?.sensitivity?.points || null;
-    const realInterp = interpolateRealSensitivity(realPts, state.sensValue, c.stat);
-
-    if (realInterp) {
-      vEl.textContent = realInterp.display;
-      nEl.textContent = realInterp.note || (state.uiLang === 'en'
-        ? `Model-computed outcome at ${state.sensValue}% buffer intensity.`
-        : `量化模型在 ${state.sensValue}% 外部缓冲强度下的均衡预测结果。`);
-    } else {
-      vEl.textContent = computeSensMetric(c.stat, state.sensValue);
-      if (state.uiLang === 'en') {
-        nEl.textContent = state.sensValue === 0
-          ? `Baseline (no buffer): holds the original verdict (${c.stat}). ${c.insight}`
-          : state.sensValue < 45
-            ? `Mild hedge (${state.sensValue}%): slows shock slope slightly, though structural pressure persists.`
-            : state.sensValue < 80
-              ? `Strong offset (${state.sensValue}%): crosses threshold and pushes the Round-4 break into gradual absorption.`
-              : `Max backstop (${state.sensValue}%): repairs headline metric sharply, trading off fiscal or efficiency drag.`;
-      } else {
-        nEl.textContent = state.sensValue === 0
-          ? `无外部干预基准情景：维持原始推演裁决「${c.stat}」，${c.insight}`
-          : state.sensValue < 45
-            ? `轻度缓冲（${state.sensValue}% 强度）：冲击斜率明显放缓，核心受损方获得短暂喘息窗口，但结构性趋势未逆转。`
-            : state.sensValue < 80
-              ? `强力对冲（${state.sensValue}% 强度）：越过临界阈值，原定第 4 轮崩溃节点被推迟，系统转向渐进吸收。`
-              : `极端护盘（${state.sensValue}% 强度）：短期指标显著修复，但可能引入财政或效率扭曲的次生代价。`;
-      }
-    }
-
-    if (rBtn) {
-      rBtn.textContent = tr('sensRemixBtn')(state.sensValue);
-      rBtn.classList.toggle('hidden', state.sensValue <= 0);
-    }
+    const points = sensitivityPoints(lc(state.active));
+    if (!points.length || !q('sensVal')) return;
+    state.sensValue = Math.min(points.length - 1, Math.max(0, Number(val) || 0));
+    const point = points[state.sensValue];
+    q('sensPct').textContent = point.axis;
+    q('sensVal').textContent = point.value;
+    q('sensNote').textContent = point.note;
+    q('sensSlider')?.setAttribute('aria-valuetext', `${point.axis} · ${point.value}`);
   }
 
   function formatOrgTargetDisplay(c) {
@@ -4533,7 +4431,8 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     const models = Array.isArray(eq.models_used)
       ? eq.models_used
       : (Array.isArray(eq.models) ? eq.models : (Array.isArray(eq.enabled_models) ? eq.enabled_models : []));
-    const modelTags = models.map(m => String(m).toUpperCase()).join(' · ') || 'IO · CGE · MC';
+    if (!models.length) return '';
+    const modelTags = models.map(m => String(m).toUpperCase()).join(' · ');
     const pieces = [];
     const ioMult = eq.io?.leontief_multiplier ?? eq.multiplier;
     if (ioMult != null) pieces.push(`IO ×${Number(ioMult).toFixed(2)}`);
@@ -4563,17 +4462,35 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     const tocWrap = q('tocLinks');
     if (!paper || !tocWrap || !c) return;
 
-    const agents = state.fromRun ? (TIERS[state.tier]?.agents || c.agents) : (c.agents || 100);
-    const rounds = state.fromRun ? (TIERS[state.tier]?.rounds || c.rounds) : (c.rounds || 6);
-    const replayList = Array.isArray(c.replay) && c.replay.length ? c.replay : [{ r: 'R1', v: c.stat, d: c.insight }];
-    const r4 = replayList[Math.min(3, replayList.length - 1)] || replayList[0];
-    const [sb, , sr] = Array.isArray(c.sent) && c.sent.length === 3 ? c.sent : [40, 24, 36];
-    const ss = tr('sensScale');
+    const en = state.uiLang === 'en';
+    const typed = c.content_version >= 3;
+    const replayList = c.replay || [];
+    const agentInfo = [
+      c.agents && (en ? `${c.agents} agents` : `${c.agents} 位智能体`),
+      c.rounds && (en ? `${c.rounds} rounds` : `${c.rounds} 轮`),
+      c.due && `${tr('duePrefix')} ${c.due}`,
+    ].filter(Boolean).join(' · ');
+    const header = `
+      <div class="rp-eyebrow">
+        <span>LOKA RESEARCH · #${esc(c.id)}</span>
+        <span class="num">${esc(agentInfo)}</span>
+      </div>
+      ${c.historical_warning ? `<p class="rp-notice" role="note">${esc(c.historical_warning)}</p>` : ''}`;
+    const metricLabel = metricCaption(c);
+    const measurement = metricView(c, state.uiLang);
+    const kpis = `<div class="rp-kpis">
+      <div><div class="rp-kpi-lbl">${esc(metricLabel)}</div><div class="rp-kpi-val ${esc(c.tone || 'blue')} num">${esc(c.stat)}</div></div>
+      ${c.metric?.status === 'scenario' ? `<div><div class="rp-kpi-lbl">${en ? 'Basis' : '计算依据'}</div><div class="rp-kpi-val">${en ? 'Assumptions' : '情景假设'}</div></div>` : ''}
+      ${!c.metric && c.sent?.length === 3 ? `<div><div class="rp-kpi-lbl">${esc(tr('kpiSent'))}</div><div class="rp-kpi-val num">${esc(c.sent[0])}% / ${esc(c.sent[2])}%</div></div>` : ''}
+    </div>`;
 
     // Use full original markdown report for legacy projects that only have a generic fallback report6
     const r6 = c.report6 && typeof c.report6 === 'object' ? c.report6 : null;
+    // Only the original report remains available for invalid archived estimates.
+    q('btnCopyMd')?.classList.toggle('hidden', Boolean(c.historical_warning));
+    q('btnPrintPdf')?.classList.toggle('hidden', Boolean(c.historical_warning));
     const isLegacyRawOnly = Boolean(
-      c._isReal && isLegacyDummyReport6(r6) && ((c.rawReport && Array.isArray(c.rawReport.sections) && c.rawReport.sections.length) || c.rawMarkdown),
+      !typed && c._isReal && isLegacyDummyReport6(r6) && ((c.rawReport && Array.isArray(c.rawReport.sections) && c.rawReport.sections.length) || c.rawMarkdown),
     );
     if (isLegacyRawOnly) {
       const sections = (c.rawReport && Array.isArray(c.rawReport.sections) && c.rawReport.sections.length)
@@ -4586,7 +4503,6 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
           id: `rp-real-${idx}`,
           label: `${String(s.num || idx + 1).padStart(2, '0')} ${stripMdHeadingPrefix(s.title)}`,
         })),
-        { id: 'rp-sens', label: state.uiLang === 'en' ? 'Sensitivity Test' : '敏感性测试' },
       ];
 
       tocWrap.innerHTML = tocItems.map((it, idx) => (
@@ -4594,18 +4510,11 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
       )).join('');
 
       paper.innerHTML = `
-        <div class="rp-eyebrow">
-          <span>LOKA RESEARCH · #${esc(c.id)}</span>
-          <span class="num">${agents} Agents · ${rounds} Rounds · ${esc(tr('duePrefix'))} ${esc(c.due)}</span>
-        </div>
+        ${header}
         <section class="rp-sec" data-rp-sec="rp-summary">
           <h3><small>00</small> ${esc(state.uiLang === 'en' ? 'Executive Verdict' : '核心裁决摘要')}</h3>
           <p class="rp-lead">${esc(stripMdHeadingPrefix(c.insight))}</p>
-          <div class="rp-kpis">
-            <div><div class="rp-kpi-lbl">${esc(tr('kpiVerdict'))}</div><div class="rp-kpi-val ${esc(c.tone || 'blue')} num">${esc(c.stat)}</div></div>
-            <div><div class="rp-kpi-lbl">${esc(tr('kpiPivot'))}</div><div class="rp-kpi-val blue num">${esc(r4.r)} · ${esc(r4.v)}</div></div>
-            <div><div class="rp-kpi-lbl">${esc(tr('kpiSent'))}</div><div class="rp-kpi-val num">${sb}% / ${sr}%</div></div>
-          </div>
+          ${kpis}
         </section>
         ${sections.map((s, idx) => `
           <section class="rp-sec" data-rp-sec="rp-real-${idx}">
@@ -4613,39 +4522,30 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
             <div class="rp-markdown-body">${/<[a-z][\s\S]*>/i.test(String(s.body || '')) ? s.body : markdownToHtml(String(s.body || ''))}</div>
           </section>
         `).join('')}
-        <section class="rp-sec" data-rp-sec="rp-sens">
-          <h3><small>∞</small> ${esc(tr('secH')[4])}</h3>
-          <div class="sens-wrap">
-            <div class="sens-top">
-              <span class="sens-label">${esc(tr('sensTitle'))}</span>
-              <span class="sens-pct num" data-ref="sensPct">${state.sensValue}%</span>
-            </div>
-            <input type="range" class="sens-slider" data-ref="sensSlider" min="0" max="100" step="5" value="${state.sensValue}" />
-            <div class="sens-scale"><span>${esc(ss[0])}</span><span>${esc(ss[1])}</span><span>${esc(ss[2])}</span></div>
-            <div class="sens-result">
-              <div class="sens-val ${esc(c.tone || 'blue')} num" data-ref="sensVal">${esc(computeSensMetric(c.stat, state.sensValue))}</div>
-              <div class="sens-note" data-ref="sensNote"></div>
-            </div>
-            <div class="sens-actions">
-              <button type="button" class="btn-outline hidden" data-ref="btnSensRemix" data-action="remix-sensitivity"></button>
-            </div>
-          </div>
+        <section class="rp-sec">
           <div style="margin-top:20px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;">
             <button type="button" class="btn-primary" data-action="remix-current">${esc(tr('remixFromReport'))}</button>
-            <button type="button" class="btn-outline" data-action="copy-md">${esc(tr('copyMd'))}</button>
-            <button type="button" class="btn-outline" data-action="download-pdf">${esc(tr('printPdf'))}</button>
+            <button type="button" class="btn-outline ${c.historical_warning ? 'hidden' : ''}" data-action="copy-md">${esc(tr('copyMd'))}</button>
+            <button type="button" class="btn-outline ${c.historical_warning ? 'hidden' : ''}" data-action="download-pdf">${esc(tr('printPdf'))}</button>
           </div>
         </section>
       `;
-      updateSens(state.sensValue);
       return;
     }
 
     // Exact 6-Section Structured Editorial Report (BOTH real V2 report6 AND curated showcase cases!)
     const cl = tr('chainLabels');
-    const sh = tr('secH');
+    const chapters = [r6?.sec1_summary, r6?.sec2_metrics, r6?.sec3_causal, r6?.sec4_matrix, r6?.sec5_sensitivity, r6?.sec6_resolution];
+    const sh = chapters.map((chapter, i) => chapter?.title || tr('secH')[i]);
+    const prose = (i, fallback = '') => {
+      const chapter = chapters[i];
+      const lead = chapter?.lead || (typed ? '' : fallback);
+      const body = Array.isArray(chapter?.paragraphs) ? chapter.paragraphs : [];
+      return `${lead ? `<p class="rp-lead">${esc(lead)}</p>` : ''}
+        ${body.filter(p => p && p !== lead).map(p => `<p class="rp-prose">${esc(p)}</p>`).join('')}`;
+    };
     const th = tr('tblH');
-    const tocList = tr('toc');
+    const tocList = chapters.map((chapter, i) => chapter?.title ? `0${i + 1} ${chapter.title}` : tr('toc')[i]);
     tocWrap.innerHTML = tocList.map((lbl, i) => (
       `<button type="button" class="toc-link ${i === 0 ? 'active' : ''}" data-toc-target="rp-${i + 1}">${esc(lbl)}</button>`
     )).join('');
@@ -4663,22 +4563,26 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     const sec1Lead = r6?.sec1_summary?.lead || r6?.sec1_summary?.text
       || `${rep[0].b} ${rep[1].b}`.trim() || c.insight;
     const rawAssump = r6?.sec1_summary?.assumptions;
+    const metricRows = measurement.conditional ? [
+      [en ? 'Requested measure' : '原问题指标', measurement.requested],
+      [en ? 'Scenario metric' : '情景测算指标', measurement.label],
+    ] : [[tr('aMetric'), rawAssump?.metric || c.slots?.metric || (c.bars?.[0]?.label || '')]];
     let sec1Assumptions;
     if (Array.isArray(rawAssump) && rawAssump.length) {
       sec1Assumptions = rawAssump;
     } else if (rawAssump && typeof rawAssump === 'object') {
       sec1Assumptions = [
-        [tr('aEvent'), rawAssump.event || c.slots?.event || c.title],
+        [typed ? (en ? 'Scenario' : '问题背景') : tr('aEvent'), rawAssump.event || c.slots?.event || c.title],
         [tr('aTarget'), rawAssump.target || formatOrgTargetDisplay(c)],
-        [tr('aMetric'), rawAssump.metric || c.slots?.metric || (c.bars?.[0]?.label || '')],
-        [tr('aHorizon'), `${rawAssump.horizon || c.slots?.horizon || ''} (${tr('duePrefix')} ${c.due})`],
+        ...metricRows,
+        [tr('aHorizon'), rawAssump.horizon || c.slots?.horizon || ''],
       ];
     } else {
       sec1Assumptions = [
         [tr('aEvent'), c.slots?.event || c.title],
         [tr('aTarget'), formatOrgTargetDisplay(c)],
-        [tr('aMetric'), c.slots?.metric || (c.bars?.[0]?.label || '')],
-        [tr('aHorizon'), `${c.slots?.horizon || ''} (${tr('duePrefix')} ${c.due})`],
+        ...metricRows,
+        [tr('aHorizon'), c.slots?.horizon || ''],
         ...(state.scope === 'org' && state.orgContexts.length
           ? [[state.uiLang === 'en' ? 'Project Context' : '项目背景', state.orgContexts.map(x => x.label).join(' · ')]]
           : []),
@@ -4687,7 +4591,10 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
 
     // Section 02: Key Metric Shifts + IO/CGE/MC quant methodology badge
     const sec2Lead = r6?.sec2_metrics?.lead || r6?.sec2_metrics?.summary || c.insight;
-    const sec2Bars = (Array.isArray(r6?.sec2_metrics?.bars) && r6.sec2_metrics.bars.length)
+    const evidence = evidenceView(r6?.sec2_metrics, state.uiLang);
+    const boundary = measurement.conditional && measurement.reason &&
+      ![c.insight, sec1Lead, sec2Lead, ...(chapters[1]?.paragraphs || [])].some(text => String(text || '').includes(measurement.reason));
+    const sec2Bars = measurement.conditional ? [] : (Array.isArray(r6?.sec2_metrics?.bars) && r6.sec2_metrics.bars.length)
       ? r6.sec2_metrics.bars
       : (c.bars || []);
 
@@ -4697,16 +4604,16 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
       ? r6.sec3_causal.steps
       : (Array.isArray(r6?.sec3_causal) && r6.sec3_causal.length ? r6.sec3_causal : null);
     const chain = rawSteps
-      ? rawSteps.slice(0, 4).map((st, idx) => ({
+      ? rawSteps.map((st, idx) => ({
           k: st.k || st.stage || st.step || cl[idx] || `0${idx + 1}`,
           t: st.t || st.title || st.metric || '',
           d: st.d || st.desc || st.detail || '',
-          cls: st.cls || (idx === 2 ? 'peak' : (idx === 3 ? 'final' : '')),
+          cls: st.cls || '',
         }))
-      : [
+      : c._isReal ? [] : [
           { k: cl[0], t: (c.slots?.event || '').slice(0, state.uiLang === 'en' ? 18 : 14), d: replayList[0]?.d || '', cls: '' },
           { k: cl[1], t: tr('directEnd'), d: replayList[1]?.d || replayList[0]?.d || '', cls: '' },
-          { k: cl[2], t: `${r4.r} · ${r4.v}`, d: r4.d || '', cls: 'peak' },
+          { k: cl[2], t: replayList[2]?.r, d: replayList[2]?.d || '', cls: '' },
           { k: cl[3], t: c.stat, d: replayList[replayList.length - 1]?.d || '', cls: 'final' },
         ];
 
@@ -4732,13 +4639,14 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
 
     // Section 05: Sensitivity Test
     const sec5Lead = r6?.sec5_sensitivity?.lead || r6?.sec5_sensitivity?.summary || rep[3].b || '';
+    const points = sensitivityPoints(c);
     const sensSliderLabel = r6?.sec5_sensitivity?.axis_label || tr('sensTitle');
 
     // Section 06: Verification & Source Ledger
     const sec6 = r6?.sec6_resolution || r6?.sec6_verification || null;
     const sec6Rows = Array.isArray(sec6?.rows) && sec6.rows.length
-      ? sec6.rows
-      : [
+      ? sec6.rows.map(row => Array.isArray(row) ? row : [row.label, row.value])
+      : typed ? [] : [
           [tr('resSeed'), sec6?.seed || c.seed],
           [tr('resId'), `#${c.id}${tr('resIdNote')}`],
           [tr('resDate'), sec6?.due || sec6?.resolve_date || c.due],
@@ -4746,19 +4654,12 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
         ];
 
     paper.innerHTML = `
-      <div class="rp-eyebrow">
-        <span>LOKA RESEARCH · #${esc(c.id)}</span>
-        <span class="num">${agents} Agents · ${rounds} Rounds · ${esc(tr('duePrefix'))} ${esc(c.due)}</span>
-      </div>
-
+      ${header}
       <section class="rp-sec" data-rp-sec="rp-1">
         <h3><small>01</small> ${esc(sh[0])}</h3>
-        <p class="rp-lead">${esc(sec1Lead)}</p>
-        <div class="rp-kpis">
-          <div><div class="rp-kpi-lbl">${esc(tr('kpiVerdict'))}</div><div class="rp-kpi-val ${esc(c.tone || 'blue')} num">${esc(c.stat)}</div></div>
-          <div><div class="rp-kpi-lbl">${esc(tr('kpiPivot'))}</div><div class="rp-kpi-val blue num">${esc(r4.r)} · ${esc(r4.v)}</div></div>
-          <div><div class="rp-kpi-lbl">${esc(tr('kpiSent'))}</div><div class="rp-kpi-val num">${sb}% / ${sr}%</div></div>
-        </div>
+        ${typed && c.insight && c.insight !== sec1Lead ? `<p class="rp-lead">${esc(c.insight)}</p>` : ''}
+        ${prose(0, sec1Lead)}
+        ${kpis}
         <table class="rp-assumptions">
           ${sec1Assumptions.map(([k, v]) => `<tr><td>${esc(k)}</td><td>${esc(v)}</td></tr>`).join('')}
         </table>
@@ -4766,24 +4667,27 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
 
       <section class="rp-sec" data-rp-sec="rp-2">
         <h3><small>02</small> ${esc(sh[1])}</h3>
-        ${renderEconQuantBadge(c.econQuant)}
-        <p class="rp-lead" style="font-size:14px;color:var(--ink-2);">${esc(sec2Lead)}</p>
+        ${typed || c.historical_warning ? '' : renderEconQuantBadge(c.econQuant)}
+        ${prose(1, sec2Lead)}
+        ${boundary ? `<p class="rp-prose" role="note">${esc(measurement.reason)}</p>` : ''}
+        ${renderEvidence(evidence)}
         <div class="bars">
-          ${sec2Bars.map(b => `<div><div class="bar-head"><span>${esc(b.label)}</span><strong class="num">${esc(b.val)}</strong></div><div class="bar-track"><div class="bar-fill ${esc(b.tone || 'blue')}" style="width:${Math.max(4, Math.min(100, Number(b.pct) || 50))}%"></div></div></div>`).join('')}
+          ${sec2Bars.map(b => `<div><div class="bar-head"><span>${esc(b.label)}</span><strong class="num">${esc(b.val)}</strong></div><div class="bar-track"><div class="bar-fill ${esc(b.tone || 'blue')}" style="width:${Math.max(0, Math.min(100, Number(b.pct) || 0))}%"></div></div></div>`).join('')}
         </div>
       </section>
 
       <section class="rp-sec" data-rp-sec="rp-3">
         <h3><small>03</small> ${esc(sh[2])}</h3>
-        <p class="rp-lead" style="font-size:14px;color:var(--ink-2);">${esc(sec3Lead)}</p>
-        <div class="causal-flow">
+        ${prose(2, sec3Lead)}
+        <div class="causal-flow ${typed ? 'dynamic' : ''}">
           ${chain.map(st => `<div class="causal-step ${esc(st.cls)}"><div class="cs-num">${esc(st.k)}</div><div class="cs-title num">${esc(st.t)}</div><div class="cs-desc">${esc(st.d)}</div></div>`).join('')}
         </div>
       </section>
 
       <section class="rp-sec" data-rp-sec="rp-4">
         <h3><small>04</small> ${esc(sh[3])}</h3>
-        <table class="rp-table">
+        ${prose(3)}
+        <table class="rp-table ${matrixRows.length ? '' : 'hidden'}">
           <thead><tr><th>${esc(th[0])}</th><th>${esc(th[1])}</th><th>${esc(th[2])}</th><th>${esc(th[3])}</th></tr></thead>
           <tbody>
             ${matrixRows.map(en => `<tr><td>${esc(en.name)}</td><td class="wt num">${esc(en.w)}</td><td>${esc(en.d)}</td><td>${esc(en.meta)}</td></tr>`).join('')}
@@ -4793,27 +4697,25 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
 
       <section class="rp-sec" data-rp-sec="rp-5">
         <h3><small>05</small> ${esc(sh[4])}</h3>
-        <p class="rp-lead" style="font-size:14px;color:var(--ink-2);">${esc(sec5Lead)}</p>
-        <div class="sens-wrap">
-          <div class="sens-top"><span class="sens-label">${esc(sensSliderLabel)}</span><span class="sens-pct num" data-ref="sensPct">${state.sensValue}%</span></div>
-          <input type="range" class="sens-slider" data-ref="sensSlider" min="0" max="100" step="5" value="${state.sensValue}" />
-          <div class="sens-scale"><span>${esc(ss[0])}</span><span>${esc(ss[1])}</span><span>${esc(ss[2])}</span></div>
-          <div class="sens-result"><div class="sens-val ${esc(c.tone || 'blue')} num" data-ref="sensVal">${esc(c.stat)}</div><div class="sens-note" data-ref="sensNote"></div></div>
-          <div class="sens-actions">
-            <button type="button" class="btn-outline hidden" data-ref="btnSensRemix" data-action="remix-sensitivity"></button>
-          </div>
-        </div>
+        ${prose(4, sec5Lead)}
+        ${points.length ? `<div class="sens-wrap">
+          <div class="sens-top"><span class="sens-label">${esc(sensSliderLabel)}</span><span class="sens-pct num" data-ref="sensPct"></span></div>
+          ${points.length > 1 ? `<input type="range" class="sens-slider" data-ref="sensSlider" min="0" max="${points.length - 1}" step="1" value="${state.sensValue}" aria-label="${esc(sensSliderLabel)}" />
+          <div class="sens-scale">${points.map(p => `<span>${esc(p.axis)}</span>`).join('')}</div>` : ''}
+          <div class="sens-result" aria-live="polite"><div class="sens-val ${esc(c.tone || 'blue')} num" data-ref="sensVal"></div><div class="sens-note" data-ref="sensNote"></div></div>
+        </div>` : ''}
       </section>
 
       <section class="rp-sec" data-rp-sec="rp-6">
         <h3><small>06</small> ${esc(sh[5])}</h3>
+        ${prose(5)}
         <table class="rp-assumptions" style="margin-bottom:18px;">
           ${sec6Rows.map(([k, v]) => `<tr><td>${esc(k)}</td><td>${esc(v)}</td></tr>`).join('')}
         </table>
         <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;">
           <button type="button" class="btn-primary" data-action="remix-current">${esc(tr('remixFromReport'))}</button>
-          <button type="button" class="btn-outline" data-action="copy-md">${esc(tr('copyMd'))}</button>
-          <button type="button" class="btn-outline" data-action="download-pdf">${esc(tr('printPdf'))}</button>
+          <button type="button" class="btn-outline ${c.historical_warning ? 'hidden' : ''}" data-action="copy-md">${esc(tr('copyMd'))}</button>
+          <button type="button" class="btn-outline ${c.historical_warning ? 'hidden' : ''}" data-action="download-pdf">${esc(tr('printPdf'))}</button>
         </div>
       </section>
     `;
@@ -4825,7 +4727,11 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     if (!c) return;
     const sh = tr('secH');
     const r6 = c.report6 || null;
-    const md = (c._isReal && isLegacyDummyReport6(r6) && c.rawMarkdown) ? c.rawMarkdown : [
+    if (c.historical_warning) {
+      toast(c.historical_warning);
+      return;
+    }
+    const md = c.report_markdown || ((c._isReal && isLegacyDummyReport6(r6) && c.rawMarkdown) ? c.rawMarkdown : [
       `# ${c.title}`,
       `> ID: #${c.id} | ${c.agents} Agents · ${c.rounds} Rounds | ${tr('duePrefix')}: ${c.due}`,
       `> ${tr('resSeed')}: ${c.seed}`,
@@ -4848,16 +4754,24 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
       `## 06 ${sh[5]}`,
       `- ${tr('resSeed')}: ${c.seed}`,
       `- ${tr('resDate')}: ${c.due}`,
-    ].join('\n');
-    try { await navigator.clipboard.writeText(md); } catch {}
-    toast(tr('toastMd'));
+    ].join('\n'));
+    try {
+      await navigator.clipboard.writeText(md);
+      toast(tr('toastMd'));
+    } catch {
+      toast(state.uiLang === 'en' ? 'Could not copy the report.' : '报告复制失败。');
+    }
   }
 
   async function handleDownloadPdf() {
     const c = state.active;
+    if (c?.historical_warning) {
+      toast(c.historical_warning);
+      return;
+    }
     if (c && c._isReal && c.projectId) {
       try {
-        await downloadReportPdf(c.projectId, c.shareToken || null, `loka-${c.id}.pdf`);
+        await downloadReportPdf(c.projectId, c.shareToken || null, `loka-${c.id}.pdf`, state.uiLang);
         return;
       } catch (err) {
         console.warn('[v2] real PDF download failed, falling back to print:', err);
@@ -4938,10 +4852,7 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     setT('btnArtShareXhs', d.shareXhs);
     setT('btnVidShareX', d.shareX);
     setT('btnVidShareXhs', d.shareXhs);
-    setT('btnCopyArticle', d.copyArticle);
     setT('btnArtDlPng', d.dlVerdictPng);
-    setT('paAsideTitle', d.paAsideTitle);
-    setT('paAsideNote', d.paAsideNote);
     setT('btnPaGoReport', d.paGoReport);
     setT('btnDownloadPng', d.dlPng);
     setT('btnCopyLink', d.copyLink);
@@ -4981,7 +4892,7 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     q('langZh')?.classList.toggle('active', lang === 'zh');
     q('langEn')?.classList.toggle('active', lang === 'en');
     const nextCase = lc(state.active);
-    if (prevCase && nextCase && state.slots.event === prevCase.slots.event) {
+    if (state.screen !== 2 && prevCase && nextCase && state.slots.event === prevCase.slots.event) {
       state.slots = { ...nextCase.slots };
     }
     if (prevCase && nextCase && state.seed === prevCase.seed) {
@@ -5182,13 +5093,6 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
         const id = state.active.id;
         goScreen(1);
         setTimeout(() => remixCase(id), 140);
-        return;
-      }
-      if (act === 'remix-sensitivity') {
-        const id = state.active.id;
-        const pct = state.sensValue;
-        goScreen(1);
-        setTimeout(() => remixCase(id, { bufferPct: pct }), 140);
         return;
       }
       if (act === 'publish-plaza') { handlePublishToPlaza(); return; }

@@ -1,0 +1,251 @@
+"""Conditional V2 calculations. Only supplied constraints and eligible evidence
+can set the scale. Stress-test levels are assumptions, never observations.
+"""
+from __future__ import annotations
+
+from decimal import Decimal, ROUND_CEILING
+import re
+from urllib.parse import parse_qsl, urlsplit
+
+from .v2_metrics import number
+
+
+def localize_options(plans):
+    """Keep user labels intact. Accept optional translations without guessing by product."""
+    for plan in plans:
+        for key in ("label_zh", "label_en"):
+            if key in plan:
+                label = str(plan[key] or "").strip()
+                if label:
+                    plan[key] = label
+                else:
+                    del plan[key]
+
+
+def calculation_anchors(spec):
+    """Do not compute from context, stale partial results, or unresolved citations."""
+    bundle = spec.get("baseline_anchors")
+    if not isinstance(bundle, dict) or bundle.get("status") != "ok":
+        return []
+    rows = bundle.get("anchors")
+    if not isinstance(rows, list):
+        return []
+    accepted, seen, collisions = [], set(), set()
+    for row in rows:
+        if not isinstance(row, dict) or not row.get("id"):
+            continue
+        aid = row["id"]
+        if not isinstance(aid, str) or not re.fullmatch(r"S\d{1,4}", aid):
+            continue
+        if aid in seen:
+            collisions.add(aid)
+        seen.add(aid)
+        if row.get("verified") is not True or row.get("eligible") is not True:
+            continue
+        if row.get("role") not in ("unit_price", "daily_orders", "active_workers"):
+            continue
+        value = number(row.get("value"))
+        if not isinstance(row.get("value"), (int, float)) or value is None or value <= 0:
+            continue
+        try:
+            url = urlsplit(str(row.get("source") or ""))
+            if (url.scheme != "https" or not url.hostname or "@" in url.netloc or url.port not in (None, 443)
+                    or not re.fullmatch(r"(?:[a-z0-9-]+\.)+[a-z]{2,}", url.hostname)
+                    or url.hostname.endswith((".local", ".internal", ".localhost"))
+                    or any(re.search(r"token|secret|signature|auth|session|password|api[_-]?key", key, re.I)
+                           for key, _ in parse_qsl(url.query))):
+                continue
+        except ValueError:
+            continue
+        accepted.append(row)
+    return sorted((r for r in accepted if r["id"] not in collisions), key=lambda r: r["id"])
+
+
+def references(rows):
+    by_url = {}
+    for row in rows:
+        url = row["source"]
+        by_url.setdefault(url, dict(title=row.get("title") or urlsplit(url).hostname, url=url))
+    return list(by_url.values())
+
+
+# Only offers billed on a well-defined, repeatable unit are convertible to volume.
+_UNITS = {
+    "month": ("个付费客户月", "paid account-months"),
+    "year": ("个付费客户年", "paid account-years"),
+    "item": ("件", "items"),
+    "hour": ("个计费小时", "billable hours"),
+    "order": ("单", "orders"),
+    "session": ("场", "sessions"),
+    "project": ("个项目", "projects"),
+    "day": ("个计费日", "billable days"),
+    "ticket": ("张票", "tickets"),
+    "seat": ("个席位", "seats"),
+    "unit": ("个销售单位", "sales units"),
+}
+
+
+def _offers(spec, plans, currency):
+    # Join on stable plan identity, never the displayed position, title or search rank.
+    by_id = {p["id"]: p for p in plans if p.get("id")}
+    offers = []
+    for a in calculation_anchors(spec):
+        if a["role"] != "unit_price" or not isinstance(a.get("plan_id"), str):
+            continue
+        plan = by_id.get(a["plan_id"])
+        code, _, unit = str(a.get("unit") or "").partition("/")
+        if plan and currency == code and unit in _UNITS:
+            offers.append((plan, a, unit, Decimal(str(a["value"]))))
+    return offers
+
+
+def _ceil(value):
+    return int(value.to_integral_value(rounding=ROUND_CEILING))
+
+
+def _money(value):
+    return f"{value:,.2f}".removesuffix(".00")
+
+
+def operating_budget(spec):
+    return bool(re.search(
+        r"副业|创业|做生意|开店|经营|开办|开设|试卖|摆摊|销售|卖货|运营预算|启动资金|"
+        r"side (?:hustle|business)|(?:start|open|launch|run)(?:ing)? (?:a |an |my )?(?:business|shop|store|company|venture)|"
+        r"operating budget|startup|start-up|selling|commercial project",
+        f"{spec.get('event', '')} {spec.get('question', '')}", re.I
+    ))
+
+
+def _cash_threshold(spec, metric):
+    """Where outcome data are missing, compute required receipts at stated spending levels."""
+    if metric.get("target") not in ("rank", "positive", "net", "payback"):
+        return None
+    plans = spec.get("plans") or []
+    c = spec.get("constraints") or {}
+    budget = number(c.get("budget"))
+    currency = c.get("currency")
+    if (not budget or budget < 1 or currency not in ("CNY", "USD", "EUR", "GBP", "HKD", "JPY")
+            or metric.get("currency") != currency or spec.get("scope") not in ("personal", "org")):
+        return None
+    # Respect user-supplied economics, including zero costs. Never substitute a budget.
+    if any((p.get("currency") and p["currency"] != currency) or
+           any(k in p for k in ("cost", "base_return", "conversion", "risk", "monthly_cashflows"))
+           for p in plans):
+        return None
+    offers = _offers(spec, plans, currency)
+    q = f"{spec.get('event', '')} {spec.get('question', '')}"
+    # Portfolio capital, borrowed principal and personal savings are not operating costs.
+    if re.search(r"炒股|股票|债券|基金|定投|还贷|投资组合|\b(?:shares|stocks|bonds|portfolio|loans?|debt)\b", q, re.I):
+        return None
+    if not offers and not operating_budget(spec):
+        return None
+    h = re.fullmatch(r"([1-9]\d{0,2})([my])", metric.get("horizon", ""))
+    if not h:
+        return None
+    months = int(h[1]) * (12 if h[2] == "y" else 1)
+    b = Decimal(str(budget)).quantize(Decimal(".01"))
+    symbol = {"USD": "$", "CNY": "¥", "EUR": "€", "GBP": "£"}.get(currency, currency + " ")
+    hours = number(c.get("total_hours"))
+    weekly = number(c.get("weekly_hours"))
+    levels = []
+    for pct in (10, 50, 100):
+        spend = (b * pct / 100).quantize(Decimal(".01"))
+        levels.append((pct, spend, _ceil(spend / months)))
+    lo, mid, hi = (level[2] for level in levels)
+    span = f"{symbol}{lo:,}–{hi:,}" if lo != hi else f"{symbol}{lo:,}"
+    anchors = [a for _, a, _, _ in offers]
+    scenario = {}
+    for lang in ("zh", "en"):
+        zh = lang == "zh"
+
+        def t(cn, en):
+            return cn if zh else en
+
+        def label(plan):
+            return plan.get("label_" + lang) or plan["label"]
+
+        def quote(offer):
+            plan, a, unit, price = offer
+            amount = f"{price:,f}" if price.as_tuple().exponent < -2 else _money(price)
+            return f"{label(plan)} [{a['id']}] {symbol}{amount}/{unit}"
+
+        def volume(offer, spend, with_price=False):
+            plan, a, unit, price = offer
+            n = _ceil(spend / price)
+            qty = f"{n:,} {_UNITS[unit][0 if zh else 1]}"
+            net = n * price - spend
+            head = quote(offer) if with_price else f"{label(plan)} [{a['id']}]"
+            line = t(f"{head} 需 {qty}，净额 {symbol}{_money(net)}", f"{head} takes {qty}, leaving {symbol}{_money(net)}")
+            if unit == "hour" and hours is not None and hours >= 0:
+                line += (t("（超出全部可用工时）", " (exceeds available hours)") if n > hours else
+                         t(f"（占可用工时 {n / hours:.1%}）", f" ({n / hours:.1%} of available time)"))
+            return line + t("。", ".")
+
+        total = symbol + _money(b)
+        summary = t(f"若 {months} 个月花掉 {total} 预算的 10%～100%，月均回款需约 {span} 才能回本。花一半时约需 {symbol}{mid:,}/月。",
+                    f"Spending 10% to 100% of {total} over {months} months requires about {span} in monthly receipts to break even. At half the budget, aim for {symbol}{mid:,}/month.")
+        workings = [
+            t(f"以 {total} 为支出上限。期间总支出除以 {months} 个月，向上取整到整元，得到月均回本线。回款按退款后、扣平台费前计算，支出包含手续费、获客、交付和维护，个人时间另算。",
+              f"Divide total outlay by {months} months and round up to whole currency units. Use receipts after refunds and before fees. Include fees, acquisition, fulfillment and maintenance in spending. Track unpaid time separately."),
+            t("三档支出均为假设，未赋予发生概率。实际回款等于支出时刚好打平。",
+              "All three spending levels are hypothetical, with no assigned probabilities. Receipts equal to spending mean break-even."),
+        ]
+        if hours is not None and hours >= 0:
+            time = t(f"可用工时上限为 {hours:g} 小时，月均约 {hours/months:.1f} 小时。获客、返工和售后都要占用工时。",
+                     f"At most {hours:g} hours are available, about {hours/months:.1f} per month. Prospecting, revisions and support take time.")
+            if weekly is not None and weekly > 0:
+                time = t(f"按每周 {weekly:g} 小时，", f"The weekly limit is {weekly:g} hours. ") + time
+            workings.append(time)
+        if offers:
+            workings += [quote(o) for o in offers]
+            workings.append(t("只展示有匹配报价且币种相同的方案。每项单独计算，假设按报价全额收到款项，期间支出不随销量改变。"
+                              "所需总量为总支出除以单价后向上取整，净额为总量乘以单价再减总支出。报价不能证明有客户会购买。",
+                              "Each matched price in the same currency is tested separately. Assume full collection and unchanged spending. "
+                              "Round outlay divided by price up to a whole unit. Net cash equals those units times price less outlay. Quoted prices cannot establish demand."))
+        else:
+            workings.append(t("没有适用的同币种单价，只计算回款门槛。请用实际到手单价和可交付数量验证。",
+                              "Without a matching price in the same currency, only the receipts threshold is available. Check it against actual prices and feasible volume."))
+        cases = []
+        for pct, spend, monthly in levels:
+            detail = t(f"假设花掉 {pct}% 预算，共 {symbol}{_money(spend)}，月均需收约 {symbol}{monthly:,}。",
+                       f"Assume {pct}% of the budget is spent, {symbol}{_money(spend)} total. Break-even takes about {symbol}{monthly:,} per month.")
+            if hours is not None and hours > 0:
+                per_hour = (spend / Decimal(str(hours))).quantize(Decimal(".01"), rounding=ROUND_CEILING)
+                detail += t(f"即使用足全部工时，每小时也要平均收回 {symbol}{_money(per_hour)}。",
+                            f" Even using every available hour, receipts must average {symbol}{_money(per_hour)} per hour.")
+            cases.append(t("", " ").join([detail, *(volume(o, spend) for o in offers)]))
+        decision = t("先用小额试卖核对实际到账和工时，再决定是否增加支出。签约额和试用人数都不能当作回款。",
+                     "Check actual payments and hours on a small paid trial before raising the spending cap. Contracts and trials alone do not fund expansion.")
+        middle = symbol + _money(levels[1][1])
+        article = t(f"手上的 {total} 不必一次花完。假设先花一半，要在 {months} 个月收回 {middle}，平均每月得有约 {symbol}{mid:,} 到账。",
+                    f"Suppose you spend half of the {total} available. Recovering {middle} in {months} months takes about {symbol}{mid:,} in monthly receipts.")
+        if offers:
+            article += t("按各自的参考报价，假设支出不再增加，整个周期分别需要以下业务量。", " At the reference prices and fixed spending, consider each option separately. ")
+            article += t("", " ").join(volume(o, levels[1][1], with_price=True) for o in offers)
+        scenario[lang] = dict(stat=span, summary=summary, workings=workings, cases=cases,
+                              decision=decision, article=article, sources=references(anchors))
+    return dict(label_zh="月均回本所需回款", label_en="Monthly receipts to break even",
+                reason_zh="缺少可核实的销量、成本或波动记录，先计算回本门槛，无法据此估计收益排名或成功概率。",
+                reason_en="Sales, cost or volatility evidence is incomplete. Break-even thresholds do not establish return rankings or probabilities.",
+                unit=currency + "/month", scenario=scenario, used_anchor_ids=[a["id"] for a in anchors])
+
+
+def apply_evidence_tier(spec, result):
+    metric = result["metric"]
+    result["used_anchor_ids"] = []
+    if metric["status"] != "insufficient":
+        metric["tier"] = "direct"
+        return result
+    from .v2_mobility import mobility_scenario
+    alternative = _cash_threshold(spec, metric) or mobility_scenario(spec, metric)
+    if not alternative:
+        metric["tier"] = "qualitative"
+        return result
+    result["used_anchor_ids"] = alternative.pop("used_anchor_ids", [])
+    scenario = alternative.pop("scenario")
+    metric.update(requested_zh=metric["label_zh"], requested_en=metric["label_en"],
+                  requested_kind=metric["kind"], requested_unit=metric["unit"],
+                  kind="range", status="conditional", tier="conditional", **alternative)
+    result.update(scenario=scenario, headline_formatted=scenario["zh"]["stat"],
+                  primary_metric_label=metric["label_zh"], models_used=[])
+    return result

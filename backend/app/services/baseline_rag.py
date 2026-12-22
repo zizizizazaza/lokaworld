@@ -111,7 +111,7 @@ def _default_search_fn(query: str, max_results: int = 4) -> List[Dict[str, Any]]
         if not ws.is_configured():
             return []
         res = ws.search(query, max_results=max_results)
-        return res if isinstance(res, list) else []
+        return res if isinstance(res, list) else (res.get("results") or [])
     except Exception as exc:  # noqa: BLE001
         logger.debug(f"baseline_rag web_search skipped: {exc}")
         return []
@@ -203,6 +203,8 @@ def build_pre_sim_baseline(
     llm_fn: Optional[LlmFn] = None,
     search_fn: Optional[SearchFn] = None,
     current_year: Optional[int] = None,
+    v2_spec: Optional[Dict[str, Any]] = None,
+    cancel_check: Optional[Callable[[], None]] = None,
 ) -> Dict[str, Any]:
     """Build calibrated recent-12-month baseline anchors and sub-dimension splits.
 
@@ -210,6 +212,12 @@ def build_pre_sim_baseline(
     """
     as_of_year = int(current_year or datetime.utcnow().year)
     geo_list = [str(c).strip() for c in (countries or []) if str(c).strip()]
+    if v2_spec is not None:
+        # Keep free-form decompositions out of the V2 numeric solver. V2 binds
+        # each observation to a retrieved excerpt before it can be used.
+        from .v2_evidence import retrieve_baseline
+        return retrieve_baseline(requirement, v2_spec, geo_list, time_horizon, as_of_year,
+                                 llm_fn, search_fn, cancel_check)
     searcher = search_fn if search_fn is not None else _default_search_fn
     completer = llm_fn if llm_fn is not None else _default_llm_fn()
 

@@ -3,7 +3,7 @@
 Zero OASIS dependency, zero external numeric pip dependencies.
 Implements the 3 core simulation stages preceding verdict synthesis:
   1. build_v2_world          -> 00_world.json (world_spec)
-  2. run_v2_quant_stage      -> 04b_econ_quant.json (IO / CGE / MC + 5-level grid)
+  2. run_v2_quant_stage      -> 04b_econ_quant.json (metric-aware calculation and optional sensitivity)
   3. run_v2_agent_simulation -> 03d_profiles.json, 04e_actions.jsonl, 04c_v2_trajectory.json
 """
 
@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from ..utils.logger import get_logger
-from . import econ_models
+from . import econ_models, v2_metrics, v2_evidence
 from .horizon_utils import parse_horizon
 
 logger = get_logger("mirofish.v2_engine")
@@ -143,57 +143,7 @@ def _extract_plans_from_slots(
     scope: str,
     slots: Optional[Dict[str, Any]],
 ) -> List[Dict[str, Any]]:
-    """Extract candidate plans from slots (org Plan A/B/C/D or multi-option personal)."""
-    s = slots if isinstance(slots, dict) else {}
-    labels: List[str] = []
-
-    for key in ("planA", "plan_a", "optionA", "option_a"):
-        val = str(s.get(key) or "").strip()
-        if val:
-            labels.append(val)
-            break
-    for key in ("planB", "plan_b", "optionB", "option_b"):
-        val = str(s.get(key) or "").strip()
-        if val:
-            labels.append(val)
-            break
-
-    extra = s.get("extraPlans") or s.get("extra_plans") or s.get("plans") or []
-    if isinstance(extra, list):
-        for item in extra:
-            if isinstance(item, dict):
-                v = str(item.get("label") or item.get("value") or item.get("name") or "").strip()
-            else:
-                v = str(item or "").strip()
-            if v and v not in labels:
-                labels.append(v)
-
-    # Also detect "A vs B" / "方案A...方案B" in question for org/personal
-    if len(labels) < 2 and scope in ("org", "personal"):
-        m_vs = re.split(r"\s+(?:vs\.?|VS\.?|还是|对比)\s+", question or "")
-        if len(m_vs) >= 2:
-            for part in m_vs[:4]:
-                clean = part.strip(" ？?，,。.")[-40:]
-                if clean and clean not in labels:
-                    labels.append(clean)
-
-    if scope == "org" and len(labels) < 2:
-        labels = ["方案 A（保守稳健路径）", "方案 B（激进扩张路径）"]
-
-    if len(labels) < 2:
-        return []
-
-    plans: List[Dict[str, Any]] = []
-    for idx, lbl in enumerate(labels[:4]):
-        plans.append({
-            "id": f"plan_{chr(97 + idx)}",
-            "label": lbl[:60],
-            "base_return": round(115.0 - idx * 9.0, 1),
-            "cost": round(38.0 + idx * 6.0, 1),
-            "risk": round(0.24 + idx * 0.07, 2),
-            "conversion": round(0.64 - idx * 0.05, 2),
-        })
-    return plans
+    return v2_metrics.extract_plans(question, scope, slots)
 
 
 # ---------------------------------------------------------------------------
@@ -207,10 +157,12 @@ _WORLD_SYS = (
     "Rules:\n"
     "- Be concrete, domain-authentic, and avoid generic boilerplate.\n"
     "- Provide 3-4 core institutions (`insts`) and 3-4 affected cohorts (`cohorts`).\n"
-    "- Provide realistic numeric parameters for quantitative IO/CGE/Monte Carlo modeling.\n"
-    "- If the scenario compares plans/options (e.g. scope='org' or Plan A vs Plan B), "
-    "populate `plans` with realistic base_return, cost, risk (0.05..0.85), conversion (0.05..0.95).\n"
-    "- Keep bilingual metric labels (`primary_metric_zh`, `primary_metric_en`).\n"
+    "- Institutions must be actual types of organizations with staff, never constraints, mechanisms, pressures or costs.\n"
+    "- Use only numbers explicitly given in user inputs or excerpts. Mark unsupported parameters unknown.\n"
+    "- Describe the mechanisms and uncertainty, never pre-write results in behavior or constraint fields.\n"
+    "- Copy decision options exactly as given into plans, for all scopes. Never include external factors, "
+    "institutions or affected groups in the alternatives. Do not invent financial assumptions.\n"
+    "- Weights describe relative simulation sampling only, never outcome probabilities.\n"
     "- Output STRICT JSON only, no markdown fences, no commentary."
 )
 
@@ -234,163 +186,50 @@ def _deterministic_world_fallback(
     event_hint = str(s.get("event") or s.get("change") or question or "").strip()[:80]
     metric_hint = str(s.get("metric") or "").strip()
 
-    # Use topic_analysis structure if user confirmed institutions upstream
-    ta_struct = (topic_analysis or {}).get("structure") if isinstance(topic_analysis, dict) else None
-    insts: List[Dict[str, Any]] = []
-    if isinstance(ta_struct, list) and ta_struct:
-        for idx, item in enumerate(ta_struct[:4]):
-            if not isinstance(item, dict):
-                continue
-            name = str(item.get("name") or f"核心机构 {idx + 1}")[:40]
-            mandate = str(item.get("mandate") or "制定规则与资源分配")[:80]
-            insts.append({
-                "name": name,
-                "name_en": name,
-                "w": f"{38 - idx * 7}% 权重",
-                "w_en": f"{38 - idx * 7}% weight",
-                "d": mandate,
-                "d_en": mandate,
-                "p": [["杠杆", "定价/配额"], ["立场", "博弈应对" if idx % 2 else "主动推进"], ["约束", "合规与现金流"]],
-                "p_en": [["Lever", "Pricing/Quota"], ["Stance", "Reactive" if idx % 2 else "Proactive"], ["Constraint", "Compliance & Cashflow"]],
-                "weight": round(0.32 - idx * 0.05, 2),
-                "exposure": 0.55 if idx == 0 else -0.32,
-                "elasticity": round(0.85 + idx * 0.12, 2),
-                "adaptation_speed": round(0.58 - idx * 0.08, 2),
-            })
+    # Keep the fallback qualitative. No made-up prices, quotas or shocks.
+    ta = topic_analysis if isinstance(topic_analysis, dict) else {}
+    insts = []
+    for item in (ta.get("structure") or [])[:4]:
+        if isinstance(item, dict) and item.get("name"):
+            name = str(item["name"]).strip()
+            mandate = str(item.get("mandate") or "")
+            insts.append({"name": name, "name_en": name, "w": "参与方", "w_en": "Participant",
+                          "d": mandate, "d_en": mandate, "p": [], "p_en": [],
+                          "weight": 1, "exposure": 0})
+    if not insts:
+        insts.append({"name": "决策者", "name_en": "Decision maker", "w": "执行", "w_en": "Execution",
+                      "d": "核对可用资源和限制条件", "d_en": "Check available resources and constraints.",
+                      "weight": 1, "exposure": 0, "p": [], "p_en": []})
+    cohorts = []
+    for name, name_en, d, d_en in (
+        ("直接参与者", "Direct participants", "确认结果如何衡量", "Define how to measure the outcome."),
+        ("受影响者", "Affected parties", "核对执行过程的额外成本", "Check for additional costs during implementation."),
+        ("独立观察者", "Observers", "寻找会改变结论的证据", "Identify evidence that could change the conclusion."),
+    ):
+        cohorts.append({"name": name, "name_en": name_en, "w": "观察视角", "w_en": "Perspective",
+                        "d": d, "d_en": d_en, "weight": 1, "exposure": 0, "p": [], "p_en": []})
 
-    if len(insts) < 3:
-        if scope == "org" or plans:
-            insts = [
-                {
-                    "name": "增长与商业化团队", "name_en": "Growth & Monetization Team",
-                    "w": "核心执行", "w_en": "Core execution",
-                    "d": "主导方案落地节奏、获客漏斗与定价实验", "d_en": "Drives rollout cadence, acquisition funnel, and pricing tests",
-                    "p": [["目标", "ROI / 转化率"], ["工具", "定价与渠道"], ["立场", "追求效率"]],
-                    "p_en": [["Goal", "ROI / Conversion"], ["Lever", "Pricing & Channels"], ["Stance", "Efficiency-first"]],
-                    "weight": 0.34, "exposure": 0.62, "elasticity": 0.95, "adaptation_speed": 0.72,
-                },
-                {
-                    "name": "竞品与替代供给方", "name_en": "Incumbent Competitors",
-                    "w": "价格反制", "w_en": "Price retaliation",
-                    "d": "在 2–4 周内跟进补贴或推出免费替代功能", "d_en": "Matches discounts or launches free substitutes within 2-4 weeks",
-                    "p": [["响应", "2–4 周"], ["工具", "捆绑补贴"], ["立场", "防守份额"]],
-                    "p_en": [["Lag", "2-4 weeks"], ["Lever", "Bundled rebates"], ["Stance", "Defend share"]],
-                    "weight": 0.30, "exposure": -0.45, "elasticity": 1.15, "adaptation_speed": 0.65,
-                },
-                {
-                    "name": "渠道与生态平台", "name_en": "Distribution Platforms",
-                    "w": "流量分配", "w_en": "Traffic allocation",
-                    "d": "按点击转化与留存信号动态调整曝光权重", "d_en": "Dynamically reweights reach based on conversion and retention",
-                    "p": [["抽佣", "15–30%"], ["规则", "留存加权"], ["立场", "中性套利"]],
-                    "p_en": [["Take rate", "15-30%"], ["Rule", "Retention weighted"], ["Stance", "Neutral"]],
-                    "weight": 0.24, "exposure": 0.35, "elasticity": 0.80, "adaptation_speed": 0.50,
-                },
-            ]
-        elif scope == "personal":
-            insts = [
-                {
-                    "name": "招聘与甲方预算方", "name_en": "Hiring & Client Budget Holders",
-                    "w": "需求闸门", "w_en": "Demand gatekeeper",
-                    "d": "按确定性交付与成本回报筛选候选方案", "d_en": "Filters options by delivery certainty and payback period",
-                    "p": [["周期", "4–8 周"], ["偏好", "可验证案例"], ["立场", "规避风险"]],
-                    "p_en": [["Cycle", "4-8 weeks"], ["Bias", "Verified proof"], ["Stance", "Risk-averse"]],
-                    "weight": 0.35, "exposure": 0.45, "elasticity": 0.90, "adaptation_speed": 0.55,
-                },
-                {
-                    "name": "行业平台与算法分发", "name_en": "Platform & Algorithm Distribution",
-                    "w": "获客杠杆", "w_en": "Distribution lever",
-                    "d": "放大头部转化内容，同时抬高冷启动边际获客成本", "d_en": "Amplifies top converters while raising cold-start CAC",
-                    "p": [["波动", "高"], ["门槛", "冷启动 60 天"], ["立场", "马太效应"]],
-                    "p_en": [["Volatility", "High"], ["Barrier", "60d cold start"], ["Stance", "Winner-take-most"]],
-                    "weight": 0.30, "exposure": -0.35, "elasticity": 1.20, "adaptation_speed": 0.68,
-                },
-                {
-                    "name": "宏观利率与行业周期", "name_en": "Macro & Sector Cycle",
-                    "w": "外部约束", "w_en": "Macro constraint",
-                    "d": "决定现金流折现与试错窗口的安全边际", "d_en": "Sets cashflow runway safety margin and trial window",
-                    "p": [["现金垫", "6–12 月"], ["风险", "尾部回撤"], ["立场", "硬约束"]],
-                    "p_en": [["Runway", "6-12 mos"], ["Risk", "Tail drawdown"], ["Stance", "Hard constraint"]],
-                    "weight": 0.25, "exposure": -0.50, "elasticity": 0.85, "adaptation_speed": 0.42,
-                },
-            ]
-        else:
-            insts = [
-                {
-                    "name": "头部技术与资本推动方", "name_en": "Lead Tech & Capital Operators",
-                    "w": "核心供给", "w_en": "Primary supply",
-                    "d": "以规模化降本抢占市场份额，引发结构性替代", "d_en": "Scales cost reductions rapidly, triggering structural substitution",
-                    "p": [["策略", "激进渗透"], ["杠杆", "边际成本"], ["立场", "坚定扩张"]],
-                    "p_en": [["Strategy", "Aggressive"], ["Lever", "Marginal cost"], ["Stance", "Expansionist"]],
-                    "weight": 0.34, "exposure": 0.62, "elasticity": 0.78, "adaptation_speed": 0.62,
-                },
-                {
-                    "name": "监管与政策制定机构", "name_en": "Regulatory Authorities",
-                    "w": "关键阈值", "w_en": "Policy threshold",
-                    "d": "在市场失衡与社会反馈突破红线后介入设定缓冲机制", "d_en": "Intervenes with guardrails once displacement crosses redlines",
-                    "p": [["工具", "配额/过渡税"], ["滞后", "2–3 轮"], ["立场", "审慎平衡"]],
-                    "p_en": [["Tool", "Quota/Levy"], ["Lag", "2-3 rounds"], ["Stance", "Prudent"]],
-                    "weight": 0.28, "exposure": -0.25, "elasticity": 0.65, "adaptation_speed": 0.35,
-                },
-                {
-                    "name": "下游平台与中介网络", "name_en": "Downstream Platforms & Intermediaries",
-                    "w": "溢出承接", "w_en": "Spillover absorber",
-                    "d": "承接跨行业供给涌入并自动重新定价，放大二阶传导", "d_en": "Absorbs cross-sector supply inflows and reprices dynamically",
-                    "p": [["弹性", "极高"], ["机制", "动态调价"], ["立场", "顺势压价"]],
-                    "p_en": [["Elasticity", "Very high"], ["Mechanism", "Dynamic pricing"], ["Stance", "Opportunistic"]],
-                    "weight": 0.28, "exposure": 0.40, "elasticity": 1.18, "adaptation_speed": 0.74,
-                },
-            ]
-
-    primary_target = target_hint or ("核心受冲击群体" if scope == "world" else ("核心决策用户群" if scope == "org" else "个人决策主体"))
-    cohorts: List[Dict[str, Any]] = [
-        {
-            "name": primary_target[:28], "name_en": primary_target[:28] if primary_target.isascii() else "Primary Affected Cohort",
-            "w": "38%", "w_en": "38%",
-            "d": "直面第一轮冲击，现金流与议价权承压最直接", "d_en": "Faces direct first-order shock with immediate cashflow pressure",
-            "p": [["现金垫", "2.2 月"], ["切换成本", "中低"], ["敏感度", "极高"]],
-            "p_en": [["Runway", "2.2 mos"], ["Switch cost", "Low-Med"], ["Sensitivity", "Very High"]],
-            "weight": 0.38, "exposure": -0.92, "elasticity": 1.28, "switching_friction": 0.26,
-        },
-        {
-            "name": "相邻溢出承接群体", "name_en": "Adjacent Spillover Pool",
-            "w": "34%", "w_en": "34%",
-            "d": "原本不在冲击中心，但承接跨界涌入供给导致单价被砸穿", "d_en": "Indirectly hit as displaced supply floods into their pool",
-            "p": [["供给变动", "+34%"], ["议价权", "快速下滑"], ["敏感度", "极高"]],
-            "p_en": [["Supply shift", "+34%"], ["Pricing power", "Eroding"], ["Sensitivity", "Very High"]],
-            "weight": 0.34, "exposure": -0.84, "elasticity": 1.42, "switching_friction": 0.22,
-        },
-        {
-            "name": "头部适应与受益群体", "name_en": "Adaptive Beneficiaries",
-            "w": "28%", "w_en": "28%",
-            "d": "利用新工具或低价红利压缩成本、扩大净收益", "d_en": "Captures cost arbitrage and efficiency gains from the shift",
-            "p": [["转化率", "高"], ["切换成本", "低"], ["敏感度", "中等"]],
-            "p_en": [["Adoption", "High"], ["Switch cost", "Low"], ["Sensitivity", "Moderate"]],
-            "weight": 0.28, "exposure": 0.54, "elasticity": 0.88, "switching_friction": 0.45,
-        },
-    ]
-
-    shock_mag = 0.24 if (plans or scope == "org") else -0.26
-    pm_zh = metric_hint or ("最优方案胜率" if plans else "核心群体净收益变化")
-    pm_en = metric_hint if (metric_hint and metric_hint.isascii()) else ("Winning Plan Probability" if plans else "Primary Cohort Net Income Shift")
-
+    constraints = v2_metrics.constraints(question, s, time_horizon)
+    inputs = {"requested_metric": metric_hint, "target": target_hint, "event": event_hint, "constraints": constraints,
+              "plans": plans, "time_horizon": time_horizon, "question": question, "scope": scope}
+    metric = v2_metrics.metric_for(inputs)
+    for key in ("shock_magnitude", "shock_unit", "sectors", "active_riders", "daily_orders"):
+        if key in s:
+            inputs[key] = s[key]
     return {
-        "question": question,
-        "scope": scope or "world",
         "category": cat,
-        "seed_label": seed_label or (f"已上传参考材料（{len(doc_text)} 字符）" if doc_text else "多智能体结构化基准锚点"),
-        "seed_label_en": seed_label if (seed_label and seed_label.isascii()) else (f"Grounded in uploaded context ({len(doc_text)} chars)" if doc_text else "Multi-agent structural baseline anchor"),
+        "seed_label": seed_label or (f"已上传参考材料（{len(doc_text)} 字符）" if doc_text else "用户设定的情景"),
+        "seed_label_en": seed_label if (seed_label and seed_label.isascii()) else (f"Grounded in uploaded context ({len(doc_text)} chars)" if doc_text else "User-defined scenario"),
         "due_date": due,
-        "time_horizon": time_horizon or "12w",
-        "shock_magnitude": shock_mag,
-        "shock_unit": "%",
-        "primary_metric_zh": pm_zh,
-        "primary_metric_en": pm_en,
-        "primary_metric_label": pm_zh,
-        "summary_zh": f"围绕「{event_hint}」构建 {len(insts)} 个核心机构与 {len(cohorts)} 类关键群体的二阶传导模型。",
-        "summary_en": f"Causal spillover model linking {len(insts)} core institutions and {len(cohorts)} stakeholder cohorts over {time_horizon or '12w'}.",
+        **inputs,
+        "metric": metric,
+        "primary_metric_zh": metric["label_zh"],
+        "primary_metric_en": metric["label_en"],
+        "primary_metric_label": metric["label_zh"],
+        "summary_zh": f"围绕「{event_hint}」比较可行条件与尚待验证的假设。",
+        "summary_en": "Compare the conditions for each outcome and identify assumptions to verify.",
         "insts": insts,
         "cohorts": cohorts,
-        "plans": plans,
         "has_doc_grounding": bool(doc_text and doc_text.strip()),
     }
 
@@ -425,31 +264,9 @@ def _normalize_world_spec(
     if raw.get("category") in ("personal", "org", "world", "polymarket", "invest", "cashflow", "kol"):
         out["category"] = raw["category"]
 
-    for key in ("primary_metric_zh", "primary_metric_en", "summary_zh", "summary_en", "seed_label", "seed_label_en"):
-        val = str(raw.get(key) or "").strip()
-        if val:
-            out[key] = val[:160]
-    out["primary_metric_label"] = out["primary_metric_zh"]
-
-    try:
-        sm = float(raw.get("shock_magnitude"))
-        if not math.isnan(sm) and not math.isinf(sm):
-            if abs(sm) > 1.5 and str(raw.get("shock_unit") or "%") == "%":
-                sm = sm / 100.0
-            out["shock_magnitude"] = max(-0.80, min(0.80, sm))
-    except (TypeError, ValueError):
-        pass
-
-    su = str(raw.get("shock_unit") or "").strip()
-    if su in ("%", "$", "x", "×", "pt"):
-        out["shock_unit"] = su
-
-    # Always honor horizon-derived due_date unless LLM gave a valid future YYYY-MM-DD
-    raw_due = str(raw.get("due_date") or "").strip()
-    if re.match(r"^\d{4}-\d{2}-\d{2}$", raw_due):
-        out["due_date"] = raw_due
-    else:
-        out["due_date"] = _compute_due_date(time_horizon)
+    for key in ("summary_zh", "summary_en"):
+        if raw.get(key):
+            out[key] = str(raw[key]).strip()
 
     def _clean_pairs(pairs: Any, default_pairs: List[List[str]]) -> List[List[str]]:
         if not isinstance(pairs, list):
@@ -457,32 +274,32 @@ def _normalize_world_spec(
         cleaned: List[List[str]] = []
         for item in pairs[:3]:
             if isinstance(item, (list, tuple)) and len(item) >= 2:
-                k = _smart_clip(item[0], 36)
-                v = _smart_clip(item[1], 48)
+                k = str(item[0]).strip()
+                v = str(item[1]).strip()
                 if k and v:
                     cleaned.append([k, v])
-        return cleaned if len(cleaned) >= 2 else default_pairs
+        return cleaned or default_pairs
 
     raw_insts = raw.get("insts")
     if isinstance(raw_insts, list) and len(raw_insts) >= 2:
         norm_insts: List[Dict[str, Any]] = []
-        for idx, ins in enumerate(raw_insts[:4]):
+        for ins in raw_insts:
             if not isinstance(ins, dict):
                 continue
-            name = _smart_clip(ins.get("name"), 56)
+            name = str(ins.get("name") or "").strip()
             if not name:
                 continue
-            name_en = _smart_clip(ins.get("name_en") or name, 64)
-            w_zh = _smart_clip(ins.get("w") or f"{35 - idx * 6}% 权重", 28)
-            w_en = _smart_clip(ins.get("w_en") or w_zh, 32)
-            d_zh = _smart_clip(ins.get("d"), 180)
-            d_en = _smart_clip(ins.get("d_en") or d_zh, 220)
-            p_zh = _clean_pairs(ins.get("p"), [["杠杆", "定价/政策"], ["立场", "主动应对"]])
+            name_en = str(ins.get("name_en") or name).strip()
+            w_zh = str(ins.get("w") or "参与方").strip()
+            w_en = str(ins.get("w_en") or w_zh).strip()
+            d_zh = str(ins.get("d") or "").strip()
+            d_en = str(ins.get("d_en") or d_zh).strip()
+            p_zh = _clean_pairs(ins.get("p"), [])
             p_en = _clean_pairs(ins.get("p_en"), p_zh)
             try:
-                exp = max(-1.4, min(1.4, float(ins.get("exposure", 0.5 if idx == 0 else -0.3))))
+                exp = max(-1.4, min(1.4, float(ins.get("exposure", 0))))
             except (TypeError, ValueError):
-                exp = 0.5 if idx == 0 else -0.3
+                exp = 0.0
             try:
                 elas = max(0.3, min(2.2, float(ins.get("elasticity", 0.9))))
             except (TypeError, ValueError):
@@ -492,7 +309,7 @@ def _normalize_world_spec(
                 "w": w_zh, "w_en": w_en,
                 "d": d_zh or "核心机构参与方", "d_en": d_en or "Core institutional actor",
                 "p": p_zh, "p_en": p_en,
-                "weight": round(max(0.12, min(0.50, float(ins.get("weight") or (0.34 - idx * 0.05)))), 2),
+                "weight": round(max(0.12, min(0.50, float(ins.get("weight") or 0.25))), 2),
                 "exposure": round(exp, 3),
                 "elasticity": round(elas, 3),
                 "adaptation_speed": round(max(0.15, min(0.90, float(ins.get("adaptation_speed") or 0.55))), 3),
@@ -503,27 +320,24 @@ def _normalize_world_spec(
     raw_cohorts = raw.get("cohorts")
     if isinstance(raw_cohorts, list) and len(raw_cohorts) >= 2:
         norm_cohorts: List[Dict[str, Any]] = []
-        for idx, c in enumerate(raw_cohorts[:4]):
+        for c in raw_cohorts:
             if not isinstance(c, dict):
                 continue
-            name = _smart_clip(c.get("name"), 56)
+            name = str(c.get("name") or "").strip()
             if not name:
                 continue
-            name_en = _smart_clip(c.get("name_en") or name, 64)
-            try:
-                wt = max(0.10, min(0.65, float(c.get("weight", 0.33))))
-            except (TypeError, ValueError):
-                wt = 0.33
-            w_zh = _smart_clip(c.get("w") or f"{int(round(wt * 100))}%", 24)
-            w_en = _smart_clip(c.get("w_en") or w_zh, 28)
-            d_zh = _smart_clip(c.get("d"), 180)
-            d_en = _smart_clip(c.get("d_en") or d_zh, 220)
-            p_zh = _clean_pairs(c.get("p"), [["缓冲垫", "2–3 月"], ["敏感度", "高"]])
+            name_en = str(c.get("name_en") or name).strip()
+            wt = max(0, v2_metrics.number(c.get("weight", 1)) or 0)
+            w_zh = str(c.get("w") or f"{int(round(wt * 100))}%").strip()
+            w_en = str(c.get("w_en") or w_zh).strip()
+            d_zh = str(c.get("d") or "").strip()
+            d_en = str(c.get("d_en") or d_zh).strip()
+            p_zh = _clean_pairs(c.get("p"), [])
             p_en = _clean_pairs(c.get("p_en"), p_zh)
             try:
-                exp = max(-1.4, min(1.4, float(c.get("exposure", -0.85 if idx < 2 else 0.45))))
+                exp = max(-1.4, min(1.4, float(c.get("exposure", 0))))
             except (TypeError, ValueError):
-                exp = -0.85 if idx < 2 else 0.45
+                exp = 0.0
             try:
                 fric = max(0.08, min(0.90, float(c.get("switching_friction", 0.32))))
             except (TypeError, ValueError):
@@ -556,66 +370,49 @@ def _normalize_world_spec(
             new_coh = {
                 "name": cname,
                 "name_en": cname,
-                "w": "20%",
-                "w_en": "20%",
                 "d": "用户指定独立追踪的受影响观察群体",
                 "d_en": "User-specified custom cohort tracked independently",
-                "p": [["来源", "用户追加"], ["敏感度", "高"]],
-                "p_en": [["Source", "Custom"], ["Sensitivity", "High"]],
-                "weight": 0.22,
-                "exposure": -0.65,
-                "elasticity": 1.15,
-                "switching_friction": 0.35,
+                "p": [["来源", "用户追加"]],
+                "p_en": [["Source", "Custom"]],
+                "weight": sum(c["weight"] for c in cohorts_list) / max(1, len(cohorts_list)),
+                "exposure": 0,
                 "is_custom": True,
             }
-            if len(cohorts_list) >= 4:
-                # Replace the last non-custom cohort so custom cohorts never get dropped
-                replaced = False
-                for ridx in range(len(cohorts_list) - 1, -1, -1):
-                    if not cohorts_list[ridx].get("is_custom"):
-                        cohorts_list[ridx] = new_coh
-                        replaced = True
-                        break
-                if not replaced:
-                    cohorts_list.append(new_coh)
-            else:
-                cohorts_list.append(new_coh)
+            cohorts_list.append(new_coh)
             existing_lower.add(cname.lower())
         out["cohorts"] = cohorts_list
 
-    # Normalize cohort weights so they always sum cleanly to 1.0 (100%)
-    cohs = out.get("cohorts") or []
-    if cohs:
-        total_w = sum(max(0.05, float(c.get("weight") or 0.25)) for c in cohs) or 1.0
-        running = 0
-        for idx, c in enumerate(cohs):
-            norm_w = max(0.05, float(c.get("weight") or 0.25)) / total_w
-            if idx == len(cohs) - 1:
-                pct_int = max(5, 100 - running)
-            else:
-                pct_int = max(5, int(round(norm_w * 100)))
-                running += pct_int
-            c["weight"] = round(pct_int / 100.0, 3)
-            c["w"] = f"{pct_int}%"
-            c["w_en"] = f"{pct_int}%"
+    # Largest remainders avoid over-allocation and preserve all visible groups.
+    cohorts = out.get("cohorts") or []
+    if cohorts:
+        weights = [max(0, v2_metrics.number(c.get("weight")) or 0) for c in cohorts]
+        if not sum(weights):
+            weights = [1] * len(cohorts)
+        scaled = [100 * w / sum(weights) for w in weights]
+        shares = [int(w) for w in scaled]
+        remainder_order = sorted(range(len(shares)), key=lambda i: (shares[i] - scaled[i], cohorts[i]["name"]))
+        for i in remainder_order[:100 - sum(shares)]:
+            shares[i] += 1
+        for c, share in zip(cohorts, shares):
+            c.update(weight=share / 100, w=f"{share}%", w_en=f"{share}%")
 
-    raw_plans = raw.get("plans")
-    if isinstance(raw_plans, list) and len(raw_plans) >= 2:
-        norm_plans: List[Dict[str, Any]] = []
-        for idx, pl in enumerate(raw_plans[:6]):
-            if not isinstance(pl, dict):
-                continue
-            lbl = str(pl.get("label") or pl.get("name") or f"Plan {chr(65 + idx)}").strip()[:60]
-            norm_plans.append({
-                "id": f"plan_{chr(97 + idx)}",
-                "label": lbl,
-                "base_return": round(float(pl.get("base_return") or (110.0 - idx * 10.0)), 2),
-                "cost": round(max(0.0, float(pl.get("cost") or (35.0 + idx * 5.0))), 2),
-                "risk": round(max(0.05, min(0.88, float(pl.get("risk") or (0.25 + idx * 0.06)))), 3),
-                "conversion": round(max(0.05, min(0.96, float(pl.get("conversion") or (0.62 - idx * 0.04)))), 3),
-            })
-        if len(norm_plans) >= 2:
-            out["plans"] = norm_plans
+    # Ignore proposed financial inputs. Validate additional labels against the question.
+    if not out.get("plans") and isinstance(raw.get("plans"), list):
+        source = " ".join((question, str(out.get("target") or ""))).casefold()
+        found = v2_metrics.options([p.get("label") for p in raw["plans"] if isinstance(p, dict)])
+        if len(found) >= 2 and all(p["label"].casefold() in source for p in found):
+            out["plans"] = found
+
+    from .v2_scenarios import localize_options
+    translations = raw.get("plans")
+    if isinstance(translations, list):
+        for plan in out.get("plans") or []:
+            match = next((p for p in translations if isinstance(p, dict) and p.get("label") == plan["label"]), {})
+            for key in ("label_zh", "label_en"):
+                label = v2_evidence._label(match.get(key))
+                if label and not re.search(r"[%$¥\n]", label):
+                    plan.setdefault(key, label)
+    localize_options(out.get("plans") or [])
 
     # Build backward-compatible `nodes` list for 00_world.json consumers
     nodes: List[Dict[str, Any]] = []
@@ -661,9 +458,11 @@ def build_v2_world(
     max_rounds: int = 6,
     time_horizon: str = "12w",
     llm_fn: Optional[LlmFn] = None,
+    search_fn: Optional[Callable] = None,
+    countries: Optional[List[str]] = None,
+    cancel_check: Optional[CancelCheck] = None,
 ) -> Dict[str, Any]:
-    """Stage 1: Build the structured V2 world specification via 1 structured LLM call
-    with rich deterministic fallback."""
+    """Retrieve public observations before world generation. Injected callers stay offline by default."""
     fallback = _deterministic_world_fallback(
         question=question,
         scope=scope or "world",
@@ -680,7 +479,13 @@ def build_v2_world(
         if isinstance(raw_cc, list):
             custom_cohorts_req = [str(x).strip()[:40] for x in raw_cc if str(x or "").strip()]
 
-    caller = llm_fn if llm_fn is not None else make_default_llm_fn(temperature=0.3, max_tokens=2200)
+    caller = llm_fn if llm_fn is not None else make_default_llm_fn(temperature=0.3, max_tokens=4200)
+    from .baseline_rag import build_pre_sim_baseline
+    fallback["baseline_anchors"] = build_pre_sim_baseline(
+        question, countries=countries, time_horizon=time_horizon, v2_spec=fallback,
+        llm_fn=caller if llm_fn is None or search_fn is not None else None,
+        search_fn=search_fn, cancel_check=cancel_check,
+    )
     if caller is None:
         return _normalize_world_spec({}, fallback, question, scope, time_horizon, custom_cohorts=custom_cohorts_req)
 
@@ -698,6 +503,8 @@ def build_v2_world(
         f"Seed Anchor Label: {seed_label or '(derive from question/context)'}\n"
         f"Structured Slots: {slots_json}\n"
         f"Initial Plan Candidates (if any): {plans_hint}\n"
+        f"Public observations: {json.dumps(v2_evidence.for_model(fallback), ensure_ascii=False)}\n"
+        "These are context only. Never equate a sample with an outcome, a shock or a probability.\n"
     )
     if custom_cohorts_req:
         user_prompt += (
@@ -714,10 +521,6 @@ def build_v2_world(
         '  "seed_label": "<short Chinese reality anchor>",\n'
         '  "seed_label_en": "<short English reality anchor>",\n'
         '  "due_date": "' + due_date + '",\n'
-        '  "shock_magnitude": -0.28,\n'
-        '  "shock_unit": "%",\n'
-        '  "primary_metric_zh": "<Chinese primary KPI label>",\n'
-        '  "primary_metric_en": "<English primary KPI label>",\n'
         '  "summary_zh": "<1 sentence Chinese world summary>",\n'
         '  "summary_en": "<1 sentence English world summary>",\n'
         '  "insts": [\n'
@@ -725,20 +528,20 @@ def build_v2_world(
         '"d":"<zh 1-line behavior>","d_en":"<en>",'
         '"p":[["<zh k>","<zh v>"],["<zh k>","<zh v>"],["<zh k>","<zh v>"]],'
         '"p_en":[["<en k>","<en v>"],["<en k>","<en v>"],["<en k>","<en v>"]],'
-        '"weight":0.32,"exposure":0.55,"elasticity":0.85,"adaptation_speed":0.60}\n'
+        '"weight":1}\n'
         "  ],\n"
         '  "cohorts": [\n'
-        '    {"name":"<zh>","name_en":"<en>","w":"38%","w_en":"38%",'
+        '    {"name":"<zh>","name_en":"<en>",'
         '"d":"<zh 1-line impact>","d_en":"<en>",'
         '"p":[["<zh k>","<zh v>"],["<zh k>","<zh v>"],["<zh k>","<zh v>"]],'
         '"p_en":[["<en k>","<en v>"],["<en k>","<en v>"],["<en k>","<en v>"]],'
-        '"weight":0.38,"exposure":-0.90,"elasticity":1.30,"switching_friction":0.25}\n'
+        '"weight":1}\n'
         "  ],\n"
         '  "plans": [\n'
-        '    {"label":"<Plan A name>","base_return":120,"cost":35,"risk":0.25,"conversion":0.65}\n'
+        '    {"label":"<exact option name if comparing, otherwise return an empty list>",'
+        '"label_zh":"<Chinese name>", "label_en":"<translate into English, no Chinese characters>"}\n'
         "  ]\n"
         "}\n"
-        "Note: include `plans` with 2-4 entries ONLY when scope=='org' or comparing multiple explicit options; otherwise return `[]`."
     )
 
     try:
@@ -767,8 +570,9 @@ def run_v2_quant_stage(
     economic_models: Optional[List[str]] = None,
     max_rounds: int = 6,
 ) -> Dict[str, Any]:
-    """Stage 2: Execute real numerical IO / CGE / Monte Carlo solvers + 5-point sensitivity."""
-    seed = _stable_seed(str(world_spec.get("question") or "loka-v2"))
+    """Stage 2: Route only to solvers compatible with the question and available inputs."""
+    # Keep common random numbers across changes in question wording and plan order.
+    seed = 42
     models = list(economic_models or [])
     if not models:
         models = ["io", "cge", "mc"] if world_spec.get("plans") else ["io", "cge"]
@@ -846,10 +650,10 @@ def _generate_agent_profiles(
             "base_stance": "bull" if exp > 0.15 else ("bear" if exp < -0.15 else "neutral"),
         })
 
-    coh_w_sum = sum(float(c.get("weight") or 0.30) for c in cohorts) or 1.0
+    coh_w_sum = sum(float(c.get("weight", 0.30)) for c in cohorts) or 1.0
     for coh in cohorts:
-        w = float(coh.get("weight") or 0.30) / coh_w_sum
-        exp = float(coh.get("exposure") or -0.5)
+        w = float(coh.get("weight", 0.30)) / coh_w_sum
+        exp = float(coh.get("exposure") or 0)
         groups.append({
             "name": str(coh.get("name") or "群体"),
             "name_en": str(coh.get("name_en") or coh.get("name") or "Cohort"),
@@ -869,7 +673,8 @@ def _generate_agent_profiles(
         }]
 
     # Allocate exact counts per group summing to n_agents
-    counts = [max(1, int(round(g["share"] * n_agents))) for g in groups]
+    minimum = 1 if len(groups) <= n_agents else 0
+    counts = [max(minimum, int(round(g["share"] * n_agents))) for g in groups]
     diff = n_agents - sum(counts)
     idx_adj = 0
     while diff != 0:
@@ -877,7 +682,7 @@ def _generate_agent_profiles(
         if diff > 0:
             counts[target_i] += 1
             diff -= 1
-        elif counts[target_i] > 1:
+        elif counts[target_i] > minimum:
             counts[target_i] -= 1
             diff += 1
         idx_adj += 1
@@ -964,10 +769,11 @@ def _generate_agent_profiles(
 _BATCH_SYS = (
     "You are simulating a panel of distinct real-world stakeholders in Loka World 2.0.\n"
     "For each agent in the batch, write ONE sharp, grounded, first-person reaction to the "
-    "CURRENT round's quantitative state and peers' previous statements.\n"
+    "same fixed calculation and peers' previous statements. Rounds represent discussion, not elapsed time.\n"
     "Rules:\n"
-    "- Quote concrete numbers from the CURRENT round's KPI (never echo an outdated earlier round's KPI).\n"
-    "- NEVER repeat an agent's own phrasing from an earlier round — advance the argument as pressure evolves.\n"
+    "- Challenge one assumption or propose a check. Distinguish conditional results from observations.\n"
+    "- Use qualitative reasoning only. Never add digits, percentages, dates, prices or invented estimates. "
+    "Do not claim an option won or failed if results are insufficient. No made-up round scores.\n"
     "- When replying to a peer, set `reply_to` to their exact human name (NEVER a numeric ID like '1' or '3').\n"
     "- Provide BOTH natural Simplified Chinese (`content_zh`, 25-65 Chinese chars) and 100% PURE English "
     "(`content_en`, 15-38 words — ZERO Chinese characters inside `content_en`).\n"
@@ -985,20 +791,14 @@ def _fallback_batch_actions(
     seed: int,
 ) -> List[Dict[str, Any]]:
     """Deterministic bilingual agent responses when LLM is unavailable."""
-    rng = random.Random(seed + round_num * 97)
-    metric_zh = world_spec.get("primary_metric_zh") or "核心指标"
-    metric_en = world_spec.get("primary_metric_en") or "primary KPI"
-    kpi_val = round_kpi.get("formatted_val") or "0%"
-    is_turn = bool(round_kpi.get("turning_point"))
+    metric_zh = world_spec.get("primary_metric_zh") or "结果"
+    metric_en = world_spec.get("primary_metric_en") or "the outcome"
+    focus = [p["label"] for p in world_spec.get("plans", [])]
     peer = prev_statements[0] if prev_statements else None
 
     out: List[Dict[str, Any]] = []
     for idx, ag in enumerate(batch):
         stance = ag.get("initial_stance") or "neutral"
-        # Mild stance drift after turning point
-        if is_turn and stance == "neutral" and rng.random() < 0.5:
-            stance = "bear" if str(kpi_val).startswith("-") else "bull"
-
         short_name = ag.get("short_name") or ag.get("name")
         short_name_en = ag.get("name_en") or short_name
         role_zh = f"{ag.get('cohort')}·{ag.get('profession')}"
@@ -1007,34 +807,26 @@ def _fallback_batch_actions(
         reply_to_en = (peer.get("name_en") or peer["name"]) if (peer and round_num > 1 and idx % 2 == 1) else ""
         atype = "CREATE_COMMENT" if reply_to else "CREATE_POST"
 
-        if stance == "bear":
-            zh = (
-                f"第 {round_num} 轮 {metric_zh} 已走到 {kpi_val}，我们一线现金垫快扛不住了，"
-                + (f"回应{reply_to}：别只算账面效率，跨界溢出正在压垮真实收入。" if reply_to else "如果还没有过渡缓冲机制，退出潮会立刻加速。")
-            )
-            en = (
-                f"By Round {round_num}, {metric_en} hit {kpi_val} and our buffer is thinning fast. "
-                + (f"Replying to {reply_to_en}: headline efficiency hides severe second-order compression." if reply_to_en else "Without transition guardrails, exits will accelerate.")
-            )
-        elif stance == "bull":
-            zh = (
-                f"第 {round_num} 轮数据显示 {metric_zh} 达到 {kpi_val}，边际成本和履约效率的红利已经跑出来，"
-                + (f"回复{reply_to}：短期阵痛不可避免，但新稳态效率更高。" if reply_to else "我们会继续按既定节奏扩张并锁定领先优势。")
-            )
-            en = (
-                f"Round {round_num} puts {metric_en} at {kpi_val}, proving the unit-economics upside. "
-                + (f"To {reply_to_en}: short-term friction is real, yet the new equilibrium is far more productive." if reply_to_en else "We are keeping our expansion cadence on track.")
-            )
-        else:
-            zh = (
-                f"观察到第 {round_num} 轮 {metric_zh} 为 {kpi_val}，"
-                + ("当前正处于关键拐点，需要尽快评估定向缓冲与配额工具。" if is_turn else "各方分化还在扩大，先看下一轮供给与政策响应再决定动作。")
-            )
-            en = (
-                f"At Round {round_num} with {metric_en} at {kpi_val}, "
-                + ("we are hitting the inflection point where targeted transition policy becomes decisive." if is_turn else "divergence is widening; we are monitoring supply elasticity before committing.")
-            )
-
+        index = ag["agent_id"] + round_num - 1
+        subject = focus[index % len(focus)] if focus else ag.get("cohort") or "参与者"
+        subject_en = subject if subject.isascii() else ag.get("cohort_en") or "participants"
+        if not subject_en.isascii():
+            subject_en = "participants"
+        turns = [
+            (f"讨论{subject}时，先用相同观察期记录{metric_zh}，否则比较会偏向先起步的一方。",
+             f"For {subject_en}, I would measure {metric_en} over the same window to avoid favoring an earlier start."),
+            (f"我担心{subject}的样本漏掉了中途退出的人。把退出原因也记录下来，再看结论是否变化。",
+             f"I worry that the sample for {subject_en} misses early exits. Track why they dropped out before drawing conclusions."),
+            (f"我会给{subject}留一个小范围试验的机会，先约定什么证据能支持继续投入。",
+             f"I would run a small pilot for {subject_en} and agree in advance what evidence would justify continuing."),
+            (f"关于{subject}，我想先比较维持现状的结果，把本来就会出现的变化单独列出来。",
+             f"For {subject_en}, I would first estimate what would happen without a change and separate that from any new effect."),
+            (f"我想知道{subject}最难满足的条件。先验证这个条件，能更早发现计划是否可行。",
+             f"Which constraint is hardest to meet for {subject_en}? Testing it first could expose a feasibility problem early."),
+            (f"请把{subject}需要付出的时间和直接支出分开。资源有限时，两者可能指向不同的选择。",
+             f"For {subject_en}, I would track time separately from direct costs. The tighter limit could change the choice."),
+        ]
+        zh, en = turns[(index + idx) % len(turns)]
         out.append({
             "agent_id": ag["agent_id"],
             "name": short_name,
@@ -1084,9 +876,8 @@ def _run_agent_batch_llm(
 
     user_prompt = (
         f"Scenario: {world_spec.get('question')}\n"
-        f"Round: {round_num}/{total_rounds} ({'TURNING POINT' if round_kpi.get('turning_point') else 'Progression'})\n"
-        f"Current Quantitative KPI ({world_spec.get('primary_metric_zh')} / {world_spec.get('primary_metric_en')}): "
-        f"{round_kpi.get('formatted_val')} (pressure index {round_kpi.get('pressure_index')}/100)\n"
+        f"Discussion round: {round_num}/{total_rounds}\n"
+        f"Fixed decision evidence: {json.dumps(round_kpi.get('evidence'), ensure_ascii=False)}\n"
         f"Previous Round Top Peer Statements: {json.dumps(peers_brief, ensure_ascii=False)}\n"
         f"Agents to speak in this batch: {json.dumps(agents_brief, ensure_ascii=False)}\n\n"
         "Return STRICT JSON {\"actions\": [...]}"
@@ -1138,9 +929,9 @@ def _run_agent_batch_llm(
             czh = str(item.get("content_zh") or "").strip()
             cen = str(item.get("content_en") or "").strip()
             # Reject mixed CJK leaks inside English dialogue
-            if len(cen) < 12 or re.search(r"[\u4e00-\u9fff]", cen):
+            if len(cen) < 12 or len(cen) > 280 or re.search(r"[\d%％\u4e00-\u9fff]", cen):
                 cen = fb["content_en"]
-            if len(czh) < 12:
+            if len(czh) < 12 or len(czh) > 240 or re.search(r"[\d%％]", czh):
                 czh = fb["content_zh"]
             raw_reply = str(item.get("reply_to") or "").strip().lstrip("@")
             reply_to = ""
@@ -1247,8 +1038,20 @@ def run_v2_agent_simulation(
     )
     _emit("agents_ready", {"count": len(profiles), "vocal_count": len(vocal_agents)})
 
-    caller = llm_fn if llm_fn is not None else make_default_llm_fn(temperature=0.55, max_tokens=1200)
-    quant_traj = quant_result.get("round_trajectory") or []
+    caller = llm_fn if llm_fn is not None else make_default_llm_fn(temperature=0.55, max_tokens=2000)
+    evidence = {
+        "metric": quant_result.get("metric"),
+        "constraints": world_spec.get("constraints"),
+        "plan_inputs": world_spec.get("plans"),
+        "results": quant_result.get("bars_numeric"),
+        "assumptions": quant_result.get("plan_comparison"),
+        "observations_context_only": v2_evidence.for_model(world_spec),
+        "used_anchor_ids": quant_result.get("used_anchor_ids", []),
+    }
+    if quant_result.get("scenario"):
+        # Discussion shares the same proxy and bounds as the published report.
+        case = quant_result["scenario"]["zh"]
+        evidence["conditional_only"] = {k: case[k] for k in ("summary", "cases", "decision")}
 
     all_actions: List[Dict[str, Any]] = []
     trajectory_rounds: List[Dict[str, Any]] = []
@@ -1272,18 +1075,7 @@ def run_v2_agent_simulation(
         else:
             active_this_round = list(vocal_agents)
 
-        round_kpi = (
-            quant_traj[r - 1]
-            if r - 1 < len(quant_traj)
-            else {
-                "round": r,
-                "label": f"R{r}",
-                "metric_num": quant_result.get("headline_num", 0.0),
-                "formatted_val": quant_result.get("headline_formatted", "0%"),
-                "pressure_index": int(20 + 75 * r / n_rounds),
-                "turning_point": r == max(2, n_rounds // 2),
-            }
-        )
+        round_kpi = {"round": r, "evidence": evidence}
 
         batches = [
             active_this_round[i : i + batch_size]
@@ -1331,7 +1123,7 @@ def run_v2_agent_simulation(
                 "reply_to_en": act.get("reply_to_en") or "",
                 "content_zh": act["content_zh"],
                 "content_en": act["content_en"],
-                "likes": max(1, (len(round_outputs) - (act["agent_id"] % 5)) + (3 if round_kpi.get("turning_point") else 0)),
+                "likes": max(1, (len(round_outputs) - (act["agent_id"] % 5))),
                 "action_args": {
                     "post_id": post_id_seq,
                     "content": act["content_zh"],
@@ -1349,10 +1141,9 @@ def run_v2_agent_simulation(
         trajectory_rounds.append({
             "round": r,
             "label": f"R{r}",
-            "metric_num": round_kpi.get("metric_num", 0.0),
-            "formatted_val": round_kpi.get("formatted_val", "0%"),
-            "pressure_index": round_kpi.get("pressure_index", 50),
-            "turning_point": bool(round_kpi.get("turning_point")),
+            "metric_num": None,
+            "formatted_val": "",
+            "turning_point": False,
             "sentiment": {
                 "bull": sent_pct[0],
                 "neutral": sent_pct[1],
@@ -1374,7 +1165,7 @@ def run_v2_agent_simulation(
             "pct": pct,
             "kpi": round_kpi.get("formatted_val"),
             "sentiment": sent_pct,
-            "message": f"Round {r}/{n_rounds} · KPI {round_kpi.get('formatted_val')} · {len(round_outputs)} agent exchanges",
+            "message": f"Round {r}/{n_rounds} · {len(round_outputs)} agent exchanges",
         })
         if catalyst:
             _emit("round_action", {

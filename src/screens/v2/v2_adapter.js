@@ -16,6 +16,7 @@ import {
 import { adaptReportForFrontend } from '../../lib/project_client.js';
 import { buildReportChatPayload, streamReportChat } from '../../lib/report_chat.js';
 import { TIERS, AV_COLORS } from './v2_data.js';
+import { isConditional, metricView, publicationFields } from './publication.js';
 
 const API_BASE = ((import.meta && import.meta.env && import.meta.env.VITE_API_URL) || '').replace(/\/+$/, '');
 
@@ -68,49 +69,7 @@ export function slotsToQuestion(slots = {}, uiLang = 'zh', scope = 'world', extr
   return `如果${ev}，预测${tg}的${mt}在${hz}后会怎样？`;
 }
 
-/**
- * Map human-readable horizon slot text to backend time_horizon string
- * (e.g. "4w", "12w", "26w", "52w", "3y", "5y", "10y").
- */
-export function slotsToHorizon(slots = {}) {
-  const raw = String(slots.horizon || slots || '').trim().toLowerCase();
-  if (!raw) return '12w';
-
-  if (/^(30\s*(天|日|days?)|1\s*(个月|month))$/.test(raw)) return '4w';
-  if (/^(90\s*(天|日|days?)|3\s*(个月|months?))$/.test(raw)) return '12w';
-  if (/^(180\s*(天|日|days?)|6\s*(个月|months?))$/.test(raw)) return '26w';
-  if (/^(12\s*(个月|months?)|1\s*(年|year))$/.test(raw)) return '52w';
-  if (/^3\s*(年|years?)$/.test(raw)) return '3y';
-  if (/^5\s*(年|years?)$/.test(raw)) return '5y';
-  if (/^10\s*(年|years?)$/.test(raw)) return '10y';
-
-  const mYear = raw.match(/(\d+)\s*(年|years?|y\b)/);
-  if (mYear) {
-    const n = Math.max(1, Math.min(50, parseInt(mYear[1], 10)));
-    return n === 1 ? '52w' : `${n}y`;
-  }
-  const mMonth = raw.match(/(\d+)\s*(个月|月|months?|mo\b)/);
-  if (mMonth) {
-    const n = Math.max(1, parseInt(mMonth[1], 10));
-    if (n === 1) return '4w';
-    if (n === 3) return '12w';
-    if (n === 6) return '26w';
-    if (n === 12) return '52w';
-    if (n > 12) return `${Math.round(n / 12)}y`;
-    return `${Math.round(n * 4.33)}w`;
-  }
-  const mWeek = raw.match(/(\d+)\s*(周|weeks?|w\b)/);
-  if (mWeek) {
-    return `${Math.max(1, parseInt(mWeek[1], 10))}w`;
-  }
-  const mDay = raw.match(/(\d+)\s*(天|日|days?|d\b)/);
-  if (mDay) {
-    const days = Math.max(1, parseInt(mDay[1], 10));
-    if (days <= 14) return `${days}d`;
-    return `${Math.max(1, Math.round(days / 7))}w`;
-  }
-  return '12w';
-}
+export { slotsToHorizon } from './comparison.js';
 
 const V2_VALID_CATS = new Set(['personal', 'org', 'world', 'polymarket', 'invest', 'cashflow', 'kol']);
 
@@ -213,7 +172,7 @@ function normalizePlazaItem(item, idx) {
     : {
         event: String(item.scenario || title).slice(0, 36),
         target: item.target || '核心受影响群体',
-        metric: (bars[0] && bars[0].label) || item.metric || '关键指标变化',
+        metric: item.metric?.requested_zh || item.metric?.label_zh || (typeof item.metric === 'string' ? item.metric : '') || bars[0]?.label || '',
         horizon: item.horizon || '12 个月',
       };
 
@@ -228,6 +187,7 @@ function normalizePlazaItem(item, idx) {
         ? br.bars.map(b => ({ label: b.label || '', val: b.val || '', pct: typeof b.pct === 'number' ? b.pct : 55, tone: b.tone || (b.neg ? 'neg' : 'blue') }))
         : bars;
       return {
+        ...publicationFields(br, item),
         title: br.title || title,
         stat: bStat,
         tone: br.tone || (bNeg ? 'neg' : 'blue'),
@@ -249,6 +209,7 @@ function normalizePlazaItem(item, idx) {
     projectId,
     shareToken: item.share_token || item.shareToken || null,
     id: rawId,
+    ...publicationFields(item),
     scope: scope || (cats.includes('org') ? 'org' : (cats.includes('personal') ? 'personal' : 'world')),
     cats,
     stat,
@@ -266,7 +227,7 @@ function normalizePlazaItem(item, idx) {
     videoReady: Boolean(item.video_ready || item.videoReady),
     crowd: Array.isArray(item.crowd) ? item.crowd : [['L', AV_COLORS[idx % AV_COLORS.length]]],
     compare,
-    due: item.due || item.resolve_date || new Date(Date.now() + 90 * 86400000).toISOString().slice(0, 10),
+    due: item.due || item.resolve_date || '',
     agents: Number(item.agents || item.agent_count) || 100,
     rounds: Number(item.rounds || item.max_rounds) || 6,
     published: true,
@@ -329,13 +290,14 @@ export async function fetchPlazaActivity() {
       const author = it.author || '@loka_user';
       const rawTitle = String(it.title || 'Simulation').trim();
       const shortTitle = rawTitle.length > 26 ? `${rawTitle.slice(0, 26)}…` : rawTitle;
-      const stat = it.stat ? ` · ${it.stat}` : '';
+      // The activity feed omits metric labels. A number next to a shortened
+      // question could incorrectly imply that it answers the original question.
       const evType = String(it.type || 'publish').toLowerCase();
-      let zh = `${author} 发布了「${shortTitle}」${stat}`;
-      let en = `${author} published "${shortTitle}"${stat}`;
+      let zh = `${author} 发布了「${shortTitle}」`;
+      let en = `${author} published "${shortTitle}"`;
       if (evType === 'remix') {
-        zh = `${author} Remix 了「${shortTitle}」${stat}`;
-        en = `${author} remixed "${shortTitle}"${stat}`;
+        zh = `${author} Remix 了「${shortTitle}」`;
+        en = `${author} remixed "${shortTitle}"`;
       } else if (evType === 'video') {
         zh = `${author} 渲染了解说视频「${shortTitle}」`;
         en = `${author} rendered video for "${shortTitle}"`;
@@ -833,7 +795,7 @@ function normalizeVerdictBranch(src, fallback = {}, ctx = {}) {
   const tone = src.tone || (isNeg ? 'neg' : 'blue');
   const insight = src.insight || src.sub || src.verdict_sub || fallback.insight || ctx.insight || '';
 
-  const rawBars = Array.isArray(src.bars) && src.bars.length ? src.bars : (Array.isArray(fallback.bars) ? fallback.bars : []);
+  const rawBars = Array.isArray(src.bars) ? src.bars : (Array.isArray(fallback.bars) ? fallback.bars : []);
   const bars = rawBars.map(b => ({
     label: b.label || '',
     val: b.val || '',
@@ -946,6 +908,7 @@ function normalizeVerdictBranch(src, fallback = {}, ctx = {}) {
   const seed = src.seed || src.seed_label || fallback.seed || '';
 
   return {
+    ...publicationFields(src, fallback),
     title,
     stat,
     tone,
@@ -993,6 +956,7 @@ export async function loadProjectAsV2Case(projectId, shareTokenOverride = null) 
   }
   const bundle = body.data;
   const v2 = bundle.v2_verdict || {};
+  const typed = v2.content_version >= 3 || Boolean(v2.historical_warning);
   const adaptedReport = adaptReportForFrontend(bundle);
   const rawMd = bundle.report_markdown || bundle.report?.markdown_content || '';
   const cfg = bundle.config || {};
@@ -1000,7 +964,7 @@ export async function loadProjectAsV2Case(projectId, shareTokenOverride = null) 
   const categories = Array.isArray(bundle.agents?.agentCategories) ? bundle.agents.agentCategories : [];
 
   const title = v2.title || adaptedReport.title || bundle.requirement || `Simulation ${projectId}`;
-  const stat = v2.stat || v2.headline_stat || extractFallbackStat(rawMd, adaptedReport);
+  const stat = v2.stat || v2.headline_stat || (typed ? '—' : extractFallbackStat(rawMd, adaptedReport));
   const isNeg = typeof v2.neg === 'boolean'
     ? v2.neg
     : (v2.tone === 'neg' || String(stat).trim().startsWith('-'));
@@ -1025,7 +989,7 @@ export async function loadProjectAsV2Case(projectId, shareTokenOverride = null) 
         tone: b.tone || (b.neg ? 'neg' : 'blue'),
       }))
     : [];
-  if (!bars.length && Array.isArray(bundle.analytics?.industry?.datasets)) {
+  if (!typed && !bars.length && Array.isArray(bundle.analytics?.industry?.datasets)) {
     const labels = bundle.analytics.industry.labels || [];
     const ds = bundle.analytics.industry.datasets[0]?.data || [];
     bars = labels.slice(0, 4).map((lbl, i) => {
@@ -1037,13 +1001,6 @@ export async function loadProjectAsV2Case(projectId, shareTokenOverride = null) 
         tone: val < 0 ? 'neg' : 'blue',
       };
     });
-  }
-  if (!bars.length) {
-    bars = [
-      { label: 'Headline Impact', val: stat, pct: 76, tone },
-      { label: 'Simulated Agents', val: `${agentsCount}`, pct: 64, tone: 'blue' },
-      { label: 'Simulation Rounds', val: `${roundsCount}`, pct: 52, tone: 'muted' },
-    ];
   }
 
   // Debates (prefer V2 native `v2.debates` over legacy `v2.debate`)
@@ -1097,7 +1054,7 @@ export async function loadProjectAsV2Case(projectId, shareTokenOverride = null) 
     const nPct = Math.round((neu / sum) * 100);
     sent = [bPct, nPct, Math.max(0, 100 - bPct - nPct)];
   }
-  if (!sent) sent = [40, 24, 36];
+  if (!sent && !typed) sent = [40, 24, 36];
 
   // Quotes
   let quotes = Array.isArray(v2.quotes) && v2.quotes.length
@@ -1110,7 +1067,7 @@ export async function loadProjectAsV2Case(projectId, shareTokenOverride = null) 
         reply: q.reply || '',
       }))
     : [];
-  if (!quotes.length && Array.isArray(adaptedReport.executiveSummaryCard?.quotes)) {
+  if (!typed && !quotes.length && Array.isArray(adaptedReport.executiveSummaryCard?.quotes)) {
     quotes = adaptedReport.executiveSummaryCard.quotes.slice(0, 3).map(q => ({
       name: q.agent || q.name || 'Agent',
       role: q.role || q.cohort || 'Participant',
@@ -1128,16 +1085,7 @@ export async function loadProjectAsV2Case(projectId, shareTokenOverride = null) 
       reply: '',
     }));
   }
-  if (!quotes.length) {
-    quotes = [{
-      name: 'Lead Analyst',
-      role: 'Simulation Synthesizer',
-      text: `“${insight.slice(0, 140)}”`,
-      chips: ['What is the key driver?', 'What flips this verdict?'],
-      reply: '',
-    }];
-  }
-  if (!debates.length) {
+  if (!typed && !debates.length) {
     debates = quotes.map((q, i) => ({ n: q.name, r: `R${i + 1}`, role: q.role, stance: q.stance || 'neutral', text: q.text }));
   }
 
@@ -1174,11 +1122,7 @@ export async function loadProjectAsV2Case(projectId, shareTokenOverride = null) 
             d: (cat.agents || []).slice(0, 3).map(a => a.name).join(' · ') || 'Simulated stakeholder group',
             p: [['Category', cat.label || cat.id], ['Agents', String(cat.count || 0)]],
           }))
-        : [
-            { name: 'Core Decision Makers', w: '35%', d: 'Institutions and primary actors', p: [['Role', 'Core']] },
-            { name: 'Affected Cohorts', w: '40%', d: 'Directly impacted participants', p: [['Role', 'Affected']] },
-            { name: 'Market & Observers', w: '25%', d: 'Secondary spillover & market pricing', p: [['Role', 'Market']] },
-          ]);
+        : []);
 
   // Replay rounds & real agents
   let replay = [];
@@ -1233,7 +1177,7 @@ export async function loadProjectAsV2Case(projectId, shareTokenOverride = null) 
       }
     }
   }
-  if (!replay.length) {
+  if (!typed && !replay.length) {
     const timeline = Array.isArray(bundle.simulation?.metricsTimeline) ? bundle.simulation.metricsTimeline : [];
     if (timeline.length) {
       replay = timeline.slice(0, 10).map((pt, i) => ({
@@ -1313,7 +1257,7 @@ export async function loadProjectAsV2Case(projectId, shareTokenOverride = null) 
     : {
         left: bars[0] ? `${bars[0].label} ${bars[0].val}` : stat,
         right: bars[1] ? `${bars[1].label} ${bars[1].val}` : `${agentsCount} Agents`,
-        pct: Math.max(25, Math.min(82, sent[2] > sent[0] ? sent[2] : sent[0])),
+        pct: sent ? Math.max(25, Math.min(82, Math.max(sent[2], sent[0]))) : null,
       };
 
   const slots = (v2.slots && v2.slots.event)
@@ -1321,13 +1265,14 @@ export async function loadProjectAsV2Case(projectId, shareTokenOverride = null) 
     : {
         event: (bundle.requirement || title).slice(0, 42),
         target: cohorts[0]?.name || 'Affected Cohorts',
-        metric: bars[0]?.label || 'Headline Metric',
+        metric: v2.metric?.requested_zh || v2.metric?.label_zh || bars[0]?.label || 'Headline Metric',
         horizon: cfg.time_horizon || '12w',
       };
   const seed = v2.seed || v2.seed_label || 'Real Loka World Simulation';
 
   // Build bilingual tree when backend supplies v2.zh and/or v2.en
   const baseNormalized = {
+    ...publicationFields(v2),
     title, stat, tone, insight, bars, insts, cohorts, quotes, sent, debates, scenes, copy, replay, report, report6, compare, slots, seed,
   };
   let bilingual = null;
@@ -1349,6 +1294,7 @@ export async function loadProjectAsV2Case(projectId, shareTokenOverride = null) 
     projectId,
     shareToken: tok || bundle.share_token || null,
     id: shortId,
+    ...publicationFields(v2),
     scope,
     cats: Array.isArray(v2.cats) && v2.cats.length ? v2.cats : mapBackendCategoryToV2Cats(v2.cat || bundle.category, scope),
     stat,
@@ -1366,7 +1312,7 @@ export async function loadProjectAsV2Case(projectId, shareTokenOverride = null) 
     videoReady: Boolean(bundle.video_ready || v2.video_ready),
     crowd: [['L', '#2563eb'], ['W', '#d97757']],
     compare,
-    due: v2.due || new Date(Date.now() + 90 * 86400000).toISOString().slice(0, 10),
+    due: v2.due || '',
     agents: agentsCount,
     rounds: roundsCount,
     bars,
@@ -1465,7 +1411,7 @@ export async function streamAgentFollowUp(caseObj, { agentName, agentRole, quest
     ...(caseObj?.quotes || []).map(q => `${q.name} (${q.role}): ${q.text}`),
   ].join('\n');
 
-  const reportMarkdown = (caseObj && caseObj.rawMarkdown) ? caseObj.rawMarkdown : fallbackContext;
+  const reportMarkdown = caseObj?.report_markdown || caseObj?.rawMarkdown || fallbackContext;
 
   const isPanel = !agentName || agentName === 'Roundtable';
   const isZhQuestion = /[\u4e00-\u9fff]/.test(String(question || ''));
@@ -1480,6 +1426,12 @@ export async function streamAgentFollowUp(caseObj, { agentName, agentRole, quest
       : `You are role-playing as "${agentName}" (${agentRole || 'Simulation Participant'}) inside the Loka World simulation "${reportTitle}". Speak in first person, stay true to your stakeholder incentives and the simulation's findings, and keep your answer sharp and concrete (2-4 sentences). You MUST reply in English.`;
   }
 
+  if (isConditional(caseObj?.metric)) {
+    const view = metricView(caseObj, isZhQuestion ? 'zh' : 'en');
+    system += isZhQuestion
+      ? ` 原问题指标为「${view.requested}」，只测算了「${view.label}」的条件情景（${view.value}）。保留区间及单位，不能把它解释为原问题的数值。 ${view.reason}`
+      : ` The question asked for ${view.requested}. The conditional scenario measures ${view.label} (${view.value}) only. Preserve the range and unit and never substitute this output for the original measure. ${view.reason}`;
+  }
   const payload = buildReportChatPayload({
     history,
     userText: question,
@@ -1648,8 +1600,8 @@ export async function downloadSocialCard(
 /**
  * Download real backend PDF (/api/project/<id>/report.pdf).
  */
-export async function downloadReportPdf(projectId, shareToken = null, filename = 'loka-report.pdf') {
-  const rawPath = `/api/project/${encodeURIComponent(projectId)}/report.pdf`;
+export async function downloadReportPdf(projectId, shareToken = null, filename = 'loka-report.pdf', lang = 'zh') {
+  const rawPath = `/api/project/${encodeURIComponent(projectId)}/report.pdf?lang=${lang === 'en' ? 'en' : 'zh'}`;
   const tok = (shareToken || '').trim() || getShareToken();
   const useShare = Boolean(tok) && (Boolean(shareToken) || isShareMode() || !isLoggedIn());
   const url = useShare ? resolveApiUrl(appendShareParam(rawPath, tok)) : rawPath;

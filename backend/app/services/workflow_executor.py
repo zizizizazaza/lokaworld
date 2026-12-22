@@ -1259,7 +1259,7 @@ def _run_worker(run_id: str, dag: WorkflowDAG,
     state.status = "running"
     _write_status(state, total)
 
-    # Reset the thread-local Tavily query buffer so this run starts with
+    # Reset the thread-local search counters so this run starts with
     # a clean slate. Daemon threads can be reused by the executor across
     # runs depending on the pool — without this reset, run N+1 might
     # inherit run N's stale entries.
@@ -1498,9 +1498,7 @@ def _run_worker(run_id: str, dag: WorkflowDAG,
     except Exception as _te:
         logger.warning(f"could not print run timing summary: {_te}")
 
-    # One consolidated dump of every Tavily search this run made. Stays
-    # silent (no log line at all) when the run did zero searches — e.g.
-    # when TAVILY_API_KEY is unset or ReportAgent never called the tool.
+    # Log only timing, stage, status and counts for this thread's searches.
     try:
         from .web_search import dump_session
         summary = dump_session(run_id=run_id)

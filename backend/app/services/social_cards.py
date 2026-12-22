@@ -27,6 +27,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from .verdict_extractor import CACHE_FILENAME as VERDICT_CACHE_FILENAME
 from .verdict_extractor import ensure_v2_verdict
+from .publication_view import publication_view
 
 VALID_CARD_TYPES: Tuple[str, str, str] = ("x_summary", "x_twodoors", "xhs_cover")
 
@@ -52,12 +53,15 @@ def _clean_str(val: Any, max_len: int = 0) -> str:
     if val is None:
         return ""
     s = str(val).strip()
+    s = re.sub(r"^#{1,6}\s+(?:\d+[.)、]?\s*)?", "", s)
     if not s:
         return ""
     s = _EM_DASH_RE.sub(" · ", s)
     s = _WHITESPACE_RE.sub(" ", s).strip()
     if max_len > 0 and len(s) > max_len:
         cut = s[: max_len - 1].rstrip(" ,;:.·/-")
+        if s[max_len - 1].isascii() and s[max_len - 1].isalnum() and " " in cut:
+            cut = cut.rsplit(" ", 1)[0]
         s = cut + "…"
     return s
 
@@ -1698,6 +1702,81 @@ def _render_xhs_cover(ctx: Dict[str, Any]) -> str:
 # Public API
 # ---------------------------------------------------------------------------
 
+def _render_outcome_card(ctype: str, verdict: dict, lang: str) -> str:
+    """A plan comparison, a conditional estimate and an unpriced question can all be shared."""
+    pack = verdict.get(lang) or verdict
+    metric = pack.get("metric") or verdict["metric"]
+    zh = lang == "zh"
+    w, h = CARD_DIMENSIONS[ctype]
+    cover = ctype == "xhs_cover"
+    split = ctype == "x_twodoors"
+    unknown = metric["status"] == "insufficient"
+    label = metric.get("label_" + lang) or ""
+    status = {
+        "insufficient": ("尚需验证", "Evidence needed"),
+        "scenario": ("情景估算", "Scenario estimate"),
+        "conditional": ("条件测算", "Conditional scenario"),
+        "computed": ("测算结果", "Calculated result"),
+    }[metric["status"]][0 if zh else 1]
+    horizon = metric.get("horizon") or ""
+    title = pack.get("title")
+    description = pack.get("historical_warning") or pack.get("insight")
+    if unknown:
+        description = metric.get("reason_" + lang) or description
+    rows = []
+    for bar in ([] if unknown else pack.get("bars") or []):
+        rows.append((_esc(bar.get("label")), _esc(bar.get("val"))))
+    leaders = [b["label"] for b in pack.get("bars") or [] if b["val"] == pack.get("stat")]
+    if len(leaders) == 1:
+        label = leaders[0] + " · " + label
+    if rows:
+        description = ((pack.get("report6") or {}).get("sec1_summary") or {}).get("lead") or description
+    if not rows and not pack.get("historical_warning"):
+        sections = pack.get("report6") or {}
+        for key in ("sec5_sensitivity", "sec6_resolution"):
+            section = sections.get(key) or {}
+            body = section.get("lead") or section.get("method")
+            if body and body != description:
+                rows.append((_esc(section.get("title")), _esc(body)))
+    details = "".join(f"<section><strong>{name}</strong><p>{value}</p></section>"
+                      for name, value in rows[:6])
+    color = "#f0c596" if cover else "#2148c0"
+    background = _xhs_cinema_svg_backdrop() if cover else ""
+    columns = 2 if len(rows) > 1 and (split or len(rows) > 3) else 1
+    if split and not unknown and len(rows) > 2:
+        columns = 3
+    return f"""<!doctype html><html lang="{lang}"><meta charset="utf-8">
+<style>
+*{{box-sizing:border-box;margin:0}}body{{font-family:Arial,'Noto Sans CJK SC',sans-serif;
+background:{'#111' if cover else '#faf9f6'};color:{'#fff' if cover else '#141923'};width:{w}px;height:{h}px;overflow:hidden}}
+#bg{{position:absolute;inset:0;opacity:.4}}main{{position:relative;padding:5%;height:100%;display:flex;flex-direction:column;gap:30px}}
+header,footer{{display:flex;justify-content:space-between;font-size:24px;letter-spacing:.04em}}
+header{{font-weight:700}}footer{{margin-top:auto;border-top:1px solid;padding-top:22px}}
+h1,h2,p,strong{{overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;overflow:hidden}}
+h1{{font-size:{66 if cover else 51}px;line-height:1.15;letter-spacing:-.025em;-webkit-line-clamp:3}}
+h2{{font-size:{54 if cover else 36}px;line-height:1.2;color:{color};-webkit-line-clamp:2}}
+article{{display:grid;grid-template-columns:{'1fr' if split or cover or not details else '1fr 1fr'};gap:38px;align-items:center;flex:1;min-height:0}}
+aside{{display:grid;grid-template-columns:repeat({columns},minmax(0,1fr));gap:20px}}
+section{{border-top:2px solid;padding-top:16px;min-width:0}}
+strong{{font-size:{34 if cover else 24}px;-webkit-line-clamp:2}}
+p{{font-size:{38 if cover else 28}px;line-height:1.35;-webkit-line-clamp:{5 if cover else 3}}}
+section p{{font-size:{(31 if cover else 24) if unknown else (52 if cover else 36)}px;color:{color};-webkit-line-clamp:{3 if unknown else 1}}}
+b{{display:block;font-size:{100 if cover else 72}px;margin:12px 0;letter-spacing:-.04em}}
+main.split{{padding:48px 60px;gap:24px}}
+.split h1{{font-size:44px;line-height:1.12}}
+.split h2{{font-size:30px}}
+.split article{{gap:20px}}
+.split p{{font-size:24px;-webkit-line-clamp:2}}
+.split section p{{font-size:{24 if unknown else 34}px}}
+.split b{{font-size:60px;margin:6px 0}}
+.split strong{{font-size:23px}}
+</style><body>{background}<main class="{'split' if split else 'single'}"><header><span>LOKA WORLD</span><span>{_esc(' · '.join(filter(None, [status, horizon])))}</span></header>
+<h1>{_esc(title)}</h1><article><div><h2>{_esc(label)}</h2>
+{'' if unknown else '<b>' + _esc(pack.get('stat')) + '</b>'}
+<p>{_esc(description)}</p></div><aside>{details}</aside></article>
+<footer><span>world.loka.global</span><span>{_esc(verdict.get('id'))}</span></footer></main></body></html>"""
+
+
 def build_card_html(
     card_type: str,
     verdict: dict,
@@ -1709,8 +1788,11 @@ def build_card_html(
     if ctype not in VALID_CARD_TYPES:
         raise ValueError(f"Unsupported card_type '{card_type}'. Valid: {', '.join(VALID_CARD_TYPES)}")
 
-    ctx = _resolve_view(verdict, lang=lang, quant=quant)
     w, h = CARD_DIMENSIONS[ctype]
+    verdict = publication_view(verdict)
+    if verdict.get("metric"):
+        return _render_outcome_card(ctype, verdict, _norm_lang(lang)), w, h
+    ctx = _resolve_view(verdict, lang=lang, quant=quant)
 
     if ctype == "x_summary":
         html_out = _render_x_summary(ctx)
@@ -1757,7 +1839,7 @@ def render_social_card_png(
     if not pdir.exists() or not pdir.is_dir():
         raise FileNotFoundError(f"project directory not found: {pdir}")
 
-    out_path = pdir / f"05g_card_{ctype}_{norm_lang}.png"
+    out_path = pdir / f"05g_card_v3_{ctype}_{norm_lang}.png"
     verdict_path = pdir / VERDICT_CACHE_FILENAME
 
     if not force and _is_cache_fresh(out_path, verdict_path):

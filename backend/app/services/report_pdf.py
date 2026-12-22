@@ -108,25 +108,40 @@ def _load_json(d: Path, name: str) -> dict:
         return {}
 
 
-def report_pdf_filename(project_dir: Path) -> str:
+def _report_sources(project_dir: Path, lang: str):
+    """Legacy runs have only one document. Each new translation has a separate cache."""
+    if lang == "en" and (project_dir / "05c_report.en.md").is_file():
+        return project_dir / "05c_report.en.md", project_dir / "05d_report.en.pdf"
+    return project_dir / _MD_NAME, project_dir / PDF_NAME
+
+
+def _report_metadata(project_dir: Path, lang: str):
+    metadata = _load_json(project_dir, "05b_report.json")
+    if lang == "en" and (project_dir / "05c_report.en.md").is_file():
+        pack = _load_json(project_dir, "05f_verdict.json").get("en") or {}
+        return {"outline": {"title": pack.get("title"), "summary": pack.get("insight")}}
+    return metadata
+
+
+def report_pdf_filename(project_dir: Path, lang: str = "zh") -> str:
     """Human filename for the download (title-based, filesystem-safe)."""
-    report_json = _load_json(project_dir, "05b_report.json")
+    report_json = _report_metadata(project_dir, lang)
     title = (report_json.get("outline") or {}).get("title") or "Loka Report"
     safe = re.sub(r'[\\/:*?"<>|]+', "", str(title)).strip()[:80]
     return (safe or "Loka Report") + ".pdf"
 
 
-def _build_html(project_dir: Path) -> Optional[str]:
+def _build_html(project_dir: Path, lang: str = "zh") -> Optional[str]:
     """Assemble the print document from the same payload /data serves."""
     from . import data_adapter
 
-    md_path = project_dir / _MD_NAME
+    md_path, _ = _report_sources(project_dir, lang)
     if not md_path.exists():
         return None
     report_md = md_path.read_text(encoding="utf-8")
     if not report_md.strip():
         return None
-    report_json = _load_json(project_dir, "05b_report.json")
+    report_json = _report_metadata(project_dir, lang)
     project_meta = _load_json(project_dir, "01b_project.json")
     workflow_dag = _load_json(project_dir, "01_workflow_dag.json")
     requirement = (
@@ -247,7 +262,7 @@ def _esc(s) -> str:
             .replace(">", "&gt;").replace('"', "&quot;"))
 
 
-def ensure_report_pdf(project_dir: Path) -> Optional[Path]:
+def ensure_report_pdf(project_dir: Path, lang: str = "zh") -> Optional[Path]:
     """Return the cached 05d_report.pdf, generating it if missing/stale.
 
     Best-effort by design: returns None (never raises) when the report
@@ -256,8 +271,7 @@ def ensure_report_pdf(project_dir: Path) -> Optional[Path]:
     """
     try:
         project_dir = Path(project_dir)
-        md_path = project_dir / _MD_NAME
-        pdf_path = project_dir / PDF_NAME
+        md_path, pdf_path = _report_sources(project_dir, lang)
         if not md_path.exists():
             return None
         # Cache hit: PDF at least as new as the markdown it was built from
@@ -268,7 +282,7 @@ def ensure_report_pdf(project_dir: Path) -> Optional[Path]:
             # Re-check under the lock — a concurrent request may have won.
             if pdf_path.exists() and pdf_path.stat().st_mtime >= md_path.stat().st_mtime:
                 return pdf_path
-            html = _build_html(project_dir)
+            html = _build_html(project_dir, lang=lang)
             if not html:
                 return None
             try:

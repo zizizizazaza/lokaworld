@@ -2293,7 +2293,7 @@ class ReportLogger:
             details={
                 "iteration": iteration,
                 "tool_name": tool_name,
-                "parameters": parameters,
+                "parameters": {} if tool_name == "web_search" else parameters,
                 "message": t('report.toolCall', toolName=tool_name)
             }
         )
@@ -2306,7 +2306,7 @@ class ReportLogger:
         result: str,
         iteration: int
     ):
-        """记录工具调用结果（完整内容，不截断）"""
+        """搜索结果可能包含查询原文，只记录长度。"""
         self.log(
             action="tool_result",
             stage="generating",
@@ -2315,7 +2315,7 @@ class ReportLogger:
             details={
                 "iteration": iteration,
                 "tool_name": tool_name,
-                "result": result,  # 完整结果，不截断
+                "result": "[web_search]" if tool_name == "web_search" else result,
                 "result_length": len(result),
                 "message": t('report.toolResult', toolName=tool_name)
             }
@@ -2330,7 +2330,7 @@ class ReportLogger:
         has_tool_calls: bool,
         has_final_answer: bool
     ):
-        """记录 LLM 响应（完整内容，不截断）"""
+        """包含搜索调用的响应不记录原文。"""
         self.log(
             action="llm_response",
             stage="generating",
@@ -2338,7 +2338,7 @@ class ReportLogger:
             section_index=section_index,
             details={
                 "iteration": iteration,
-                "response": response,  # 完整响应，不截断
+                "response": "[web_search]" if "web_search" in response.lower() else response,
                 "response_length": len(response),
                 "has_tool_calls": has_tool_calls,
                 "has_final_answer": has_final_answer,
@@ -2681,7 +2681,7 @@ TOOL_DESC_QUICK_SEARCH = """\
 
 TOOL_DESC_WEB_SEARCH = """\
 【真实网络搜索 - 唯一外部数据来源】
-通过 Tavily 聚合 Google/Bing/DuckDuckGo 检索 REAL-WORLD 公开内容。
+通过 DeepSeek Search 检索公开网页。
 其他三个工具检索的都是模拟数据；这个工具检索的是真实世界。
 
 【关键使用规则】
@@ -2702,8 +2702,8 @@ TOOL_DESC_WEB_SEARCH = """\
 - max_results: 最多返回几条（默认 5，最多 10）
 
 【返回内容】
-- summary: Tavily 自动综合的简短答案
 - results[]: 每条带 title / url / content / score / published_date
+- content 可能是搜索摘要。核实网页原文前，请转述并标明出处，避免用引号冒充原话。
 """
 
 TOOL_DESC_INTERVIEW_AGENTS = """\
@@ -4192,7 +4192,7 @@ class ReportAgent:
 
     def _execute_tool_impl(self, tool_name: str, parameters: Dict[str, Any], report_context: str = "") -> str:
         """Real tool dispatcher; wrapped by _execute_tool for timing."""
-        logger.info(t('report.executingTool', toolName=tool_name, params=parameters))
+        logger.info(t('report.executingTool', toolName=tool_name, params={} if tool_name == "web_search" else parameters))
 
         # Lite-path guard: when graph_id is empty (workflow skipped
         # graph_construction + entity_extraction to avoid Zep), all the
@@ -4299,9 +4299,7 @@ class ReportAgent:
                 # The only tool in this agent that hits the real internet.
                 # All other tools read from the closed simulation graph; this
                 # one grounds citations in actual organizations / studies /
-                # news. Silent no-op when TAVILY_API_KEY is missing — caller
-                # gets a clear "no results available" message back so the
-                # LLM falls through to its built-in knowledge.
+                # news. On failure return a sanitized reason with no query.
                 from .web_search import search, format_results_for_llm
                 query = (parameters.get("query") or "").strip()
                 if not query:
@@ -4313,25 +4311,20 @@ class ReportAgent:
                     except ValueError:
                         max_results = 5
                 max_results = max(1, min(int(max_results), 10))
-                # No per-call logging — the search() helper records every
-                # query to a thread-local buffer; _run_worker dumps the
-                # whole list in one summary block at end of run.
+                # The search helper records anonymized counts and timing only.
                 payload = search(
                     query, max_results=max_results, search_depth="basic",
                     include_answer=True, stage=f"report-section",
                 )
                 if payload.get("error"):
                     return (
-                        f"web_search failed for {query!r}: "
-                        f"{payload['error']} — fall back to simulation tools "
-                        "or your built-in knowledge for this lookup."
+                        f"web_search failed ({payload['error']}). "
+                        "Identify any remaining estimates as assumptions. Do not invent citations."
                     )
                 if not payload.get("results"):
                     return (
-                        f"web_search for {query!r} returned no results. "
-                        "Either the query is too narrow or Tavily has no "
-                        "indexed content here — try a broader phrasing or "
-                        "rely on simulation data."
+                        "web_search returned no results. Try a broader search or "
+                        "mark this claim as unverified."
                     )
                 return format_results_for_llm(
                     payload, header="Web search results (cite the URLs)"
@@ -4379,11 +4372,14 @@ class ReportAgent:
                         f"insight_forge, panorama_search, quick_search")
 
         except Exception as e:
+            if tool_name == "web_search":
+                logger.error("web_search execution failed")
+                return "web_search failed. Mark unsupported claims as unverified."
             logger.error(t('report.toolExecFailed', toolName=tool_name, error=str(e)))
             return f"Tool execution failed: {str(e)}"
     
     # 合法的工具名称集合，用于裸 JSON 兜底解析时校验
-    VALID_TOOL_NAMES = {"insight_forge", "panorama_search", "quick_search", "interview_agents"}
+    VALID_TOOL_NAMES = {"insight_forge", "panorama_search", "quick_search", "interview_agents", "web_search"}
 
     def _parse_tool_calls(self, response: str) -> List[Dict[str, Any]]:
         """
@@ -5245,11 +5241,11 @@ class ReportAgent:
             if any(k in _t for k in ("methodolog", "key metric", "limitation")):
                 system_prompt = f"{system_prompt}\n{_POP_PROVENANCE}"
 
-        # web_search unavailable (Tavily key not set): the template marks
+        # web_search unavailable (no DeepSeek key or search blocked): the template marks
         # web_search MANDATORY ("HARD CHECK / 系统会自动拒收"), so with no key the
         # model cannot satisfy it and REFUSES — a live run shipped an entire
         # chapter reading "I cannot produce this chapter…". The orchestration
-        # already relaxes enforcement when Tavily is off (_enforce_web_search
+        # already relaxes enforcement when search is off (_enforce_web_search
         # below); make the PROMPT match so the model never refuses on this basis.
         # WRITTEN IN ENGLISH and appended BEFORE the language directive: an
         # earlier Chinese version placed AFTER it planted a Chinese-language
@@ -5352,7 +5348,7 @@ class ReportAgent:
         # so lite runs don't nudge the LLM toward Zep tools we stripped.
         all_tools = set(self.tools.keys())
         # Hard-enforce that every section makes at least one web_search
-        # call before being allowed to finalise, when Tavily is wired up.
+        # call before being allowed to finalise, when search is enabled.
         # Counts how many times we've already pushed back; bail to a
         # warning after 2 retries so a recalcitrant LLM can't loop us
         # forever burning tokens.
@@ -5463,7 +5459,7 @@ class ReportAgent:
                 # 最后一次迭代也返回 None，跳出循环进入强制收尾
                 break
 
-            logger.debug(f"LLM响应: {response[:200]}...")
+            logger.debug("LLM response length: %d", len(response))
 
             # 解析一次，复用结果
             tool_calls = self._parse_tool_calls(response)
@@ -5607,7 +5603,7 @@ class ReportAgent:
                         final_answer = _rewritten
 
                 # Hard enforcement: every section must hit web_search at
-                # least once when Tavily is configured. Without this
+                # least once when search is enabled. Without this
                 # check, prompt instructions about "always cite real
                 # sources" are routinely ignored — the LLM defaults to
                 # the cheaper simulation tools and treats web_search as
@@ -7028,7 +7024,7 @@ class ReportAgent:
             # workflow_executor's _run_worker thread which only sees
             # stakeholder queries). Dumping here so the user gets a
             # complete picture: stakeholder dump + report dump together
-            # cover every Tavily call in the run.
+            # cover each search on this thread.
             try:
                 from .web_search import dump_session
                 _ws_summary = dump_session(run_id=f"report:{report_id}")

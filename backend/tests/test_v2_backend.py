@@ -693,7 +693,7 @@ def test_v2_pure_python_pipeline_end_to_end(tmp_path):
         agent_count=50,
         max_rounds=4,
         time_horizon="12m",
-        llm_fn=None,
+        llm_fn=lambda *_: "{}",
     )
     quant = run_v2_quant_stage(world, ["io", "cge", "mc"], max_rounds=4)
     traj = run_v2_agent_simulation(
@@ -704,7 +704,7 @@ def test_v2_pure_python_pipeline_end_to_end(tmp_path):
         quant_result=quant,
         agent_count=50,
         max_rounds=4,
-        llm_fn=None,
+        llm_fn=lambda *_: "{}",
     )
     assert (run_dir / "03d_profiles.json").exists()
     assert (run_dir / "04e_actions.jsonl").exists()
@@ -722,20 +722,102 @@ def test_v2_pure_python_pipeline_end_to_end(tmp_path):
         quant_result=quant,
         trajectory=traj,
         actions=actions,
-        llm_fn=None,
+        llm_fn=lambda *_: "{}",
     )
     assert verdict["version"] >= 2
     assert "zh" in verdict and "en" in verdict
     for lang_key in ("zh", "en"):
         loc = verdict[lang_key]
         assert "report6" in loc
-        assert len(loc["report6"]["sec3_causal"]["steps"]) == 4
-        assert len(loc["report6"]["sec5_sensitivity"]["points"]) == 5
-        assert len(loc["quotes"]) >= 1
+        assert 2 <= len(loc["report6"]["sec3_causal"]["steps"]) <= 5
+        # No wage baseline was supplied. A policy curve or invented hourly pay
+        # would imply a level of evidence this fixture does not contain.
+        assert loc["metric"]["status"] == "insufficient"
+        assert loc["report6"]["sec5_sensitivity"]["points"] == []
+        assert not loc["bars"] and "%" not in loc["stat"]
+        assert loc["article"]["sections"]
+        assert loc["quotes"] or loc["debates"]
         assert "x" in loc["copy"] and "xhs" in loc["copy"] and "script" in loc["copy"]
     md_zh = render_v2_report_markdown(verdict, lang="zh")
     md_en = render_v2_report_markdown(verdict, lang="en")
     assert len(md_zh) > 200 and len(md_en) > 200
+
+
+@pytest.mark.parametrize("has_inputs", [False, True])
+def test_v2_publication_workflow_to_exports(app_ctx, monkeypatch, has_inputs):
+    """Follow the composer slots through the workflow, cached reads, PDF and both media paths."""
+    from app.services import workflow_nodes as nodes, v2_engine, report_pdf
+    from app.services.editorial_video_42 import build_42_spec, build_42_storyboard, build_42_html
+    from app.services.social_cards import VALID_CARD_TYPES, build_card_html
+
+    flask_app, uploads = app_ctx
+    client = flask_app.test_client()
+    pid = "proj_public_1"
+    directory = uploads / pid
+    monkeypatch.setattr(v2_engine, "make_default_llm_fn", lambda **kwargs: None)
+    monkeypatch.setattr(report_pdf, "ensure_report_pdf", lambda *a, **kw: None)
+    slots = dict(event="I put $5,000 & 15 hrs/wk into a side business",
+                 target="Micro-SaaS vs templates vs SMB custom", metric="positive cash flow probability",
+                 horizon="12 months")
+    if has_inputs:
+        slots["plans"] = [dict(label=name, base_return=income, cost=500, risk=.15, conversion=.5, currency="USD")
+                          for name, income in zip(slots["target"].split(" vs "), (400, 650, 490))]
+    ctx = nodes.NodeContext(run_dir=directory, requirement="If I have $5,000, predict " + slots["target"],
+                            backend_url="", agent_count=10, max_rounds=2, slots=slots,
+                            sim_kind="v2", scope="personal", time_horizon="12m", project_id=pid)
+    for node in ("v2_world_setup", "v2_quant_models", "v2_agent_sim", "v2_verdict_report"):
+        nodes.HANDLERS[node](ctx, types.SimpleNamespace(id=node))
+    quant = ctx.artifacts["v2_quant"]
+    assert quant["metric"]["status"] == ("scenario" if has_inputs else "conditional")
+    assert quant["metric"]["tier"] == ("direct" if has_inputs else "conditional")
+    token = "tok_public_1_abcdefghijklmnopqrstuvwxyz"
+    data = client.get(f"/api/project/{pid}/data?share={token}").get_json()["data"]["v2_verdict"]
+    feed = client.get("/api/plaza").get_json()["data"][0]
+    assert data["content_version"] == feed["content_version"] == 3
+    assert data["metric"] == feed["metric"] == quant["metric"]
+    for lang, filename in (("zh", "05c_report.md"), ("en", "05c_report.en.md")):
+        pack = data[lang]
+        assert pack["article"]["sections"] and "article" not in feed[lang]
+        assert pack["stat"] == feed[lang]["stat"]
+        if not has_inputs:
+            assert pack["stat"] == "$42–417" and "$209" in pack["insight"]
+            assert not pack["report6"]["sec2_metrics"]["sources"]
+            assert json.loads((directory / "00b_baseline_anchors.json").read_text())["status"] == "disabled"
+        assert pack["report_markdown"] == (directory / filename).read_text(encoding="utf-8")
+        html = report_pdf._build_html(directory, lang=lang)
+        assert pack["report6"]["sec6_resolution"]["title"] in html
+        assert len(pack["bars"]) == (3 if has_inputs else 0)
+        spec = build_42_spec(directory, sub_lang=lang)
+        assert spec["meta"]["stat"] == pack["stat"]
+        assert [b["val"] for b in spec["cards"]["verdict"]["bars"]] == [b["val"] for b in pack["bars"]]
+        assert len(build_42_storyboard(directory, sub_lang=lang)["scenes"]) == 6
+        timings = dict(total_duration=40, speech_end=39, segments=[
+            dict(s, index=i + 1, start=4*i, end=4*i+3, duration=3) for i, s in enumerate(spec["segments"])
+        ])
+        video = build_42_html(spec, timings, sub_lang=lang, shot_uris={})
+        assert pack["stat"] in video
+        for card_type in VALID_CARD_TYPES:
+            card, _, _ = build_card_html(card_type, data, lang=lang)
+            assert "-26%" not in card
+            for b in pack["bars"]:
+                assert b["val"] in card
+        assert "pressure index" not in video.lower() and "极端护盘" not in video
+    assert report_pdf._report_sources(directory, "en")[1] != report_pdf._report_sources(directory, "zh")[1]
+
+
+def test_archived_probability_suppressed_without_changing_source():
+    _stub_missing_optional_sdks()
+    from app.services.publication_view import publication_view
+    archived = dict(stat="-26%", title="Business comparison", bars=[{"val": "-31%"}],
+                    en=dict(title="Side hustle win-rate showdown", stat="-26%",
+                            report6={"sec1_summary": {"assumptions": {"target": "Positive cashflow probability"}}}))
+    original = json.dumps(archived)
+    preview = publication_view(archived)
+    assert preview["historical_warning"] and preview["en"]["stat"] == "Unrated"
+    assert preview["bars"] == [] and preview["en"]["report6"] == archived["en"]["report6"]
+    assert json.dumps(archived) == original
+    for title in ("Courier pay", "Change in survival rate", "Win rate change", "胜率变化"):
+        assert publication_view(dict(stat="-26%", title=title))["stat"] == "-26%"
 
 
 def test_workflow_plan_v2_auth_invite_and_dag(client, monkeypatch):

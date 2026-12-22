@@ -32,6 +32,7 @@ from sqlalchemy import select
 from ..db import session_scope
 from ..models_db import Project, User
 from ..services.verdict_extractor import ensure_v2_verdict
+from ..services.publication_view import publication_view
 from ..utils.auth import (
     is_admin_request,
     login_required,
@@ -189,7 +190,7 @@ def list_plaza():
         verdict: Dict[str, Any] = {}
         if pdir is not None and pdir.exists():
             try:
-                verdict = ensure_v2_verdict(pdir, pid)
+                verdict = publication_view(ensure_v2_verdict(pdir, pid))
             except Exception as e:
                 logger.warning(f"plaza verdict extract failed for {pid}: {e}")
                 verdict = {}
@@ -243,10 +244,14 @@ def list_plaza():
             "compare": verdict.get("compare"),
             "video_ready": video_ready,
         }
-        if isinstance(verdict.get("zh"), dict):
-            item["zh"] = verdict["zh"]
-        if isinstance(verdict.get("en"), dict):
-            item["en"] = verdict["en"]
+        preview_keys = ("title", "stat", "tone", "neg", "insight", "bars", "compare", "seed",
+                        "metric", "content_version", "historical_warning")
+        for key in ("metric", "content_version", "historical_warning"):
+            if key in verdict:
+                item[key] = verdict[key]
+        for lang in ("zh", "en"):
+            if isinstance(verdict.get(lang), dict):
+                item[lang] = {k: verdict[lang][k] for k in preview_keys if k in verdict[lang]}
 
         items.append(item)
         if len(items) >= limit:
@@ -305,7 +310,7 @@ def plaza_activity():
         verdict: Dict[str, Any] = {}
         if pdir is not None and pdir.exists():
             try:
-                verdict = ensure_v2_verdict(pdir, pid)
+                verdict = publication_view(ensure_v2_verdict(pdir, pid))
             except Exception:
                 verdict = {}
 

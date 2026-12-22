@@ -187,7 +187,7 @@ def audit_dissent_coverage(markdown: str) -> Dict[str, Any]:
 
 
 def _fetch_real_world_seed(requirement: str) -> str:
-    """Run one Tavily search before the LLM expansion so the model has
+    """Run one DeepSeek search before the LLM expansion so the model has
     REAL organization names / studies / news to anchor against, instead
     of inventing 'ResearchFirm #1' style placeholders.
 
@@ -198,7 +198,7 @@ def _fetch_real_world_seed(requirement: str) -> str:
     the run with it.
 
     Returns a pre-formatted markdown context block, or empty string
-    when Tavily isn't configured / errors out. Failure is silent — we
+    when search is disabled or fails. In either case we
     fall back to the LLM-only path automatically.
     """
     try:
@@ -209,19 +209,14 @@ def _fetch_real_world_seed(requirement: str) -> str:
     if not is_configured():
         return ""
     try:
-        # Tavily handles natural-language queries well — just hand it
-        # the scenario directly. Trim to avoid sending a wall of text
-        # the user might have pasted into the scenario box.
-        q = requirement.strip()[:300]
+        q = requirement.strip()[:128]
         payload = search(
             q,
             max_results=6,
-            search_depth="advanced",  # extra credit, much better recall
-            include_answer=True,
             stage="stakeholder",
         )
-    except Exception as e:
-        logger.warning(f"stakeholder seed search failed: {e}")
+    except Exception:
+        logger.warning("stakeholder seed search failed")
         return ""
     if not payload.get("results"):
         return ""
@@ -552,11 +547,7 @@ def expand_parallel(
     if extra_context and extra_context.strip():
         ctx_snippet = extra_context.strip()[:3000]
 
-    # One web search up front — shared across all axes. Each parallel
-    # LLM call sees the SAME grounding context so the 10 axes naming
-    # things consistently and pick real organizations. A single search
-    # call costs 1 Tavily credit; doing it per-axis would be 10× the
-    # spend with diminishing returns.
+    # Share the same search results across all axes for consistent naming.
     seed_snippet = _fetch_real_world_seed(requirement)
     if seed_snippet:
         # Truncate so it doesn't crowd out the per-axis instruction

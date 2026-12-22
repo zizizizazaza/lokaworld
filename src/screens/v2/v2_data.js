@@ -2059,11 +2059,16 @@ export function localizeCase(c, uiLang) {
       const b = c.bilingual[lang];
       return {
         ...c,
+        content_version: b.content_version ?? c.content_version,
+        metric: b.metric ?? c.metric,
+        historical_warning: b.historical_warning || c.historical_warning,
+        article: b.article,
+        report_markdown: b.report_markdown,
         title: b.title || c.title,
         stat: b.stat || c.stat,
         tone: b.tone || c.tone,
         insight: b.insight || c.insight,
-        bars: (b.bars && b.bars.length) ? b.bars : c.bars,
+        bars: b.bars ?? c.bars,
         insts: (b.insts && b.insts.length) ? b.insts : c.insts,
         cohorts: (b.cohorts && b.cohorts.length) ? b.cohorts : c.cohorts,
         quotes: (b.quotes && b.quotes.length) ? b.quotes : c.quotes,

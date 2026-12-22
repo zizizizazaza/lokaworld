@@ -1625,14 +1625,14 @@ def _apply_user_storyboard_overrides(
             spec["cards"]["paths"]["title"] = hl
         elif act_num == 3 and hl:
             spec["cards"]["verdict"]["title"] = hl
-            if sc.get("stat"):
+            if sc.get("stat") and spec.get("hud_beats"):
                 spec["hud_beats"][0]["big"] = _clean_display(sc["stat"], 18)
         elif act_num == 4 and hl:
             spec["cards"]["bleed_chain"]["title"] = hl
             if cap:
                 spec["cards"]["bleed_ops"]["left_sub"] = cap
         elif act_num == 5 and (sc.get("quote") or hl):
-            if sc.get("quote"):
+            if sc.get("quote") and spec["cards"]["quotes"]["items"]:
                 spec["cards"]["quotes"]["items"][0] = {
                     "name": _clean_display(sc.get("speaker") or spec["cards"]["quotes"]["items"][0]["name"], 32),
                     "role": _clean_display(sc.get("role") or spec["cards"]["quotes"]["items"][0]["role"], 40),
@@ -1662,7 +1662,7 @@ def _split_narration_for_pacing(text: str) -> List[str]:
     is_zh = _is_mostly_chinese(text)
     if (is_zh and len(text) <= 46) or (not is_zh and len(text) <= 125):
         return [text]
-    sents = [s.strip() for s in re.split(r"(?<=[。！？.!?])\s*", text) if s.strip()]
+    sents = [s.strip() for s in re.split(r"(?<=[。！？!?])\s*|(?<=\.)\s+", text) if s.strip()]
     if len(sents) >= 2:
         mid = len(sents) // 2
         p1 = ("" if is_zh else " ").join(sents[:mid]).strip()
@@ -1686,6 +1686,91 @@ def _highlight_title_html(title: str) -> str:
         left, right = safe.split(":", 1)
         return f'{left}:<br/><span class="hl">{right.strip()}</span>'
     return safe
+
+
+def _outcome_video(verdict, aspect, sub_lang, bonus, storyboard):
+    """Feed the six editorial scenes from the localized report, including unpriced cases."""
+    lang = "en" if sub_lang == "en" else "zh"
+    pack = verdict[lang]
+    metric = pack["metric"]
+    label = metric["label_" + lang]
+    title, stat = pack["title"], pack["stat"]
+    owners = [bar["label"] for bar in pack["bars"] if bar["val"] == stat]
+    if len(owners) == 1:
+        label = owners[0] + " · " + label
+    agents, rounds = verdict["agents"], verdict["rounds"]
+    keys = ("sec1_summary", "sec2_metrics", "sec3_causal", "sec4_matrix",
+            "sec5_sensitivity", "sec6_resolution")
+
+    def t(cn, en):
+        return cn if lang == "zh" else en
+
+    def first(text):
+        return re.split(r"(?<=[。！？!?])\s*|(?<=\.)\s+", str(text).strip(), maxsplit=1)[0]
+
+    def lines(view):
+        one, two, three, four, five, six = (view["report6"][key] for key in keys)
+        quote = next(iter(bonus or view.get("quotes") or []), None)
+        opinion = quote["name"] + " · " + quote["text"] if quote else first(four["lead"])
+        return [
+            (1, "sandbox", view["title"]), (1, "sandbox", first(one["lead"])),
+            (2, "paths", first(two["lead"])), (3, "verdict", view["insight"]),
+            (4, "bleed-chain", first(three["lead"])), (5, "quotes", opinion),
+            (6, "flip", first(five["lead"])), (6, "rules", first(six["lead"])),
+        ]
+
+    alt = lines(verdict["en"]) if sub_lang == "bi" else None
+    segments = [dict(scene=sc, card="c-" + card, text=_clean_spoken(txt),
+                     text_alt=_clean_spoken(alt[i][2]) if alt else "", pad_after=0.35)
+                for i, (sc, card, txt) in enumerate(lines(pack))]
+    one, two, three, four, five, six = (pack["report6"][key] for key in keys)
+    window = str(metric.get("horizon") or "")
+    summary = " · ".join(filter(None, [label, window]))
+    outcome = t("情景估算", "Scenario estimate") if metric["status"] in ("scenario", "conditional") else t("判断", "Assessment")
+    subject = one["assumptions"]["target"]
+    rows = [(t("分析对象", "Subject"), subject), (t("指标", "Metric"), label),
+            (t("时间范围", "Horizon"), window)]
+    paths = [dict(title=s["title"], desc=_clean_display(s["desc"], 90), val="")
+             for s in three["steps"][:3]]
+    bars = [dict(b, tone=_tone_to_class(b.get("tone"), b["val"])) for b in pack["bars"]]
+    quotes = [dict(q, border="#E4C687", cls="champagne")
+              for q in (bonus + (pack.get("quotes") or []))[:3]]
+    labels = [t("问题", "Question"), t("条件", "Inputs"), outcome, t("原因", "Mechanism"),
+              t("讨论", "Discussion"), t("验证", "Next steps")]
+    check = six["rows"][-1]["value"] if six["rows"] else ""
+    questions = [dict(name=p["title"], meta=p["desc"], segs=[]) for p in paths]
+    pair = dict(kicker=outcome, title=five["title"],
+                left_lbl=label, left_num=stat, left_sub=window,
+                right_lbl=t("观察条件", "Check"), right_num="", right_sub=_clean_display(five["lead"], 95))
+    actors = [dict(title=row["name"], val="", desc=_clean_display(row["behavior"], 90))
+              for row in four["rows"] if row.get("behavior")][:3]
+    cards = dict(
+        sandbox=dict(kicker="Loka World", title=one["title"], rows=rows, url="world.loka.global",
+                     badges=[f"{agents} " + t("智能体", "agents"), f"{rounds} " + t("轮", "rounds")]),
+        paths=dict(kicker=labels[1], title=subject, rows=actors if len(actors) >= 2 else paths),
+        verdict=dict(kicker=summary, title=outcome + " · " + stat, bars=bars, detail=pack["insight"]),
+        split=dict(kicker=summary, title=three["title"], legend=[], row1=questions[0], row2=questions[1]),
+        bleed_chain=dict(kicker=labels[3], title=three["title"], steps=three["steps"]),
+        bleed_ops=dict(pair), flip=pair,
+        quotes=dict(kicker=t("模拟观点", "Simulated perspectives"), title=four["title"],
+                    items=quotes, detail=four["lead"]),
+        rules=dict(kicker=labels[5], title=six["title"], items=list(filter(None, [six["lead"], check]))),
+    )
+    spec = dict(
+        engine=ENGINE_ID,
+        meta=dict(aspect=aspect, sub_lang=sub_lang, lang=lang, title=title, stat=stat,
+                  disclaimer=t("基于给定条件的模拟分析", "Simulation under the stated assumptions"),
+                  agent_count=agents, rounds=rounds, models_label=" · ".join(verdict.get("models_used") or []),
+                  seed_int=int(hashlib.sha256(title.encode()).hexdigest()[:8], 16), project_id=verdict["id"]),
+        opening=dict(title_plain=title, title_html=_highlight_title_html(title), sub=summary),
+        chapters=[dict(idx=i, label=labels[i], summary=_clean_display(text, 55))
+                  for i, text in enumerate([subject, two["title"], summary, three["title"], four["title"], six["title"]])],
+        hud_beats=[], cards=cards, segments=segments, bonus_quotes=bonus,
+        outro=dict(line1="Loka World", line2_gold=six["title"], sub="world.loka.global"),
+    )
+    if storyboard:
+        _apply_user_storyboard_overrides(spec, storyboard, sub_lang)
+    return spec
 
 
 def build_42_spec(
@@ -1716,6 +1801,13 @@ def build_42_spec(
     clean_bonus = _normalize_bonus_quotes(bonus_quotes)
     if not clean_bonus and isinstance(storyboard, dict):
         clean_bonus = _normalize_bonus_quotes(storyboard.get("bonus_quotes"))
+
+    if verdict.get("content_version") == 3:
+        return _outcome_video(verdict, eff_aspect, eff_sub, clean_bonus, storyboard)
+    if __package__:
+        from .publication_view import publication_view
+        if publication_view(verdict).get("historical_warning"):
+            raise ValueError("This archived probability needs a new simulation before video export.")
 
     title = _clean_display(pack.get("title") or verdict.get("title") or "Loka World Simulation", 72)
     stat = _clean_display(pack.get("stat") or verdict.get("stat") or "—", 20)
@@ -1997,7 +2089,7 @@ def build_42_storyboard(
         return alt_joiner.join(act_alts[a]).strip()[:380]
 
     bars = cards["verdict"]["bars"]
-    q0 = cards["quotes"]["items"][0]
+    q0 = next(iter(cards["quotes"]["items"]), {"name": "", "role": "", "text": ""})
     p_rows = cards["paths"]["rows"]
     scenes: List[Dict[str, Any]] = [
         {
@@ -2025,7 +2117,7 @@ def build_42_storyboard(
                 "label": (p_rows[1]["title"] if len(p_rows) > 1 else "Baseline")[:26],
                 "value": (p_rows[1]["val"] if len(p_rows) > 1 else "—")[:22],
                 "sub": (p_rows[1]["desc"] if len(p_rows) > 1 else "")[:48],
-                "win": True,
+                "win": "detail" not in cards["verdict"],
             },
             "narration": _act_narr(2),
             **({"subtitle_alt": _act_alt(2)} if eff_sub == "bi" and _act_alt(2) else {}),
@@ -2074,6 +2166,13 @@ def build_42_storyboard(
         },
     ]
 
+    if "detail" in cards["verdict"]:
+        for i, scene in enumerate(scenes):
+            scene["badge"] = spec["chapters"][i]["label"]
+        if not q0["text"]:
+            scenes[4] = {**{k: scenes[4][k] for k in ("chapter", "badge", "narration", "subtitle_alt")
+                             if k in scenes[4]}, "type": "prop_spotlight",
+                         "headline": cards["quotes"]["title"], "bullets": [cards["quotes"]["detail"]]}
     est_dur = 0.0
     for sc in scenes:
         txt = sc["narration"]
@@ -2381,6 +2480,10 @@ def build_42_html(
             f'</div>'
         )
 
+    if not verdict_bars_html and cards["verdict"].get("detail"):
+        verdict_bars_html = f'<div class="er-txt">{esc(cards["verdict"]["detail"])}</div>'
+    if not quotes_html and cards["quotes"].get("detail"):
+        quotes_html = f'<div class="er-txt">{esc(cards["quotes"]["detail"])}</div>'
     rules_html = ""
     for idx, r_txt in enumerate(cards["rules"]["items"][:3]):
         b_style = ' style="border-bottom:none;"' if idx == len(cards["rules"]["items"][:3]) - 1 else ""

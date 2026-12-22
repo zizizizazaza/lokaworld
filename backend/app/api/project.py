@@ -1017,6 +1017,7 @@ def project_data(project_id: str):
     v2_verdict = None
     try:
         from ..services.verdict_extractor import ensure_v2_verdict
+        from ..services.publication_view import project_view
         v2_verdict = ensure_v2_verdict(
             d,
             project_id,
@@ -1027,6 +1028,7 @@ def project_data(project_id: str):
             actions=actions,
             decision_payload=decision_payload,
         )
+        v2_verdict = project_view(v2_verdict)
     except Exception as e:
         logger.warning(f"project_data: v2_verdict extraction failed for {project_id}: {e}")
 
@@ -1163,12 +1165,13 @@ def project_report_pdf(project_id: str):
     if not (d / "05c_report.md").exists():
         return jsonify({"success": False, "error": "no report yet"}), 404
     from ..services.report_pdf import ensure_report_pdf, report_pdf_filename
-    pdf = ensure_report_pdf(d)
+    lang = "en" if request.args.get("lang") == "en" else "zh"
+    pdf = ensure_report_pdf(d, lang=lang)
     if not pdf:
         return jsonify({"success": False,
                         "error": "pdf renderer unavailable"}), 503
     return send_file(pdf, mimetype='application/pdf', as_attachment=True,
-                     download_name=report_pdf_filename(d))
+                     download_name=report_pdf_filename(d, lang=lang))
 
 
 def _parse_video_request_options(body: dict):

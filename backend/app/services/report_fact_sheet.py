@@ -1784,8 +1784,8 @@ def collect_web_context(requirement: str, llm=None,
                 extra = [q for q in (plan or {}).get("queries", [])
                          if isinstance(q, str) and q.strip()][:3]
                 queries.extend(q.strip()[:200] for q in extra)
-            except Exception as e:
-                logger.warning(f"fact sheet query planning skipped: {e}")
+            except Exception:
+                logger.warning("fact sheet query planning skipped")
         blocks = []
         for i, q in enumerate(queries):
             try:
@@ -1794,11 +1794,11 @@ def collect_web_context(requirement: str, llm=None,
                 if not payload.get("error"):
                     blocks.append(format_results_for_llm(
                         payload, header=f"Baseline search results ({i + 1})"))
-            except Exception as e:
-                logger.warning(f"fact sheet search '{q[:60]}' failed: {e}")
+            except Exception:
+                logger.warning("fact sheet search failed")
         return "\n\n".join(blocks) or None
-    except Exception as e:
-        logger.warning(f"fact sheet web context skipped: {e}")
+    except Exception:
+        logger.warning("fact sheet web context skipped")
         return None
 
 

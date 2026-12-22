@@ -3009,7 +3009,7 @@ def _personal_search_fn(node: WorkflowNode):
             def search_fn(q):
                 res = web_search.search(q, max_results=4, stage="personal")
                 if res.get("error"):
-                    logger.warning(f"{node.id} search '{q[:60]}' failed: {res['error']}")
+                    logger.warning(f"{node.id} public search failed")
                 return res
             return search_fn
     except Exception as e:  # noqa: BLE001
@@ -3393,7 +3393,7 @@ def handle_v2_world_setup(ctx: NodeContext, node: WorkflowNode) -> None:
     import uuid as _uuid
     from . import v2_engine
 
-    ctx.emit(node.id, 10, "Building V2 causal world model...")
+    ctx.emit(node.id, 10, "Checking public baselines and building the V2 world model...")
     ctx.check_cancel()
 
     world_spec = v2_engine.build_v2_world(
@@ -3407,7 +3407,11 @@ def handle_v2_world_setup(ctx: NodeContext, node: WorkflowNode) -> None:
         agent_count=ctx.agent_count,
         max_rounds=ctx.max_rounds,
         time_horizon=ctx.time_horizon or "12w",
+        countries=getattr(ctx, "countries", None),
+        cancel_check=ctx.check_cancel,
     )
+    ctx.baseline_anchors = world_spec.get("baseline_anchors") or {}
+    ctx.save("00b_baseline_anchors.json", ctx.baseline_anchors)
     ctx.save("00_world.json", world_spec)
     ctx.artifacts["v2_world"] = world_spec
 
@@ -3444,11 +3448,11 @@ def handle_v2_world_setup(ctx: NodeContext, node: WorkflowNode) -> None:
 
 
 def handle_v2_quant_models(ctx: NodeContext, node: WorkflowNode) -> None:
-    """Stage 2 of sim_kind='v2': Run real pure-Python IO / CGE / MC solvers + 5-level grid."""
+    """Stage 2 checks whether the requested outcome has a usable model and inputs."""
     from . import v2_engine
 
     world_spec = _v2_artifact(ctx, "v2_world", "00_world.json")
-    ctx.emit(node.id, 15, "Running quantitative economic solvers...")
+    ctx.emit(node.id, 15, "Checking the target metric and available inputs...")
     ctx.check_cancel()
 
     quant_result = v2_engine.run_v2_quant_stage(
@@ -3461,17 +3465,24 @@ def handle_v2_quant_models(ctx: NodeContext, node: WorkflowNode) -> None:
 
     models_str = " + ".join(m.upper() for m in (quant_result.get("models_used") or []))
     ctx.emit_event("quant_ready", {
+        "metric": quant_result.get("metric"),
+        "bars_numeric": quant_result.get("bars_numeric", []),
         "models_used": quant_result.get("models_used", []),
         "headline_formatted": quant_result.get("headline_formatted", ""),
-        "headline_num": quant_result.get("headline_num", 0.0),
+        "headline_num": quant_result.get("headline_num"),
         "tone": quant_result.get("tone", "neg"),
         "sensitivity_grid": quant_result.get("sensitivity_grid", []),
         "round_trajectory": quant_result.get("round_trajectory", []),
     })
-    ctx.emit(
-        node.id, 100,
-        f"Quant models solved ({models_str}) · Equilibrium {quant_result.get('headline_formatted')}",
-    )
+    if quant_result.get("scenario"):
+        message = quant_result["scenario"]["en"]["summary"]
+    elif quant_result.get("headline_formatted"):
+        message = f"{models_str} · {quant_result['headline_formatted']}"
+    elif quant_result.get("bars_numeric"):
+        message = f"{models_str} · Separate estimates available for each group."
+    else:
+        message = "Insufficient inputs for a numerical estimate. Reviewing assumptions."
+    ctx.emit(node.id, 100, message)
 
 
 def handle_v2_agent_sim(ctx: NodeContext, node: WorkflowNode) -> None:
@@ -3525,7 +3536,7 @@ def handle_v2_verdict_report(ctx: NodeContext, node: WorkflowNode) -> None:
     trajectory = _v2_artifact(ctx, "v2_trajectory", "04c_v2_trajectory.json")
     actions = verdict_extractor._load_actions_from_dir(ctx.run_dir)
 
-    ctx.emit(node.id, 15, "Synthesizing bilingual 6-section report & verdict...")
+    ctx.emit(node.id, 15, "Writing the report and article from the same evidence...")
     ctx.check_cancel()
 
     project_id = ctx.project_id or ctx.run_dir.name
@@ -3539,11 +3550,15 @@ def handle_v2_verdict_report(ctx: NodeContext, node: WorkflowNode) -> None:
         slots=ctx.slots or {},
         scope=ctx.scope or world_spec.get("scope") or "world",
     )
+    ctx.check_cancel()
     ctx.artifacts["v2_verdict"] = verdict
     ctx.emit(node.id, 75, "Rendering structured Markdown & PDF...")
 
     md = verdict_extractor.render_v2_report_markdown(verdict, lang="zh")
     (ctx.run_dir / "05c_report.md").write_text(md, encoding="utf-8")
+    (ctx.run_dir / "05c_report.en.md").write_text(
+        verdict_extractor.render_v2_report_markdown(verdict, lang="en"), encoding="utf-8"
+    )
     ctx.save("05b_report.json", {
         "outline": {
             "title": verdict.get("title", ""),
@@ -3551,6 +3566,8 @@ def handle_v2_verdict_report(ctx: NodeContext, node: WorkflowNode) -> None:
         },
         "markdown_content": md,
         "sim_kind": "v2",
+        "content_version": verdict.get("content_version", 2),
+        "metric": quant_result.get("metric"),
         "version": 2,
         "models_used": verdict.get("models_used", []),
         "video_ratio": ctx.video_ratio or "16:9",
@@ -3568,6 +3585,8 @@ def handle_v2_verdict_report(ctx: NodeContext, node: WorkflowNode) -> None:
         "title": verdict.get("title", ""),
         "summary": verdict.get("insight", ""),
         "stat": verdict.get("stat", ""),
+        "content_version": verdict.get("content_version", 2),
+        "metric": quant_result.get("metric"),
         "version": 2,
     })
     ctx.emit(node.id, 100, "Bilingual V2 verdict & report ready")

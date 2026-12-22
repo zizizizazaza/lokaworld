@@ -1,4 +1,4 @@
-"""Web search: DeepSeek Search API, then Exa, then Tavily; a provider out of quota is skipped."""
+"""DeepSeek-only search and evidence handling, fully offline."""
 
 import sys
 from pathlib import Path
@@ -16,56 +16,215 @@ import pytest  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
-def _no_deepseek_key_from_env(monkeypatch):
-    """The DeepSeek provider reuses the LLM key; keep the developer's .env out."""
-    for k in ("DEEPSEEK_SEARCH_API_KEY", "LLM_BASE_URL", "LLM_API_KEY", "WEB_SEARCH_PROVIDERS"):
-        monkeypatch.delenv(k, raising=False)
-    ws._dead.clear()
+def _isolate_search(monkeypatch):
+    for key in ("DEEPSEEK_SEARCH_API_KEY", "LLM_BASE_URL", "LLM_API_KEY", "LOKA_BENCHMARK_NO_LEAK"):
+        monkeypatch.delenv(key, raising=False)
+    # Even if obsolete credentials and ordering are present, only DeepSeek is allowed.
+    monkeypatch.setenv("TAVILY_API_KEY", "obsolete-one")
+    monkeypatch.setenv("EXA_API_KEY", "obsolete-two")
+    monkeypatch.setenv("WEB_SEARCH_PROVIDERS", "exa,tavily")
+    monkeypatch.setattr(ws, "_retry_after", 0)
+    monkeypatch.setattr(ws.requests.sessions.Session, "request",
+                        lambda *a, **kw: pytest.fail("unexpected network request"))
+    ws.reset_session()
+    yield
+    ws.reset_session()
 
 
 class Resp:
     def __init__(self, code, body):
-        self.status_code, self._b = code, body
-        self.text = str(body)
+        self.status_code, self._body = code, body
 
     def json(self):
-        return self._b
+        if isinstance(self._body, Exception):
+            raise self._body
+        return self._body
 
 
-def test_exa_first_then_tavily_when_exa_is_out_of_quota(monkeypatch):
-    monkeypatch.setenv("EXA_API_KEY", "e")
-    monkeypatch.setenv("TAVILY_API_KEY", "t")
-    ws._dead.clear()
+def simulate(monkeypatch, *responses):
+    pending = iter(responses)
     calls = []
 
-    def post(url, json=None, timeout=None, headers=None):
-        calls.append(url)
-        if "exa" in url:
-            return Resp(432, {"error": "limit"}) if len(calls) == 1 else Resp(200, {})
-        return Resp(200, {"results": [{"title": "T", "url": "https://t", "content": "c", "score": 0.5}]})
+    def post(url, **kw):
+        assert url == "https://api.deepseek.com/v1/tools/search"
+        assert kw["allow_redirects"] is False
+        calls.append(kw)
+        response = next(pending, None)
+        if response is None:
+            pytest.fail("unexpected provider retry")
+        if isinstance(response, Exception):
+            raise response
+        return response
+
     monkeypatch.setattr(ws.requests, "post", post)
-    out = ws.search("q")
-    assert out["provider"] == "tavily" and out["results"][0]["url"] == "https://t"
-    out = ws.search("q2")                     # exa is skipped while disabled
-    assert out["provider"] == "tavily" and sum("exa" in c for c in calls) == 1
+    return calls
 
 
-def test_exa_results_are_normalised(monkeypatch):
-    monkeypatch.setenv("EXA_API_KEY", "e")
-    monkeypatch.delenv("TAVILY_API_KEY", raising=False)
-    ws._dead.clear()
-    monkeypatch.setattr(ws.requests, "post", lambda url, **k: Resp(200, {"results": [
-        {"title": "杭州房价", "url": "https://x", "text": "2025 年均价 3.2 万", "publishedDate": "2025-06-01"}]}))
-    out = ws.search("杭州 房价")
-    assert out["provider"] == "exa" and out["results"][0]["content"] == "2025 年均价 3.2 万"
-    assert ws.is_configured()
-
-
-def test_no_provider_is_a_silent_no_op(monkeypatch):
-    monkeypatch.delenv("EXA_API_KEY", raising=False)
-    monkeypatch.delenv("TAVILY_API_KEY", raising=False)
+@pytest.mark.parametrize("base", [
+    "", "https://api.openai.com/v1", "http://api.deepseek.com", "https://api.deepseek.com:8080",
+    "https://api.deepseek.com.attacker.invalid", "https://evil-deepseek.com",
+    "https://api.deepseek.com@attacker.invalid", "https://other.invalid/api.deepseek.com",
+    "https://other.invalid/?next=https://api.deepseek.com", "https://abc@api.deepseek.com/v1",
+    "https://api.deepseek.com:bad", "https://[malformed",
+])
+def test_legacy_keys_and_untrusted_llm_bases_never_enable_search(monkeypatch, base):
+    monkeypatch.setenv("LLM_BASE_URL", base)
+    monkeypatch.setenv("LLM_API_KEY", "private")
     assert not ws.is_configured()
-    assert ws.search("q")["results"] == []
+    out = ws.search("question")
+    assert out["results"] == [] and out["error"] == "deepseek: not_configured"
+
+
+@pytest.mark.parametrize("base", ["https://api.deepseek.com", "HTTPS://API.DEEPSEEK.COM:443/v1/"])
+def test_deepseek_reuses_only_official_llm_key(monkeypatch, base):
+    monkeypatch.setenv("LLM_BASE_URL", base)
+    monkeypatch.setenv("LLM_API_KEY", "llm-test")
+    calls = simulate(monkeypatch, Resp(200, {"results": [
+        {"title": "杭州二手房", "url": "https://h", "snippet": "短",
+         "summary": "2025年12月二手住宅均价 24845 元/平米", "rerank_score": 2.4,
+         "date": "2026-01-07T16:00:00+00:00", "authority": 3}]}))
+    assert ws.is_configured()
+    out = ws.search("杭州 二手房 均价", include_domains=["fang.com"], exclude_domains=["other.test"],
+                    search_depth="advanced", include_answer=True, timeout=7)
+    assert out["provider"] == "deepseek" and not out["error"] and out["answer"] is None
+    assert len(calls) == 1 and calls[0]["headers"]["Authorization"] == "Bearer llm-test"
+    assert calls[0]["timeout"] == 7
+    assert calls[0]["json"] == {"query": "杭州 二手房 均价 site:fang.com -site:other.test", "count": 5}
+    r = out["results"][0]
+    assert r["content"] == "2025年12月二手住宅均价 24845 元/平米" and r["published_date"].startswith("2026-01-07")
+    assert r["score"] == pytest.approx(0.8)
+
+
+def test_dedicated_key_and_limits(monkeypatch):
+    monkeypatch.setenv("LLM_BASE_URL", "https://api.deepseek.com")
+    monkeypatch.setenv("LLM_API_KEY", "llm-test")
+    monkeypatch.setenv("DEEPSEEK_SEARCH_API_KEY", "tool-test")
+    calls = simulate(monkeypatch, Resp(200, {"results": []}), Resp(200, {"results": []}))
+    out = ws.search("词" * 150, max_results=100, include_domains=["one.example", "two.example"])
+    assert not out["error"] and not out["results"]
+    assert calls[0]["headers"]["Authorization"] == "Bearer tool-test"
+    assert calls[0]["json"]["count"] == 50
+    q = calls[0]["json"]["query"]
+    assert len(q) == 128 and q.endswith(" site:one.example OR site:two.example")
+    assert ws.search("q", exclude_domains=["x" * 130])["error"] == "deepseek: filters_too_long"
+    ws.search("q", max_results=0)
+    assert calls[1]["json"]["count"] == 1
+
+
+@pytest.mark.parametrize("flag", ["1", "yes", " TRUE ", "on"])
+def test_no_leak_short_circuits_even_with_a_dedicated_key(monkeypatch, flag):
+    monkeypatch.setenv("DEEPSEEK_SEARCH_API_KEY", "tool-test")
+    monkeypatch.setenv("LOKA_BENCHMARK_NO_LEAK", flag)
+    assert not ws.is_configured()
+    out = ws.search("personal question")
+    assert out["results"] == [] and out["error"] == "deepseek: no_leak"
+    assert "personal question" not in ws.dump_session()
+
+
+@pytest.mark.parametrize("code", [401, 402, 403, 429])
+def test_no_provider_fallback_and_cooldown_expires(monkeypatch, code):
+    monkeypatch.setenv("DEEPSEEK_SEARCH_API_KEY", "tool-test")
+    calls = simulate(monkeypatch, Resp(code, {"error": "secret"}), Resp(200, {"results": []}))
+    assert ws.search("q")["error"] == f"deepseek: http_{code}"
+    assert ws.search("q")["error"] == "deepseek: cooldown"
+    assert len(calls) == 1
+    monkeypatch.setattr(ws, "_retry_after", ws.time.monotonic() - 1)
+    assert ws.search("q")["error"] is None and len(calls) == 2
+
+
+@pytest.mark.parametrize(("response", "reason"), [
+    (Resp(307, {}), "http_307"), (Resp(500, {"message": "secret"}), "http_500"),
+    (Resp(200, ValueError("secret")), "invalid_json"),
+    (Resp(200, {"error": {"message": "secret"}, "results": []}), "invalid_response"),
+    (Resp(200, ["secret"]), "invalid_response"),
+    (Resp(200, {"results": [None, {"url": "javascript:secret"}]}), "invalid_results"),
+    (ws.requests.Timeout("secret"), "timeout"), (RuntimeError("secret"), "request_failed"),
+])
+def test_sanitized_observable_errors(monkeypatch, response, reason):
+    monkeypatch.setenv("DEEPSEEK_SEARCH_API_KEY", "tool-test")
+    log = []
+    monkeypatch.setattr(ws.logger, "warning", lambda *args: log.append(str(args)))
+    calls = simulate(monkeypatch, response)
+    out = ws.search("my private question", stage="my private question")
+    assert out["error"] == f"deepseek: {reason}" and out["results"] == []
+    summary = ws.dump_session()
+    assert len(calls) == 1 and reason in summary and reason in log[0]
+    for value in ("secret", "tool-test", "my private question"):
+        assert value not in summary + log[0] + out["error"]
+
+
+def test_continuous_evidence_and_redacted_thread_local_sessions(monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+
+    monkeypatch.setenv("DEEPSEEK_SEARCH_API_KEY", "tool-test")
+    passage = "连续文本" * 180
+    body = {"results": [None, {"url": "https://bad:auth@example.com"},
+                        {"title": "secret", "url": "https://example.org/private", "rerank_score": "bad",
+                         "content": passage + "2025年均价<b>24,</b>845 元/平米。", "summary": "改写后", "snippet": "碎片"},
+                        {"url": "https://two.example", "summary": "  ", "snippet": "第二条"}]}
+    simulate(monkeypatch, Resp(200, body), Resp(200, body))
+    out = ws.search("private question", stage="personal")
+    expected = passage + "2025年均价24,845 元/平米。"
+    assert [r["content"] for r in out["results"]] == [expected, "第二条"]
+    assert out["results"][0]["score"] == 0
+    prompt = ws.format_results_for_llm(out)
+    assert expected in prompt and "https://example.org/private" in prompt and "private question" not in prompt
+
+    def worker():
+        assert ws.dump_session() is None
+        ws.search("other question", stage="fact-sheet")
+        return ws.dump_session()
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        other = pool.submit(worker).result()
+    first = ws.dump_session("run-1")
+    assert "run-1" in first and "stage=personal" in first and "2 results" in first
+    assert "stage=fact-sheet" in other and "personal" not in other
+    for value in ("question", "secret", "example.org", "tool-test", "24,845"):
+        assert value not in first + other
+    assert ws.dump_session() is None
+    ws.search(" ")
+    ws.reset_session()
+    assert ws.dump_session() is None
+
+
+def test_cli_searches_share_the_single_endpoint_and_no_leak_guard(monkeypatch):
+    import io
+    import runpy
+
+    monkeypatch.setattr(sys, "path", list(sys.path))
+    monkeypatch.setattr(sys, "stdout", io.StringIO())
+    monkeypatch.setattr(sys, "stderr", io.StringIO())
+    monkeypatch.setitem(sys.modules, "web_search", ws)
+    case = runpy.run_path(str(BACKEND / "scripts" / "run_personal_case.py"))
+    citations = runpy.run_path(str(BACKEND.parent / "scripts" / "backfill_citation_urls.py"))
+    assert case["make_search_fn"]() is None
+    monkeypatch.setenv("DEEPSEEK_SEARCH_API_KEY", "tool-test")
+    body = {"results": [{"url": "https://example.org.invalid/wrong-123"},
+                        {"url": "https://research.example.org/actual-123"}]}
+    calls = simulate(monkeypatch, Resp(200, body), Resp(200, body))
+    search = case["make_search_fn"]()
+    assert search("example")["provider"] == "deepseek"
+    find = citations["_best_url_for"]
+    assert find("example.org", "Example", "research topic") == "https://research.example.org/actual-123"
+    assert calls[1]["json"]["query"].endswith(" site:example.org")
+    monkeypatch.setenv("LOKA_BENCHMARK_NO_LEAK", "1")
+    assert not search("example")["results"]
+    assert find("example.org", "Example", "research topic") is None
+    assert len(calls) == 2
+
+
+def test_report_search_logs_exclude_queries_and_results(monkeypatch):
+    from app.services import report_agent as report
+
+    events = []
+    writer = report.ReportLogger.__new__(report.ReportLogger)
+    monkeypatch.setattr(writer, "log", lambda **event: events.append(event["details"]))
+    writer.log_tool_call("chapter", 0, "web_search", {"query": "private question"}, 1)
+    writer.log_tool_result("chapter", 0, "web_search", "private question and answer", 1)
+    writer.log_llm_response("chapter", 0, "<tool_call>web_search private question</tool_call>", 1, True, False)
+    assert len(events) == 3 and "private" not in str(events)
+    assert events[1]["result_length"] == len("private question and answer")
 
 
 def test_targeted_evidence_searches_each_number_and_numbers_the_sources():
@@ -84,51 +243,6 @@ def test_targeted_evidence_searches_each_number_and_numbers_the_sources():
     assert len({s["url"] for s in sources}) == len(sources) == 4      # duplicates dropped
     assert "[1]" in text and "约 6000 元/年" in text
     assert dm.gather_evidence("q", intake, None, llm) == ([], "")
-
-
-def test_deepseek_reuses_the_llm_key_and_comes_first(monkeypatch):
-    monkeypatch.setenv("LLM_BASE_URL", "https://api.deepseek.com")
-    monkeypatch.setenv("LLM_API_KEY", "sk-ds")
-    monkeypatch.setenv("EXA_API_KEY", "e")
-    seen = []
-
-    def post(url, json=None, timeout=None, headers=None):
-        seen.append((url, json, headers))
-        return Resp(200, {"results": [{"title": "杭州二手房", "url": "https://h", "snippet": "短",
-                                       "summary": "2025年12月二手住宅均价 24845 元/平米", "rerank_score": 2.4,
-                                       "date": "2026-01-07T16:00:00+00:00", "authority": 3}]})
-    monkeypatch.setattr(ws.requests, "post", post)
-    out = ws.search("杭州 二手房 均价", include_domains=["fang.com"])
-    assert out["provider"] == "deepseek" and len(seen) == 1
-    url, body, headers = seen[0]
-    assert url == ws.DEEPSEEK_SEARCH_ENDPOINT and headers["Authorization"] == "Bearer sk-ds"
-    assert body["query"] == "杭州 二手房 均价 site:fang.com" and body["count"] == 5
-    r = out["results"][0]
-    assert r["content"] == "2025年12月二手住宅均价 24845 元/平米" and r["published_date"].startswith("2026-01-07")
-    assert 0.79 < r["score"] <= 1.0
-
-
-def test_deepseek_not_used_when_the_llm_is_not_deepseek(monkeypatch):
-    monkeypatch.setenv("LLM_BASE_URL", "https://api.openai.com/v1")
-    monkeypatch.setenv("LLM_API_KEY", "sk-other")
-    monkeypatch.delenv("EXA_API_KEY", raising=False)
-    monkeypatch.delenv("TAVILY_API_KEY", raising=False)
-    assert not ws.is_configured()
-    monkeypatch.setenv("DEEPSEEK_SEARCH_API_KEY", "sk-ds2")
-    assert ws._providers() == ["deepseek"]
-
-
-def test_deepseek_out_of_balance_falls_back_to_exa(monkeypatch):
-    monkeypatch.setenv("DEEPSEEK_SEARCH_API_KEY", "sk-ds")
-    monkeypatch.setenv("EXA_API_KEY", "e")
-
-    def post(url, json=None, timeout=None, headers=None):
-        if "deepseek" in url:
-            return Resp(402, {"error": {"message": "Insufficient Balance"}})
-        return Resp(200, {"results": [{"title": "E", "url": "https://e", "text": "exa text"}]})
-    monkeypatch.setattr(ws.requests, "post", post)
-    out = ws.search("q")
-    assert out["provider"] == "exa" and ws._dead.get("deepseek")
 
 
 def test_searched_numbers_are_linked_even_without_a_bracket_citation():

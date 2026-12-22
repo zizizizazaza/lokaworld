@@ -783,9 +783,18 @@ def generate_storyboard(
     return _weave_bonus_quotes(fb, clean_bonus, lang, sub_lang)
 
 
+def _current_artifact(project_dir: Path, path: Path) -> bool:
+    """A new verdict invalidates both the derived storyboard and rendered movie."""
+    verdict = project_dir / "05f_verdict.json"
+    try:
+        return path.is_file() and (not verdict.is_file() or path.stat().st_mtime_ns >= verdict.stat().st_mtime_ns)
+    except OSError:
+        return False
+
+
 def load_saved_script(project_dir: Path) -> Optional[Dict[str, Any]]:
     p = project_dir / SCRIPT_FILENAME
-    if not p.exists():
+    if not _current_artifact(project_dir, p):
         return None
     try:
         data = json.loads(p.read_text(encoding="utf-8"))
@@ -2529,7 +2538,7 @@ def generate_report_video(project_dir: Path, *, force: bool = False,
     req_sub_lang = _sanitize_sub_lang(sub_lang) if sub_lang is not None else None
     clean_bonus = _sanitize_bonus_quotes(bonus_quotes) if bonus_quotes else None
 
-    if out_mp4.exists() and not force and storyboard is None and not clean_bonus and meta_path.exists():
+    if _current_artifact(project_dir, out_mp4) and not force and storyboard is None and not clean_bonus and meta_path.exists():
         try:
             meta = json.loads(meta_path.read_text(encoding="utf-8"))
             if meta.get("status") == "done" and meta.get("engine") == EDITORIAL_42_ENGINE:
@@ -2642,15 +2651,15 @@ def get_video_status(project_id: str, project_dir: Path) -> Dict[str, Any]:
         return job
     out_mp4 = project_dir / VIDEO_FILENAME
     meta_path = project_dir / META_FILENAME
-    has_script = (project_dir / SCRIPT_FILENAME).exists()
-    if out_mp4.exists() and meta_path.exists():
+    has_script = _current_artifact(project_dir, project_dir / SCRIPT_FILENAME)
+    if _current_artifact(project_dir, out_mp4) and meta_path.exists():
         try:
             meta = json.loads(meta_path.read_text(encoding="utf-8"))
             if meta.get("status") == "done":
                 return {**meta, "has_script": has_script}
         except Exception:
             pass
-    if job:
+    if job and job.get("status") != "done":
         return {**job, "has_script": has_script}
     ok, err = check_dependencies()
     return {"status": "idle", "progress": 0, "stage": "", "has_script": has_script,

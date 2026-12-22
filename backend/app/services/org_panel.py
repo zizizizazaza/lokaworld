@@ -56,7 +56,7 @@ def _parse(raw: str) -> Dict[str, Any]:
 # Without this, every department "estimates" the same numbers from the same
 # LLM prior and the apparent cross-department agreement is an illusion.
 # The fact sheet makes the common ground explicit — real search data when a
-# Tavily key is present, otherwise the model's own base rates clearly labelled
+# DeepSeek Search key is present, otherwise the model's own base rates clearly labelled
 # as unverified — so disagreement comes from perspective, not data gaps.
 
 def build_fact_sheet(scenario: str, complete_fn: CompleteFn, lang: str = "zh",
@@ -109,7 +109,7 @@ def build_fact_sheet(scenario: str, complete_fn: CompleteFn, lang: str = "zh",
 
 
 def gather_shared_facts(scenario: str, complete_fn: CompleteFn, lang: str = "zh") -> str:
-    """Fact sheet with real search grounding when Tavily is configured."""
+    """Use DeepSeek results when search is enabled."""
     results: List[Dict[str, Any]] = []
     try:
         try:
@@ -454,7 +454,7 @@ def run_org_panel(scenario: str, org_tree: OrgTree, *, angle: Optional[str] = No
     [cross-department hearing →] synthesis → report dict.
 
     `facts` injects a prebuilt shared fact sheet; `gather_facts=True` builds one
-    (Tavily-grounded when a key is set). `hearing=True` runs one revision round
+    (grounded with DeepSeek results when available). `hearing=True` runs one revision round
     for departments whose net direction conflicts with others. Both default off
     so offline/mock callers keep the one-pass behaviour.
 

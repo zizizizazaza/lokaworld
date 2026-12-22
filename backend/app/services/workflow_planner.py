@@ -683,12 +683,11 @@ def plan_v2_dag(
     if clean_scope not in ("personal", "org", "world"):
         clean_scope = "world"
 
-    models_txt = ", ".join(m.upper() for m in clean_models)
     nodes = [
         {
             "id": "v2_world",
             "name": "Build V2 World Model",
-            "description": "Extract core institutions, affected cohorts, candidate plans, and causal parameters grounded in the scenario and reference materials.",
+            "description": "Check DeepSeek search excerpts for public baselines and identify affected groups and decision options.",
             "type": "tool",
             "tool": "v2_world_setup",
             "inputs": ["question"],
@@ -698,8 +697,8 @@ def plan_v2_dag(
         },
         {
             "id": "v2_quant",
-            "name": "Quantitative Economic Solvers",
-            "description": f"Run pure-Python numerical solvers ({models_txt}), 5-level buffer sensitivity grid (0%-100%), and round-by-round equilibrium trajectory.",
+            "name": "Outcome and Assumptions",
+            "description": "Check the metric, units and available inputs. Calculate supported outcomes and identify assumptions that still need evidence.",
             "type": "tool",
             "tool": "v2_quant_models",
             "inputs": ["v2_world"],
@@ -710,7 +709,7 @@ def plan_v2_dag(
         {
             "id": "v2_sim",
             "name": "Multi-Agent Sandbox",
-            "description": f"Spawn {clamped_agents} stakeholder agents and run {clamped_rounds} rounds of concurrent bilingual debates anchored to quantitative round KPIs.",
+            "description": f"Run {clamped_rounds} rounds of debate with {clamped_agents} agents reviewing the same evidence and assumptions.",
             "type": "tool",
             "tool": "v2_agent_sim",
             "inputs": ["v2_world", "v2_quant"],
@@ -721,7 +720,7 @@ def plan_v2_dag(
         {
             "id": "v2_report",
             "name": "Bilingual Verdict & 6-Section Report",
-            "description": "Synthesize the bilingual (ZH + EN) V2 verdict, 6-section structured report, storyboard scenes, and publication copy grounded in solver outputs.",
+            "description": "Write a six-section decision report and a standalone article in Chinese and English from the verified results.",
             "type": "tool",
             "tool": "v2_verdict_report",
             "inputs": ["v2_world", "v2_quant", "v2_trajectory"],

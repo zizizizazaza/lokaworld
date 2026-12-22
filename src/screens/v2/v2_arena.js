@@ -152,7 +152,7 @@ export function createV2Arena(els, getUiLang = () => 'zh') {
     if (c && c.v2Replay && Array.isArray(c.v2Replay.rounds) && c.v2Replay.rounds.length) {
       return c.v2Replay.rounds;
     }
-    return [{ r: 'R1', v: '0%', d: '' }];
+    return [{ r: '', v: '', d: '' }];
   }
 
   function getCohorts3(c) {
@@ -600,7 +600,11 @@ export function createV2Arena(els, getUiLang = () => 'zh') {
     const totalCount = arena.agents.length;
     const interactions = Math.round(120 + p * 238 + arena.clock * (arena.playing ? 4 : 0));
     if (els.stats) {
-      if (lang === 'en') {
+      if (c.content_version >= 3) {
+        els.stats.textContent = lang === 'en'
+          ? `${c.agents} agents · Illustrative positions`
+          : `${c.agents} 位智能体 · 位置为示意`;
+      } else if (lang === 'en') {
         els.stats.innerHTML = `<strong>${totalCount} Agents</strong><span class="stat-chip"><i class="lg-dot" style="background:#2563eb"></i>Gain ${bullN}</span><span class="stat-chip"><i class="lg-dot" style="background:#a8a29e"></i>Neutral ${neutN}</span><span class="stat-chip"><i class="lg-dot" style="background:#dc2626"></i>Hurt ${bearN}</span><span>${interactions} msgs</span>`;
       } else {
         els.stats.innerHTML = `<strong>${totalCount} Agents</strong><span class="stat-chip"><i class="lg-dot" style="background:#2563eb"></i>受益 ${bullN}</span><span class="stat-chip"><i class="lg-dot" style="background:#a8a29e"></i>观望 ${neutN}</span><span class="stat-chip"><i class="lg-dot" style="background:#dc2626"></i>受损 ${bearN}</span><span>已互动 ${interactions} 次</span>`;
@@ -614,8 +618,8 @@ export function createV2Arena(els, getUiLang = () => 'zh') {
     if (!c) return;
     const list = getRoundsList(c);
     const rIdx = Math.min(list.length - 1, Math.floor(arena.progress + 0.02));
-    const cur = list[rIdx] || { r: 'R1', v: '0%', d: '' };
-    const phases = tr('phases') || [];
+    const cur = list[rIdx] || { r: '', v: '', d: '' };
+    const phases = c._isReal ? [] : tr('phases') || [];
     const phaseLabel = cur.phase || phases[rIdx] || '';
 
     if (els.phase) {
@@ -632,7 +636,7 @@ export function createV2Arena(els, getUiLang = () => 'zh') {
     if (els.ticks) {
       const existing = els.ticks.querySelectorAll('button[data-arena-round]');
       if (existing.length !== list.length) {
-        const pivotIdx = Math.min(list.length - 1, Math.floor(list.length / 2));
+        const pivotIdx = list.findIndex(it => it.turning_point);
         els.ticks.innerHTML = list.map((it, i) => (
           `<button type="button" data-arena-round="${i}" class="${i === rIdx ? 'active' : ''} ${i === pivotIdx ? 'pivot' : ''}">${esc(it.r)}</button>`
         )).join('');
@@ -651,7 +655,9 @@ export function createV2Arena(els, getUiLang = () => 'zh') {
       els.feedBigLbl.textContent = `${cur.r}${phaseLabel ? ` · ${phaseLabel}` : ''}`;
     }
 
-    if (els.feedMiniSvg) {
+    if (els.feedMiniSvg && (c.content_version >= 3 || c.historical_warning)) {
+      els.feedMiniSvg.replaceChildren();
+    } else if (els.feedMiniSvg) {
       const nums = list.map((it, idx) => roundNumericVal(it, idx));
       const minV = Math.min(...nums);
       const maxV = Math.max(...nums);
@@ -685,7 +691,7 @@ export function createV2Arena(els, getUiLang = () => 'zh') {
       const quotes = Array.isArray(c.quotes) && c.quotes.length ? c.quotes : [];
       if (els.feedList) {
         els.feedList.innerHTML = list.map((it, i) => {
-          const rq = (Array.isArray(it.quotes) && it.quotes[0]) || quotes[i % Math.max(1, quotes.length)];
+          const rq = (Array.isArray(it.quotes) && it.quotes[0]) || (!c._isReal && quotes[i % Math.max(1, quotes.length)]);
           const cls = i === rIdx ? 'active' : (i > rIdx ? 'future' : '');
           const pLbl = it.phase || phases[i] || '';
           return `
