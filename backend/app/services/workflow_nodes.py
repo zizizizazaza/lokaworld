@@ -3396,6 +3396,11 @@ def handle_v2_world_setup(ctx: NodeContext, node: WorkflowNode) -> None:
     ctx.emit(node.id, 10, "Checking public baselines and building the V2 world model...")
     ctx.check_cancel()
 
+    # Step zero proposes countries, sometimes from invented example institutions.
+    # Only explicit locations constrain public search. The full question (including
+    # city names) stays in the cache key and the planner's context.
+    countries = [c for c in getattr(ctx, "countries", None) or []
+                 if c.casefold() in ctx.requirement.casefold()]
     world_spec = v2_engine.build_v2_world(
         question=ctx.requirement,
         scope=ctx.scope or "world",
@@ -3407,7 +3412,7 @@ def handle_v2_world_setup(ctx: NodeContext, node: WorkflowNode) -> None:
         agent_count=ctx.agent_count,
         max_rounds=ctx.max_rounds,
         time_horizon=ctx.time_horizon or "12w",
-        countries=getattr(ctx, "countries", None),
+        countries=countries,
         cancel_check=ctx.check_cancel,
     )
     ctx.baseline_anchors = world_spec.get("baseline_anchors") or {}

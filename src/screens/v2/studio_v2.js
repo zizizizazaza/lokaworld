@@ -8,7 +8,7 @@
 //           + 推演回放 (200-Agent Interactive Canvas Arena)
 
 import './v2.css';
-import { comparisonSetup, measures, scenarioPlan } from './comparison.js';
+import { comparisonSetup, measures, sandboxRoles, scenarioPlan } from './comparison.js';
 import { buildPublication, isConditional, metricView, evidenceView, stripMdHeadingPrefix, sensitivityPoints } from './publication.js';
 import {
   CATS,
@@ -380,13 +380,13 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
                     </svg>
                     <span class="vp-brand-name">LOKA WORLD</span>
                   </span>
-                  <span class="vp-meta-txt num" data-ref="vpMeta">#LW-021 · 100 AGENTS</span>
+                  <span class="vp-meta-txt num" data-ref="vpMeta"></span>
                 </div>
 
                 <h3 class="vp-q-title" data-ref="vpQTitle"></h3>
 
                 <div class="vp-verdict-block">
-                  <div class="vp-stat num" data-ref="vpStat">64%</div>
+                  <div class="vp-stat num" data-ref="vpStat"></div>
                   <div class="vp-metric" data-ref="vpMetric"></div>
                   <p class="vp-sub" data-ref="vpSub"></p>
                 </div>
@@ -1356,8 +1356,14 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
   function renderPlaza() {
     const grid = q('plazaGrid');
     if (!grid) return;
-    const list = allCases().filter(c => state.cat === 'all' || (c.cats || []).includes(state.cat));
-    const scopeLabels = scCopy().tabs;
+    // Examples still populate the prompt picker. Only published runs belong in this feed.
+    const list = state.plazaRealCases.filter(c => state.cat === 'all' || (c.cats || []).includes(state.cat));
+    if (!list.length) {
+      grid.textContent = state.plazaLoaded
+        ? (state.uiLang === 'en' ? 'No public simulations here yet.' : '这里还没有公开推演。')
+        : (state.uiLang === 'en' ? 'Loading public simulations…' : '正在加载公开推演…');
+      return;
+    }
     grid.innerHTML = list.map(raw => {
       const c = lc(raw);
       const liked = !!state.likedIds[c.id];
@@ -1402,11 +1408,11 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
       if (state.uiLang === 'en') {
         const pureEn = items.filter(s => !/[\u4e00-\u9fff]/.test(s));
         if (pureEn.length) return pureEn;
-        return tr('ticker');
+        return [];
       }
       if (items.length) return items;
     }
-    return tr('ticker');
+    return [];
   }
 
   function startTicker() {
@@ -1415,6 +1421,8 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     const txt = q('liveTickerText');
     if (!el || !txt) return;
     const list = currentTickerList();
+    el.classList.toggle('hidden', !list.length);
+    if (!list.length) return;
     txt.textContent = list[state.tickerIdx % list.length] || '';
     state.tickerTimer = setInterval(() => {
       el.classList.add('fade');
@@ -1634,8 +1642,8 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     const invited = await requireInviteV2();
     if (!invited) return;
 
-    const matched = CASES.find(c => c.slots.event === state.slots.event || lc(c).slots.event === state.slots.event);
-    state.active = matched || CASES.find(c => c.id === SCOPE_DEFAULT_CASE[state.scope]) || CASES[0];
+    const analysisId = state.analysisId = (state.analysisId || 0) + 1;
+    state.resuming = false;
     state.customCohorts = [];
     state.selectedRole = null;
     state.analyzedInsts = null;
@@ -1655,15 +1663,14 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     }
     q('comparisonPublish').classList.toggle('hidden', !state.comparison);
     q('comparisonEditor').replaceChildren();
+    state.analyzingTopic = true;
     goScreen(2);
 
     if (isLoggedIn()) {
       const question = slotsToQuestion(state.slots, state.uiLang, state.scope, state.extraPlans);
-      state.analyzingTopic = true;
-      renderSandbox();
       try {
         const res = await analyzeV2Scenario(question, state.uiLang);
-        if (state.screen === 2) {
+        if (state.screen === 2 && analysisId === state.analysisId) {
           state.analyzedInsts = res.inst && res.inst.length ? res.inst : null;
           state.analyzedCohorts = res.cohorts && res.cohorts.length ? res.cohorts : null;
           state.topicAnalysis = res.rawAnalysis || null;
@@ -1671,14 +1678,15 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
       } catch (err) {
         console.warn('[v2] analyzeV2Scenario skipped:', err);
       } finally {
-        state.analyzingTopic = false;
-        if (state.screen === 2) renderSandbox();
+        if (analysisId === state.analysisId) {
+          state.analyzingTopic = false;
+          if (state.screen === 2) renderSandbox();
+        }
       }
     }
   }
 
   function currentSandboxRoles() {
-    const c = lc(state.active);
     const extraPlansValid = (state.scope === 'org' && Array.isArray(state.extraPlans))
       ? state.extraPlans.map((v, i) => ({ letter: String.fromCharCode(67 + i), val: String(v || '').trim() })).filter(x => x.val)
       : [];
@@ -1690,12 +1698,7 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
         ? [['Option', `Plan ${x.letter}`], ['Metric', state.slots.metric], ['Status', 'Ready']]
         : [['路径', `方案 ${x.letter}`], ['核心指标', state.slots.metric], ['状态', '待对比推演']],
     }));
-    const insts = [...(state.analyzedInsts || c.insts || []), ...extraInsts];
-    const baseCohorts = state.analyzedCohorts || c.cohorts || [];
-    return {
-      insts,
-      cohorts: [...baseCohorts, ...state.customCohorts],
-    };
+    return sandboxRoles(state, extraInsts);
   }
 
   function renderComparisonEditor() {
@@ -1782,7 +1785,9 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     renderComparisonEditor();
     const titleEl = q('s2Title');
     if (titleEl) {
-      titleEl.textContent = slotsToQuestion(state.slots, state.uiLang, state.scope, state.extraPlans);
+      titleEl.textContent = state.resuming
+        ? (state.uiLang === 'en' ? 'Simulation in progress' : '已重连正在进行的推演')
+        : slotsToQuestion(state.slots, state.uiLang, state.scope, state.extraPlans);
     }
 
     const [k1, k2] = scCopy().kickers[state.scope] || scCopy().kickers.world;
@@ -1815,6 +1820,13 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     }
 
     const { insts, cohorts } = currentSandboxRoles();
+    el1?.classList.toggle('hidden', !insts.length);
+    el2?.classList.toggle('hidden', !cohorts.length);
+    if (state.resuming) sEl?.classList.add('hidden');
+    if (!state.analyzingTopic && !state.resuming && !insts.length && !cohorts.length) {
+      el1.textContent = state.uiLang === 'en' ? 'No preview available. Participants will be assigned during the run.' : '暂无角色预览，启动推演后将按命题分配角色。';
+      el1.classList.remove('hidden');
+    }
 
     const instGrid = q('instGrid');
     if (instGrid) {
@@ -1854,7 +1866,10 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     }
 
     const th = q('tierHint');
-    if (th) th.textContent = tr('tierHints')[state.tier];
+    if (th) th.textContent = state.resuming && !state.resumedTier ? '' : tr('tierHints')[state.tier];
+    root.querySelectorAll('[data-tier]').forEach(b => {
+      b.classList.toggle('active', (!state.resuming || !!state.resumedTier) && b.dataset.tier === state.tier);
+    });
     updateCostLine();
     syncSimRunUi();
   }
@@ -1877,16 +1892,19 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     const btn = q('btnRun');
     if (prog) prog.classList.toggle('hidden', !state.isSimRunning);
     if (btn) {
-      btn.disabled = state.isSimRunning;
+      btn.disabled = state.isSimRunning || state.analyzingTopic;
       btn.textContent = tr('runBtn');
     }
+    root.querySelectorAll('[data-tier], [data-action="add-cohort"]').forEach(b => {
+      b.disabled = state.isSimRunning;
+    });
     if (pct != null && fill) fill.style.width = `${Math.max(0, Math.min(100, pct))}%`;
     if (pct != null && pctEl) pctEl.textContent = `${Math.round(pct)}%`;
     if (text != null && txtEl) txtEl.textContent = text;
   }
 
   async function runRealSimulation() {
-    if (state.isSimRunning) return;
+    if (state.isSimRunning || state.analyzingTopic) return;
     if (!isLoggedIn()) {
       openLoginModal();
       toast(tr('loginRequiredRun'));
@@ -2060,12 +2078,22 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     }
 
     if (attached.promise) {
+      state.comparison = null;
+      q('comparisonEditor').replaceChildren();
+      q('comparisonPublish').classList.add('hidden');
+      state.analysisId = (state.analysisId || 0) + 1;
+      state.analyzingTopic = false;
+      state.resuming = true;
+      state.resumedTier = Object.hasOwn(TIERS, attached.tier) ? attached.tier : null;
+      if (state.resumedTier) state.tier = state.resumedTier;
       state.isSimRunning = true;
       state.activeRunId = attached.runId;
       if (state.screen === 1) goScreen(2);
       else renderSandbox();
+      syncSimRunUi(attached.pct, attached.text);
 
       attached.promise.then((caseObj) => {
+        state.resuming = false;
         state.isSimRunning = false;
         state.activeRunId = null;
         syncSimRunUi(100, '');
@@ -2074,9 +2102,11 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
         goScreen(3);
         checkRealVideoStatus(caseObj);
       }).catch((err) => {
+        state.resuming = false;
         state.isSimRunning = false;
         state.activeRunId = null;
         syncSimRunUi(0, '');
+        if (state.screen === 2) goScreen(1);
         if (err.message !== 'aborted' && !err.cancelled) {
           toast(err.message || 'Simulation failed');
         }
@@ -3393,8 +3423,8 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     const SANS = '"Plus Jakarta Sans", -apple-system, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif';
     const DISPLAY = '"Familjen Grotesk", "Plus Jakarta Sans", -apple-system, "PingFang SC", sans-serif';
 
-    const agents = state.fromRun ? (TIERS[state.tier]?.agents || c.agents || 100) : (c.agents || 100);
-    const rounds = state.fromRun ? (TIERS[state.tier]?.rounds || c.rounds || 6) : (c.rounds || 6);
+    const agents = c.agents || TIERS[state.tier]?.agents;
+    const rounds = c.rounds || TIERS[state.tier]?.rounds;
     const bars = Array.isArray(c.bars) ? c.bars : [];
     const sent = Array.isArray(c.sent) && c.sent.length === 3 ? c.sent : [40, 22, 38];
     const replay = Array.isArray(c.replay) && c.replay.length ? c.replay : [{ r: 'R4', v: c.stat, d: c.insight }];
@@ -4872,7 +4902,8 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     setT('btnCopyMd', d.copyMd);
     setT('btnPrintPdf', d.printPdf);
     const tList = currentTickerList();
-    setT('liveTickerText', tList[state.tickerIdx % tList.length] || '');
+    q('liveTicker')?.classList.toggle('hidden', !tList.length);
+    setT('liveTickerText', tList.length ? tList[state.tickerIdx % tList.length] : '');
     renderAuthBar();
     const smModal = q('shareModal');
     if (smModal && !smModal.classList.contains('hidden')) {
@@ -5534,14 +5565,13 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     renderCatTabs();
     renderPlaza();
     startTicker();
-
     // Load live Plaza runs & live Activity asynchronously without blocking initial paint
     fetchPlazaCases().then((items) => {
-      if (Array.isArray(items) && items.length) {
-        state.plazaRealCases = items;
-        renderPlaza();
-      }
-    }).catch(() => {});
+      if (Array.isArray(items)) state.plazaRealCases = items;
+    }).catch(() => {}).finally(() => {
+      state.plazaLoaded = true;
+      renderPlaza();
+    });
 
     fetchPlazaActivity().then((items) => {
       if (Array.isArray(items) && items.length) {

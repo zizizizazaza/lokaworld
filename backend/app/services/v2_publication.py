@@ -196,6 +196,7 @@ def _reference_data(world, quant, lang):
     A snippet match supports attribution, not independent verification. Actual
     solver usage, rather than eligibility, decides whether to label a figure input.
     """
+    from .v2_evidence import qualifier
     zh = lang == "zh"
     def t(cn, en):
         return cn if zh else en
@@ -234,10 +235,13 @@ def _reference_data(world, quant, lang):
             "corroborated": t("多组来源数值相近", "Consistent across source groups"),
         }.get(check, "")
         display = f"{value:,}".removesuffix(".0") + ("" if unit == "%" else " ") + unit
-        quote = str(a.get("quote") or "")
-        if re.search(r"(?:超过?|多于|more than|over)\s*\d|\d[万亿千名人单份]*以上", quote, re.I):
+        if a.get("counts"):
+            k, n = a["counts"]
+            display = f"{k:,} / {n:,} ≈ {value:.2f}%"
+        bound = qualifier(a)
+        if bound == "over":
             display = t("超过 ", "over ") + display
-        elif re.search(r"约\s*\d|近\s*\d|about \d|approx(?:imately)?\.? \d", quote, re.I):
+        elif bound == "about":
             display = t("约 ", "about ") + display
         plan = plans.get(a.get("plan_id")) or ""
         published = _source_date(a.get("published"))
@@ -392,8 +396,9 @@ def _matrix(world, lang):
                      if isinstance(pair, (list, tuple)) and len(pair) == 2
                      and all(isinstance(x, str) and not unsafe_text(x, terms) for x in pair)]
             dest.append(dict(name=name, w=weight, d=desc, p=pairs))
-            rows.append(dict(name=name, weight=weight, behavior=desc,
-                             constraints=" · ".join(f"{k} {v}" for k, v in pairs)))
+            rows.append(dict(name=name, weight=weight, behavior=desc or ("行为待确认" if lang == "zh" else "Behavior unconfirmed"),
+                             constraints=" · ".join(f"{k} {v}" for k, v in pairs) or
+                             ("约束待确认" if lang == "zh" else "Constraints unconfirmed")))
     return insts, cohorts, rows
 
 
@@ -754,6 +759,7 @@ def _pack(world, quant, slots, trajectory, panel, lang, report, article):
         titles = {"wilson": t("样本频率与 Wilson 区间", "Sample rate and Wilson interval"),
                   "benchmark_median": t("跨来源中位数", "Median across source groups"),
                   "persistence": t("沿用最近一期观测值", "Last observation"),
+                  "seasonal_naive": t("沿用去年同月观测值", "Same month last year"),
                   "linear_trend": t("线性趋势外推", "Linear trend forecast")}
         models = ", ".join(titles.get(m, str(m).upper()) for m in quant.get("models_used") or [])
         if models:

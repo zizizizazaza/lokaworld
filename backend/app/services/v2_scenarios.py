@@ -4,6 +4,7 @@ can set the scale. Stress-test levels are assumptions, never observations.
 from __future__ import annotations
 
 from decimal import Decimal, ROUND_CEILING
+from statistics import median
 import re
 from urllib.parse import parse_qsl, urlsplit
 
@@ -88,14 +89,24 @@ _UNITS = {
 def _offers(spec, plans, currency):
     # Join on stable plan identity, never the displayed position, title or search rank.
     by_id = {p["id"]: p for p in plans if p.get("id")}
-    offers = []
+    grouped = {}
     for a in calculation_anchors(spec):
         if a["role"] != "unit_price" or not isinstance(a.get("plan_id"), str):
             continue
         plan = by_id.get(a["plan_id"])
         code, _, unit = str(a.get("unit") or "").partition("/")
         if plan and currency == code and unit in _UNITS:
-            offers.append((plan, a, unit, Decimal(str(a["value"]))))
+            grouped.setdefault(plan["id"], []).append((a, unit))
+    offers = []
+    for pid, group in grouped.items():
+        if len({unit for _, unit in group}) != 1:
+            continue
+        unit = group[0][1]
+        sample = [a for a, _ in group]
+        if unit == "hour" and any("check" in a for a in sample) and len(sample) < 3:
+            continue
+        prices = [Decimal(str(a["value"])) for a in sample]
+        offers.append((by_id[pid], sample, unit, median(prices)))
     return offers
 
 
@@ -153,7 +164,7 @@ def _cash_threshold(spec, metric):
         levels.append((pct, spend, _ceil(spend / months)))
     lo, mid, hi = (level[2] for level in levels)
     span = f"{symbol}{lo:,}–{hi:,}" if lo != hi else f"{symbol}{lo:,}"
-    anchors = [a for _, a, _, _ in offers]
+    anchors = [a for _, sample, _, _ in offers for a in sample]
     scenario = {}
     for lang in ("zh", "en"):
         zh = lang == "zh"
@@ -164,17 +175,27 @@ def _cash_threshold(spec, metric):
         def label(plan):
             return plan.get("label_" + lang) or plan["label"]
 
+        def cited(plan, sample):
+            return label(plan) + " " + " ".join(f"[{a['id']}]" for a in sample)
+
         def quote(offer):
-            plan, a, unit, price = offer
+            plan, sample, unit, price = offer
             amount = f"{price:,f}" if price.as_tuple().exponent < -2 else _money(price)
-            return f"{label(plan)} [{a['id']}] {symbol}{amount}/{unit}"
+            prefix = cited(plan, sample)
+            if len(sample) > 1:
+                rates = [a["value"] for a in sample]
+                span = f"{symbol}{min(rates):g}–{max(rates):g}/{unit}"
+                prefix += t(f" 样本报价 {span}，中位数", f" listed range {span}, median")
+            else:
+                prefix += t(" 单条挂牌示例", " single listing")
+            return f"{prefix} {symbol}{amount}/{unit}"
 
         def volume(offer, spend, with_price=False):
-            plan, a, unit, price = offer
+            plan, sample, unit, price = offer
             n = _ceil(spend / price)
             qty = f"{n:,} {_UNITS[unit][0 if zh else 1]}"
             net = n * price - spend
-            head = quote(offer) if with_price else f"{label(plan)} [{a['id']}]"
+            head = quote(offer) if with_price else cited(plan, sample)
             line = t(f"{head} 需 {qty}，净额 {symbol}{_money(net)}", f"{head} takes {qty}, leaving {symbol}{_money(net)}")
             if unit == "hour" and hours is not None and hours >= 0:
                 line += (t("（超出全部可用工时）", " (exceeds available hours)") if n > hours else
@@ -198,6 +219,9 @@ def _cash_threshold(spec, metric):
             workings.append(time)
         if offers:
             workings += [quote(o) for o in offers]
+            if any(len(sample) > 1 for _, sample, _, _ in offers):
+                workings.append(t("这些报价只用于试算。来自同一平台的不同卖家算多个样本，仍只算一组来源。中位数不代表市场成交价。",
+                                  "Different sellers on one platform supply multiple examples but only one source group. The median is illustrative, not a realized market price."))
             workings.append(t("只展示有匹配报价且币种相同的方案。每项单独计算，假设按报价全额收到款项，期间支出不随销量改变。"
                               "所需总量为总支出除以单价后向上取整，净额为总量乘以单价再减总支出。报价不能证明有客户会购买。",
                               "Each matched price in the same currency is tested separately. Assume full collection and unchanged spending. "

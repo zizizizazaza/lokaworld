@@ -1730,6 +1730,8 @@ def generate_v2_verdict_llm(
 ) -> Dict[str, Any]:
     """Generate independently edited reports and articles over one set of solver facts."""
     from .v2_publication import build_publications, permitted_terms
+    from .v2_usage import Meter, summary
+    editorial = Meter()
 
     pdir = Path(project_dir)
     eff_slots = dict(slots or {})
@@ -1737,7 +1739,7 @@ def generate_v2_verdict_llm(
     caller = llm_fn
     if caller is None:
         from .v2_engine import make_default_llm_fn
-        caller = make_default_llm_fn(temperature=0.35, max_tokens=3600)
+        caller = make_default_llm_fn(temperature=0.35, max_tokens=3600, meter=editorial)
 
     terms = permitted_terms(world_spec)
     panels = {lang: _publication_panel(lang, actions, terms, world_spec.get("cohorts") or ()) for lang in ("zh", "en")}
@@ -1832,6 +1834,8 @@ def generate_v2_verdict_llm(
     # cache. A failed write must fail the node, leaving the previous file intact.
     from tempfile import NamedTemporaryFile
     pdir.mkdir(parents=True, exist_ok=True)
+    usage = summary(world_spec, trajectory, editorial.snapshot())
+    (pdir / "05_v2_usage.json").write_text(json.dumps(usage, indent=2), encoding="utf-8")
     with NamedTemporaryFile(dir=pdir, prefix=".verdict-", suffix=".tmp", delete=False) as handle:
         staged = Path(handle.name)
     try:

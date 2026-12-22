@@ -323,3 +323,64 @@ def test_mixed_metrics_do_not_become_a_single_rate():
     p = Provider()
     w = p.world(metric="转化率与留存率", cohort=dict(metric="conversion", successes=25, trials=100, horizon="1y"))
     assert quantify(w)["metric"]["tier"] == "qualitative"
+
+
+@pytest.mark.parametrize("topic,label,horizon,rate", [
+    ("过去90天，200笔订单中有8笔退款，预测退款率", "退款率", "90d", 4),
+    ("过去3个月，300名学员中有240人完成，预测完成率", "完成率", "3m", 80),
+    ("If over the last 4 weeks 40 out of 100 users repurchased, predict repurchase rate in 4 weeks?",
+     "repurchase rate", "4w", 40),
+    ("In the past 6 months among 500 applicants, 250 were approved. Next batch?", "approval rate", "6m", 50),
+    ("历史样本中，100人中有40人通过，预测下批30天通过率", "通过率", "30d", None),
+    ("过去30天，100人中有40人通过，200人中有80人通过", "通过率", "30d", None),
+    ("过去30天，100人中有40人通过，预测退款率", "退款率", "30d", None),
+    ("过去30天，100人中有40人通过，计划下调门槛", "通过率", "30d", None),
+])
+def test_new_cohorts_without_search(topic, label, horizon, rate):
+    p = Provider()
+    q = quantify(p.world(topic, metric=label, horizon=horizon, event=topic))
+    assert q["headline_num"] == rate
+    if rate is not None:
+        assert q["models_used"] == ["wilson"] and p.calls == ["world"]
+
+
+def test_public_counts_require_two_groups_and_revalidation():
+    p = Provider()
+    p.quotes = [f"{YEAR}年青松学院12个月内，200名学员中有160人完成",
+                f"青松学院{YEAR}年跟踪12个月，100人中有81人完成"]
+    original = p.llm
+    def counts(system, message):
+        obj = json.loads(original(system, message))
+        for a in obj.get("anchors", []):
+            a.update(role="cohort_counts", value=999, unit="bogus")
+        return json.dumps(obj)
+    p.llm = counts
+    w = p.world(metric="完成率")
+    q = quantify(w)
+    assert q["models_used"] == ["benchmark_median"] and q["headline_num"] == 80.5
+    assert "160 / 200" in str(publication._reference_data(w, q, "zh"))
+    w["baseline_anchors"]["anchors"][1]["counts"][0] = 999
+    assert quantify(w)["metric"]["tier"] == "qualitative"
+    p.domains.pop()
+    assert quantify(p.world("单个样本", metric="完成率"))["metric"]["tier"] == "qualitative"
+
+
+def test_yearly_seasonality_selected_by_rolling_errors():
+    p = Provider()
+    label = "Monthly revenue USD"
+    observations = [55, 101, 87, 93, 80, 50, 130, 300, 42, 10, 77, 34]*3
+    q = quantify(p.world("Next quarter", metric=label, horizon="3m",
+                         history=dict(metric=label, frequency="monthly", unit="USD/month", values=observations)))
+    assert q["models_used"] == ["seasonal_naive"] and q["headline_num"] == 87
+    assert q["statistics"]["mae"]["seasonal_naive"] == 0 and p.calls == ["world"]
+
+
+def test_meter_thread_safety():
+    meter = engine.Meter()
+    response = types.SimpleNamespace(usage=types.SimpleNamespace(
+        prompt_tokens=24, prompt_cache_hit_tokens=10, completion_tokens=15), content="secret")
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        list(pool.map(lambda _: meter.record("model", response), range(30)))
+    meter.record("model", None)
+    assert meter.snapshot() == dict(requests=31, failures=1, unmetered=0, models={"model": 31},
+                                    cached_prompt_tokens=300, prompt_tokens=720, completion_tokens=450)

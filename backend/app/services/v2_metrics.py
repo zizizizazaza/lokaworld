@@ -11,6 +11,29 @@ import re
 
 from .horizon_utils import normalize_horizon
 
+# Shared vocabulary for routing, historical counts and public-source validation.
+# The event is the numerator, never inferred from an unrelated ratio.
+RATE_EVENTS = {
+    "conversion": ("转化", "converted"),
+    "retention": ("留存", "retained"),
+    "churn": ("流失", "churned"),
+    "pass": ("通过", "passed"),
+    "renewal": ("续费", "renewed"),
+    "survival": ("存活", "survived"),
+    "completion": ("完成", "completed"),
+    "refund": ("退款", "refunded"),
+    "return": ("退货", "returned"),
+    "approval": ("获批", "approved"),
+    "admission": ("录取", "admitted"),
+    "repurchase": ("复购", "repurchased"),
+    "attendance": ("出勤", "attended"),
+    "success": ("成功", "succeeded"),
+}
+RATE_LABELS = {key: cn + "率" for key, (cn, _) in RATE_EVENTS.items()}
+RATES = {key: label + "|" + key + " rate" for key, label in RATE_LABELS.items()}
+RATES["survival"] += "|生存率"
+RATES["return"] = r"退货率|(?:product|merchandise|order) return rate"
+
 
 def number(raw):
     if isinstance(raw, bool):
@@ -163,13 +186,10 @@ def metric_for(spec):
         else:
             kind, unit, target = "probability", "%", "event"
             zh, en = "获胜概率", "Probability of winning"
-    elif not delta and has(r"转化率|留存率|流失率|通过率|续费率|(?:conversion|retention|churn|pass|renewal) rate"):
+    elif not delta and any(has(pattern) for pattern in RATES.values()):
         kind, unit = "probability", "%"
-        for key, cn, title in (("conversion", "转化率", "Conversion"), ("retention", "留存率", "Retention"),
-                               ("churn", "流失率", "Churn"), ("pass", "通过率", "Pass"), ("renewal", "续费率", "Renewal")):
-            if has(cn + "|" + key + " rate"):
-                target, zh, en = key, cn, title + " rate"
-                break
+        target = next(key for key, pattern in RATES.items() if has(pattern))
+        zh, en = RATE_LABELS[target], target.title() + " rate"
     elif has(r"概率|几率|可能性|成功率|probability|odds|likelihood|chance"):
         kind, unit = "probability", "%"
         zh, en = "目标达成概率", "Probability of reaching the target"

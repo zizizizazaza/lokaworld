@@ -1,9 +1,36 @@
 // node --test scripts/test_v2_publication.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { comparisonSetup, scenarioPlan, slotsToHorizon } from '../src/screens/v2/comparison.js';
+import { comparisonSetup, sandboxRoles, scenarioPlan, slotsToHorizon } from '../src/screens/v2/comparison.js';
+import { setActiveRun, getActiveRun } from '../src/lib/participation_state.js';
 import { buildPublication, completeProse, metricView, publicationFields, reportSources, sensitivityPoints, stripMdHeadingPrefix } from '../src/screens/v2/publication.js';
 import { localizeCase } from '../src/screens/v2/v2_data.js';
+
+test('preview never borrows roles from example or previous run', () => {
+  const active = { insts: [{ name: 'Example' }], cohorts: [{ w: '64%' }] };
+  const empty = { insts: [], cohorts: [] };
+  assert.deepEqual(sandboxRoles({ active, analyzingTopic: true }), empty);
+  assert.deepEqual(sandboxRoles({ active }), empty);
+  const customCohorts = [{ name: 'Alumni' }];
+  assert.deepEqual(sandboxRoles({ active, customCohorts, analyzedInsts: ['School'] }),
+    { insts: ['School'], cohorts: customCohorts });
+  assert.deepEqual(sandboxRoles({ resuming: true, customCohorts }, ['old']), empty);
+});
+
+test('reconnection persists tier without storing question or plan data', () => {
+  const previous = globalThis.localStorage;
+  let value;
+  try {
+    globalThis.localStorage = { setItem: (_, v) => { value = v; }, getItem: () => value };
+    setActiveRun('r', { workflow_id: 'w', question: 'private' }, 'fast');
+    assert.equal(getActiveRun().v2Tier, 'fast');
+    assert.ok(!value.includes('private'));
+    setActiveRun('other', null);
+    assert.equal(getActiveRun().v2Tier, undefined);
+  } finally {
+    globalThis.localStorage = previous;
+  }
+});
 
 test('observation periods are never silently rounded to weeks or years', () => {
   assert.equal(slotsToHorizon({ horizon: '18 个月' }), '18m');

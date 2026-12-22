@@ -22,6 +22,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from ..utils.logger import get_logger
 from . import econ_models, v2_metrics, v2_evidence
 from .horizon_utils import parse_horizon
+from .v2_usage import Meter
 
 logger = get_logger("mirofish.v2_engine")
 
@@ -38,9 +39,9 @@ def make_default_llm_fn(
     *,
     temperature: float = 0.35,
     max_tokens: int = 2400,
+    meter: Optional[Meter] = None,
 ) -> Optional[LlmFn]:
-    """Return a (system, user) -> str callable backed by llm_adapter or LLMClient.
-    Returns None if no LLM API key is configured."""
+    """Single-attempt pooled requests. Stage fallbacks handle provider errors."""
     try:
         from ..config import Config
         if not (getattr(Config, "LLM_API_KEY", None) or "").strip():
@@ -49,23 +50,19 @@ def make_default_llm_fn(
         return None
 
     def _call(system: str, user: str) -> str:
+        from ..utils.llm_pool import get_pool
+        ep = get_pool().next()
+        response = None
         try:
-            from .llm_adapter import complete as adapter_complete
-            return adapter_complete(
-                system, user, temperature=temperature, max_tokens=max_tokens
-            )
-        except Exception as e_adapter:
-            logger.debug(f"v2_engine llm_adapter fallback to LLMClient: {e_adapter}")
-            from ..utils.llm_client import LLMClient
-            client = LLMClient()
-            return client.chat(
-                messages=[
-                    {"role": "system", "content": system},
-                    {"role": "user", "content": user},
-                ],
-                temperature=temperature,
-                max_tokens=max_tokens,
-            )
+            with ep.create_client() as client:
+                response = client.with_options(max_retries=0).chat.completions.create(
+                    model=ep.model, temperature=temperature, max_tokens=max_tokens,
+                    messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
+                    extra_body=ep.extra_body)
+            return response.choices[0].message.content or ""
+        finally:
+            if meter is not None:
+                meter.record(ep.model, response)
 
     return _call
 
@@ -158,7 +155,8 @@ _WORLD_SYS = (
     "- Be concrete, domain-authentic, and avoid generic boilerplate.\n"
     "- Provide 3-4 core institutions (`insts`) and 3-4 affected cohorts (`cohorts`).\n"
     "- Institutions must be actual types of organizations with staff, never constraints, mechanisms, pressures or costs.\n"
-    "- Use only numbers explicitly given in user inputs or excerpts. Mark unsupported parameters unknown.\n"
+    "- Keep descriptions and profile pairs qualitative. Give concrete actions, constraints and observable signals. "
+    "Omit unknown fields. No numeric claims or placeholders in descriptions or pairs.\n"
     "- Describe the mechanisms and uncertainty, never pre-write results in behavior or constraint fields.\n"
     "- Copy decision options exactly as given into plans, for all scopes. Never include external factors, "
     "institutions or affected groups in the alternatives. Do not invent financial assumptions.\n"
@@ -484,7 +482,8 @@ def build_v2_world(
         if isinstance(raw_cc, list):
             custom_cohorts_req = [str(x).strip()[:40] for x in raw_cc if str(x or "").strip()]
 
-    caller = llm_fn if llm_fn is not None else make_default_llm_fn(temperature=0.3, max_tokens=4200)
+    modeling, retrieval_meter = Meter(), Meter()
+    caller = llm_fn if llm_fn is not None else make_default_llm_fn(temperature=0.3, max_tokens=4200, meter=modeling)
     from .baseline_rag import build_pre_sim_baseline
     enabled = caller and (llm_fn is None or search_fn is not None)
     if enabled and run_v2_quant_stage(fallback, economic_models, max_rounds)["metric"]["tier"] == "direct":
@@ -492,11 +491,12 @@ def build_v2_world(
                                             queries=[], web_hits_count=0, calls={"search": 0, "llm": 0})
     else:
         retrieval = caller if llm_fn is not None else (
-            make_default_llm_fn(temperature=0, max_tokens=2500) if enabled else None)
+            make_default_llm_fn(temperature=0, max_tokens=2500, meter=retrieval_meter) if enabled else None)
         fallback["baseline_anchors"] = build_pre_sim_baseline(
             question, countries=countries, time_horizon=time_horizon, v2_spec=fallback,
             llm_fn=retrieval if enabled else None, search_fn=search_fn, cancel_check=cancel_check,
         )
+    fallback["usage"] = dict(baseline=retrieval_meter.snapshot(), world=modeling.snapshot())
     if caller is None:
         return _normalize_world_spec({}, fallback, question, scope, time_horizon, custom_cohorts=custom_cohorts_req)
 
@@ -557,6 +557,7 @@ def build_v2_world(
 
     try:
         raw_text = caller(_WORLD_SYS, user_prompt)
+        fallback["usage"]["world"] = modeling.snapshot()
         parsed = _extract_json_payload(raw_text)
         if isinstance(parsed, dict):
             return _normalize_world_spec(
@@ -564,7 +565,8 @@ def build_v2_world(
                 custom_cohorts=custom_cohorts_req,
             )
     except Exception as e:
-        logger.warning(f"build_v2_world LLM failed, using deterministic fallback: {e}")
+        fallback["usage"]["world"] = modeling.snapshot()
+        logger.warning("build_v2_world fallback: %s", type(e).__name__)
 
     return _normalize_world_spec(
         {}, fallback, question, scope, time_horizon,
@@ -1049,7 +1051,8 @@ def run_v2_agent_simulation(
     )
     _emit("agents_ready", {"count": len(profiles), "vocal_count": len(vocal_agents)})
 
-    caller = llm_fn if llm_fn is not None else make_default_llm_fn(temperature=0.55, max_tokens=2000)
+    panel_meter = Meter()
+    caller = llm_fn if llm_fn is not None else make_default_llm_fn(temperature=0.55, max_tokens=2000, meter=panel_meter)
     used_ids = quant_result.get("used_anchor_ids", [])
     observations = v2_evidence.for_model(world_spec)
     # Each active panel sees the same facts many times. Prefer actual inputs
@@ -1080,8 +1083,8 @@ def run_v2_agent_simulation(
     # Fresh file
     actions_path.write_text("", encoding="utf-8")
 
-    # Split vocal agents into batches of 3-4 so 1 round = 2-4 concurrent LLM calls
-    batch_size = 4 if len(vocal_agents) >= 12 else 3
+    # Share the fixed evidence across five speakers, at most two requests per round.
+    batch_size = 5
     rng_round = random.Random(seed + 101)
 
     for r in range(1, n_rounds + 1):
@@ -1142,7 +1145,7 @@ def run_v2_agent_simulation(
                 "reply_to_en": act.get("reply_to_en") or "",
                 "content_zh": act["content_zh"],
                 "content_en": act["content_en"],
-                "likes": max(1, (len(round_outputs) - (act["agent_id"] % 5))),
+                "likes": 0,
                 "action_args": {
                     "post_id": post_id_seq,
                     "content": act["content_zh"],
@@ -1200,6 +1203,7 @@ def run_v2_agent_simulation(
     overall_sent = _compute_sentiment_pct(overall_stances)
 
     trajectory_payload = {
+        "usage": panel_meter.snapshot(),
         "question": question,
         "scope": scope or "world",
         "agent_count": len(profiles),

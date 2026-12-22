@@ -4,10 +4,11 @@ import re
 
 
 _OUTCOME = re.compile(
-    r"胜率|成功率|达标概率|转正概率|正现金流概率|\b(?:win[- ]?rate|probability|chance of success)\b",
+    r"胜率|成功率|达标概率|转正概率|正现金流概率|存活率|生存率|留存率|通过率|转化率|"
+    r"\b(?:win[- ]?rate|probability|chance of success|(?:survival|retention|pass|conversion) rate)\b",
     re.I,
 )
-_DELTA = re.compile(r"变动|变化|增幅|涨跌|降幅|relative|change|shift|delta|decline", re.I)
+_DELTA = re.compile(r"变动|变化|增幅|涨跌|降幅|下降|上升|提高|降低|同比|环比|relative|change|shift|delta|decline|drop|increase|decrease|falls?", re.I)
 _PERCENT = re.compile(r"^\s*([+\-−]?\s*\d+(?:\.\d+)?)\s*[%％]\s*$")
 _WARNINGS = {
     "zh": "这份历史报告混用了概率和变化幅度。原文保留供核对，请重新推演后再引用结果。",
@@ -46,7 +47,7 @@ def publication_view(verdict):
     def archived(pack, lang):
         warning = _WARNINGS[lang]
         title = str(pack.get("title") or "")
-        if str(pack.get("stat") or "") in title:
+        if str(pack.get("stat") or "") in title or re.search(r"[-−]\s*\d+(?:\.\d+)?\s*[%％]", title):
             title = metric["label_" + lang]
         return {**pack, "metric": metric, "historical_warning": warning,
                 "title": title, "insight": warning, "sub": warning,

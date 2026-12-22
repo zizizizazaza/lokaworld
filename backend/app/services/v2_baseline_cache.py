@@ -8,7 +8,7 @@ import sqlite3
 import time
 import uuid
 
-_VERSION = "baseline-v3"
+_VERSION = "baseline-v5"
 _DEFAULT = Path(__file__).resolve().parents[2] / "uploads" / ".v2-cache" / "baselines.sqlite3"
 
 
@@ -21,10 +21,12 @@ def setting(name, default, limit):
 
 def key_for(subject, spec, countries, horizon, year):
     """Hash exact semantic inputs; do not share between different scenarios or time windows."""
+    metric = spec.get("metric") or {}
     data = [_VERSION, subject, spec.get("scope"), spec.get("target"), spec.get("event"),
-            spec.get("requested_metric"), spec.get("metric"), spec.get("constraints"),
+            spec.get("requested_metric"), [metric.get(k) for k in ("kind", "target", "currency", "horizon", "unit")],
+            spec.get("constraints"),
             spec.get("has_doc_grounding"), spec.get("shock_magnitude"), spec.get("shock_unit"),
-            [p["id"] for p in spec.get("plans") or []], sorted(countries), horizon, year]
+            [p["id"] for p in spec.get("plans") or []], sorted({c.strip().casefold() for c in countries}), horizon, year]
     encoded = json.dumps(data, sort_keys=True, ensure_ascii=False, default=str)
     return hashlib.sha256(encoded.encode()).hexdigest()
 

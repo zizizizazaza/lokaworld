@@ -222,7 +222,7 @@ function normalizePlazaItem(item, idx) {
     seed: item.seed || item.seed_label || item.anchor || 'Loka World Live Run',
     author: item.author || item.author_handle || '@loka_user',
     remixes: Number(item.remixes ?? item.remix_count) || 0,
-    views: item.views != null ? String(item.views) : String(Math.max(1, (Number(item.views_count) || 0) || (Number(item.likes) || 0) * 6 + (Number(item.remixes) || 0) * 4 + 1)),
+    views: String(item.views ?? item.views_count ?? 0),
     likes: Number(item.likes ?? item.like_count) || 0,
     videoReady: Boolean(item.video_ready || item.videoReady),
     crowd: Array.isArray(item.crowd) ? item.crowd : [['L', AV_COLORS[idx % AV_COLORS.length]]],
@@ -492,10 +492,9 @@ export async function analyzeV2Scenario(question, lang = 'zh') {
       const name = smartClip(parts[0] || ax, 48);
       const rest = (parts.slice(1).join(isEn ? ': ' : '：')
         || (isEn ? 'Directly & indirectly affected stakeholder cohort' : '受命题直接与二阶传导影响的群体')).trim();
-      const share = Math.max(12, Math.round(100 / Math.max(1, Math.min(axes.length, 6))));
       return {
         name,
-        w: `~${share}%`,
+        w: isEn ? `Group #${i + 1}` : `群体 #${i + 1}`,
         d: smartClip(rest, 140),
         p: isEn
           ? [['Axis', `#${i + 1}`], ['Profile', smartClip(rest, 60)], ['Mode', 'Autonomous multi-agent']]
@@ -657,7 +656,7 @@ export async function executeV2Simulation(
     runId: dag.run_id || null,
   });
   const runId = started.run_id;
-  setActiveRun(runId, dag);
+  setActiveRun(runId, dag, tier);
   onRunStarted && onRunStarted(runId, dag);
 
   try {
@@ -762,7 +761,7 @@ export async function reattachActiveV2Run(callbacks = {}) {
       throw err;
     });
 
-    return { runId, status: st.status, promise };
+    return { runId, status: st.status, promise, tier: saved.v2Tier, pct, text };
   } catch {
     return null;
   }

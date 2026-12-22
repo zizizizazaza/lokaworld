@@ -5,17 +5,32 @@ import re
 from statistics import median
 from urllib.parse import urlsplit
 
-from .v2_metrics import number
+from .v2_metrics import number, RATES, RATE_EVENTS
 
 
-RATES = {
-    "conversion": r"转化率|conversion rate",
-    "retention": r"留存率|retention rate",
-    "survival": r"存活率|生存率|survival rate",
-    "renewal": r"续费率|renewal rate",
-    "churn": r"流失率|churn rate",
-    "pass": r"通过率|pass rate",
-}
+def sample_counts(text, target):
+    """Parse a single explicit cohort in either language, never isolated numbers."""
+    cn, en = RATE_EVENTS[target]
+    count = r"(?<![\d.+-])(?<!\d,)(\d{1,10})(?![\d%]|\.\d)"
+    zh_unit = r"(?:人|名用户|位用户|名学员|家企业|家|件|笔订单|笔|单|份|个用户|个样本|个项目)"
+    en_unit = r"(?:people|participants|users|customers|students|orders|items|applicants|projects|trials)"
+    patterns = [
+        (r"(?:" + RATES[target] + r")\s*(?:为|是|[:：=]|was|of)?\s*" + count + r"\s*/\s*" + count, False),
+        (count + r"\s*" + zh_unit + r"中[，, ]*(?:有)?\s*" + count + r"\s*" + zh_unit +
+         r"?(?:成功|仍然|仍|已|被)?" + cn + r"(?!率|目标|计划|失败)", True),
+        (count + r"\s+(?:out of|of)\s+" + count + r"\s+(?:" + en_unit +
+         r"\s+)?(?:(?:were|have|have been)\s+)?" + en + r"\b", False),
+        (r"(?:among|of)\s+" + count + r"\s+" + en_unit + r",?\s+" + count +
+         r"\s+(?:were\s+)?" + en + r"\b", True),
+    ]
+    pairs = [(int(b), int(a)) if reverse else (int(a), int(b))
+             for pattern, reverse in patterns for a, b in re.findall(pattern, text, re.I)]
+    if len(pairs) == 1:
+        k, n = pairs[0]
+        if 0 <= k <= n and 30 <= n <= 10**9:
+            return k, n
+
+
 _UNCERTAIN = re.compile(
     r"预计|预测|假设|计划|目标|同比|环比|至少|不超过|高达|超过|以上|以下|至多|最高|最低|起价|促销|起售|超\s*\d|"
     r"projected|forecast|expected|estimated to|at least|up to|more than|less than|starting at|starts? at|"
@@ -85,7 +100,8 @@ def benchmark(spec):
         return
     if event and not re.fullmatch(
             r"维持现状|条件不变|保持不变|现状延续|按历史水平|基准情景|无变化|维持当前趋势|延续当前趋势|"
-            r"其他条件不变|保持现状|status quo|unchanged|business as usual|no change|current trends continue",
+            r"其他条件不变|保持现状|延续历史水平|按当前水平|稳定运行|照常运营|status quo|unchanged|business as usual|no change|current trends continue|"
+            r"(?:all )?(?:conditions|trends?) (?:remain|stay) unchanged|as usual",
             event, re.I):
         return
     if sum(bool(re.search(pattern, str(spec.get("requested_metric") or ""), re.I))
@@ -114,6 +130,11 @@ def matches(row, spec, countries):
                 and not re.search(r"trial|promotion|discount|per seat|per user|/user|/seat|每人|按年|年付|首月|试用", quote, re.I))
     # A percentage must have an observation year and an explicit matching cohort window.
     horizon = window(spec["metric"]["horizon"])
+    if row.get("counts"):
+        counts = sample_counts(quote, target)
+        return bool(counts and list(counts) == row["counts"] and row["unit"] == "%" and row["as_of"]
+                    and periods(quote) == [horizon] and row["value"] == 100 * counts[0] / counts[1]
+                    and not any(re.search(expr, quote, re.I) for key, expr in RATES.items() if key != target))
     return bool(row["unit"] == "%" and row["as_of"] and periods(quote) == [horizon]
                 and sum(bool(re.search(pattern, quote, re.I)) for pattern in RATES.values()) == 1
                 and re.search(RATES[target], quote, re.I)
@@ -157,13 +178,31 @@ def compare(rows, spec, countries):
                 row["eligible"] = True
         checks.append(dict(status=state, ids=[r["id"] for r in group],
                            distinct_ids=ids, spread=round(span, 6), unit=group[0]["unit"]))
-    # An illustrative offer remains one real listing per plan. Prefer corroborated examples.
-    plans = set()
-    for row in sorted(rows, key=lambda r: r["check"] != "corroborated"):
+    # Distinct sellers on one marketplace are a sample of offers, never
+    # independent evidence of a market rate. Don't pick a search result by rank.
+    offers = defaultdict(list)
+    for row in rows:
         if row["role"] == "unit_price" and row["eligible"]:
-            if row["plan_id"] in plans:
-                row["eligible"] = False
-            plans.add(row["plan_id"])
+            offers[row["plan_id"]].append(row)
+            row["eligible"] = False
+    for pool in offers.values():
+        pool.sort(key=lambda r: (r["check"] != "corroborated", r["source"]))
+        if len({r["unit"] for r in pool}) != 1:
+            continue
+        if not pool[0]["unit"].endswith("/hour"):
+            for row in pool:
+                row["eligible"] = row["id"] in pool[0]["peer_ids"]
+            continue
+        if len({_norm(r.get("specialty")) for r in pool}) != 1 or not pool[0].get("specialty"):
+            continue
+        distinct = []
+        for r in pool:
+            if not any(_norm(r[k]) == _norm(other[k]) for other in distinct
+                       for k in ("scope_en", "scope_zh", "title", "quote")):
+                distinct.append(r)
+        if len(distinct) >= 3:
+            for row in distinct:
+                row["eligible"] = True
     return checks
 
 
@@ -183,8 +222,9 @@ def compatible_observations(spec):
                 or number(row.get("value")) is None or not isinstance(row["value"], (float, int))
                 or not all(isinstance(row.get(k), str) for k in
                            ("title", "quote", "as_of", "unit", "scope_zh", "metric_zh", "role", "plan_id"))
+                or (row.get("counts") and benchmark(spec) not in RATES)
                 or not matches(row, spec, bundle.get("countries") or [])
-                or not _supported(row["quote"], row["role"], row["value"], row["unit"])):
+                or (not row.get("counts") and not _supported(row["quote"], row["role"], row["value"], row["unit"]))):
             return []
     checks = compare(rows, spec, bundle.get("countries") or [])
     if any(check["status"] == "conflict" for check in checks):

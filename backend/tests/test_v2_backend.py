@@ -816,8 +816,11 @@ def test_archived_probability_suppressed_without_changing_source():
     assert preview["historical_warning"] and preview["en"]["stat"] == "Unrated"
     assert preview["bars"] == [] and preview["en"]["report6"] == archived["en"]["report6"]
     assert json.dumps(archived) == original
-    for title in ("Courier pay", "Change in survival rate", "Win rate change", "胜率变化"):
+    for title in ("Courier pay", "Change in survival rate", "Win rate change", "胜率变化", "留存率同比下降"):
         assert publication_view(dict(stat="-26%", title=title))["stat"] == "-26%"
+    for title in ("原岗存活率 -32%", "One-year survival rate −18%"):
+        result = publication_view(dict(stat="-26%", title=title))
+        assert result["historical_warning"] and "%" not in result["title"]
 
 
 def test_workflow_plan_v2_auth_invite_and_dag(client, monkeypatch):

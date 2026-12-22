@@ -178,3 +178,44 @@ def test_article_repair_carries_character_and_rejects_unsupported_claims():
 
     out = publication._repair_fields(repair, draft, "zh", "article", dict(question="接单", options=[]))
     assert "小余" in out["lead"] and "只能作参考" in out["sections"][1]["body"]
+
+
+def test_hourly_median_requires_distinct_matching_listings():
+    spec = dict(SPEC, plans=[dict(label="carpentry", id="p1")])
+    hits, candidates = [], []
+    for i, (role, seller, rate) in enumerate([("carpenter", "Alpha", 75), ("carpenter", "Beta", 30),
+                                              ("carpenter", "Gamma", 40), ("designer", "Delta", 95),
+                                              ("carpenter", "Alpha", 75)], 1):
+        text = f"{seller} {role} $" + f"{rate}/hour"
+        hits.append(dict(HIT, hit=i, title=seller, url=URL + str(i), text=text, product="carpenter", unit="USD/hour"))
+        candidates.append(dict(ROW, hit=i, unit="USD/hour", value=rate, quote=text, scope_en=seller, scope_zh=seller))
+    def run(n):
+        anchors = ev.validate(hits[:n], candidates, 2026, spec)
+        ev.cross.compare(anchors, spec, [])
+        return scenarios._cash_threshold(dict(spec, baseline_anchors=dict(status="ok", anchors=anchors)),
+                                         dict(target="rank", currency="USD", horizon="12m"))
+    assert run(1)["used_anchor_ids"] == run(2)["used_anchor_ids"] == []
+    result = run(5)
+    assert result["used_anchor_ids"] == ["S1", "S2", "S3"]
+    assert "median $40/hour" in result["scenario"]["en"]["article"]
+    assert "30 个计费小时" in result["scenario"]["zh"]["cases"][1]
+
+
+def test_search_does_not_invent_an_occupation():
+    def planner(*_):
+        return json.dumps(dict(queries=[dict(q="carpenter hourly rate", plan=1, product="carpenter", unit="USD/hour")]))
+    assert not ev._queries("compare", SPEC, [], 2026, planner)
+    assert ev._queries("compare", dict(SPEC, event="Start a side business as a carpenter"), [], 2026, planner)
+
+
+def test_each_modifier_belongs_to_its_number_and_market():
+    text = "家电维修日均订单超1200单,活跃工人约100人"
+    other = "家电维修日均订单850单、高峰达1300单"
+    hits = [dict(HIT, text=text, date="2025-01-01"),
+            dict(HIT, hit=2, text=other, date="2025-01-01", url=URL+"/2")]
+    daily = dict(ROW, role="daily_orders", unit="orders/day", value=1200, quote=text)
+    staff = dict(ROW, role="active_workers", unit="workers", value=100, quote=text)
+    rows = ev.validate(hits, [daily, staff, dict(daily, hit=2, quote=other, value=850, scope_zh="郊区")], 2026)
+    assert [ev.qualifier(r) for r in rows] == ["over", "about", ""]
+    assert [r["eligible"] for r in rows] == [False, False, True]
+    assert not ev._daily_sample(dict(rows[2], value=1300))

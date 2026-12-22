@@ -3,7 +3,7 @@ import math
 import re
 from statistics import mean, median
 
-from .v2_crosscheck import RATES, compatible_observations, price_unit, _months, periods, window
+from .v2_crosscheck import RATES, compatible_observations, price_unit, _months, periods, window, sample_counts
 from .v2_metrics import number
 
 
@@ -27,20 +27,18 @@ def _cohort(spec, res):
         # Only a clearly historical numerator/denominator for the requested event.
         # Do not infer successes from budgets, plan comparisons, or target percentages.
         text = str(spec.get("question") or "")
-        if (not re.search(r"历史|过去|上一批|historical|previous cohort", text, re.I)
-                or re.search(r"目标|希望|假如|增加|改为|调整|变为|if\b|target|increase|switch", text, re.I)):
+        # The English composer prefixes every event with "If", even historical data.
+        text = re.sub(r"^If (?=(?:in the |over the )?(?:last|past|historical|previous)\b)", "", text, flags=re.I)
+        if (not re.search(r"历史|过去|最近|上一批|上期|historical|previous cohort|\b(?:last|past)\b", text, re.I)
+                or re.search(r"目标|希望|假如|增加|改为|调整|变为|至少|超过|不到|约\d|\b(?:if|target|increase|switch|about|over \d+ of|at least)\b", text, re.I)):
             return
-        matches = re.findall(r"(?:" + RATES[target] + r")\s*(?:为|是|[:：=]|was|of)?\s*(\d+)\s*/\s*(\d+)(?![\d.%])",
-                             text, re.I)
-        if not matches:
-            outcome = {"conversion": "转化", "retention": "留存", "pass": "通过", "renewal": "续费",
-                       "survival": "存活", "churn": "流失"}[target]
-            counts = re.findall(r"(?<![\d.])(\d+)\s*(?:人|名用户|位用户|家企业)中[，, ]*(?:有)?\s*(\d+)"
-                                r"\s*(?:人|家|名用户|位用户)?(?:成功|仍然|仍)?" + outcome, text)
-            matches = [(k, n) for n, k in counts]
-        if len(matches) != 1 or set(periods(text)) != {span}:
+        counts = sample_counts(text, target)
+        if not counts or set(periods(text)) != {span}:
             return
-        k, n = map(number, matches[0])
+        history = re.split(r"预测|下一批|未来|下批|,\s*predict\b|\bnext\b", text, maxsplit=1, flags=re.I)[0]
+        if span not in periods(history) or sample_counts(history, target) != counts:
+            return
+        k, n = map(number, counts)
     elif (isinstance(data, dict) and data.get("metric") and data["metric"] in (target, spec.get("requested_metric"))
           and window(data.get("horizon")) == span):
         k, n = number(data.get("successes")), number(data.get("trials"))
@@ -110,9 +108,12 @@ def _series(spec, res):
     # Same forecast horizon in each rolling-origin fold. Ties favor persistence.
     errors = {}
     models = {"persistence": lambda v, h: v[-1], "linear_trend": _linear}
+    if len(series) >= 24 + ahead:
+        models["seasonal_naive"] = lambda v, h: v[h-13]
+    start = max(12 if "seasonal_naive" in models else 4, len(series)-ahead-11)
     for name, fn in models.items():
         errors[name] = [abs(fn(series[:i], ahead) - series[i+ahead-1])
-                        for i in range(max(4, len(series)-ahead-11), len(series)-ahead+1)]
+                        for i in range(start, len(series)-ahead+1)]
     if len(errors["persistence"]) < 4:
         return
     mae = {k: mean(e) for k, e in errors.items()}
@@ -128,6 +129,10 @@ def _series(spec, res):
                        f"沿用末值的平均绝对误差为 {mae['persistence']:,.2f}，线性趋势为 {mae['linear_trend']:,.2f}（{unit}）。"],
                    en=[f"{folds} rolling tests over {len(series)} months predicted the value {ahead} month(s) ahead. "
                        f"Mean absolute errors ({unit}): persistence {mae['persistence']:,.2f}, trend {mae['linear_trend']:,.2f}."])
+    if "seasonal_naive" in mae:
+        error = mae["seasonal_naive"]
+        details["zh"].append(f"沿用去年同月数值的平均绝对误差为 {error:,.2f} {unit}。")
+        details["en"].append(f"Reusing the same month last year had mean absolute error {error:,.2f} {unit}.")
     return _result(res, method, value, f"{value:,.2f} {unit}",
                    "采用回测平均绝对误差更小的模型，误差相同时沿用末值。假设历史规律延续，未推算突发事件的影响。",
                    "Lower backtest error selects the model, with persistence on ties. This assumes stable conditions.",

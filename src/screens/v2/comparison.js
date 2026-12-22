@@ -43,3 +43,12 @@ export function scenarioPlan(label, currency, inputs) {
   }
   return plan;
 }
+
+// Only current analysis and user additions may feed the workflow axes.
+export function sandboxRoles({ resuming, analyzedInsts, analyzedCohorts, customCohorts }, extraInsts = []) {
+  if (resuming) return { insts: [], cohorts: [] };
+  return {
+    insts: [...(analyzedInsts || []), ...extraInsts],
+    cohorts: [...(analyzedCohorts || []), ...(customCohorts || [])],
+  };
+}
