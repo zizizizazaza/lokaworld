@@ -769,3 +769,79 @@ def test_truth_ledger_downstream_compatibility_markdown_video_social_cards_and_v
     assert (os.environ.get("LOKA_V2_ENGINE") or "truth_ledger") == "truth_ledger"
     monkeypatch.setenv("LOKA_V2_ENGINE", "legacy")
     assert (os.environ.get("LOKA_V2_ENGINE") or "truth_ledger").strip().lower() == "legacy"
+
+
+def test_report_readability_fixes_axis_value_pct_ratio_log_sqrt_and_two_party():
+    # 1. Safe log / log10 / sqrt, clock-time formatting, and domain guards
+    assert tl.safe_eval_arithmetic("sqrt(144) + log10(1000) + round(log(1.333333, 1.12 / 1.04), 2)") == pytest.approx(18.88, rel=1e-3)
+    assert tl._fmt_calc(1148.0, "分钟（自0点）") == "19:08"
+    assert tl._fmt_calc(1012.0, "minutes since midnight") == "16:52"
+    for bad in ("sqrt(-1)", "log(0)", "log(-5)", "log10(0)", "log(10, 1)"):
+        with pytest.raises(ValueError):
+            tl.safe_eval_arithmetic(bad)
+
+    # 2. Ratio-to-percent auto-scaling vs already-scaled percentage + axis_value + 2-party stakeholders
+    raw = {
+        "verdict_type": "forecast",
+        "title": "风电占比何时达到 20%？",
+        "headline_stat": "第4年 · 20.2%",
+        "metric_label": "风电发电占比",
+        "tone": "blue",
+        "executive_verdict": "第4年风电占比升至 20.2%，首次达到 20% 目标。",
+        "calculations": [
+            {"label": "第4年风电占比", "expr": "300 * 1.12**4 / (2000 * 1.04**4)", "unit": "%"},
+            {"label": "已乘100的小幅变动", "expr": "(100.5 - 100) / 100 * 100", "unit": "%"},
+            {"label": "达标年数", "expr": "log(0.2 / 0.15) / log(1.12 / 1.04)", "unit": "年"},
+        ],
+        "bars": [
+            {"label": "第4年占比", "val": "20.2%", "pct": 80, "tone": "blue"},
+            {"label": "第5年占比", "val": "21.7%", "pct": 90, "tone": "blue"},
+        ],
+        "stakeholders": [
+            {"name": "风电运营商", "weight_pct": 60, "role": "供给方", "behavior": "按12%增速扩产", "constraints": "并网约束"},
+            {"name": "电网与终端用户", "weight_pct": 40, "role": "需求方", "behavior": "总用电年增4%", "constraints": "消纳能力"},
+        ],
+        "sensitivity_axis": "单程通勤时间",
+        "sensitivity": [
+            {"axis_value": "55分钟", "pct": 55, "val": "净省¥1,800", "note": "可考虑"},
+            {"axis_value": "65分钟", "pct": 65, "val": "净省¥1,800", "note": "开始吃力"},
+            {"axis_value": "75分钟", "pct": 75, "val": "净省¥1,800", "note": "基准情景"},
+            {"axis_value": "85分钟", "pct": 85, "val": "净省¥1,500", "note": "打车增多"},
+            {"axis_value": "95分钟", "pct": 95, "val": "净省¥1,200", "note": "明显不划算"},
+        ],
+    }
+    ledger = tl._normalize_and_verify_ledger(raw, question="风电5年内能达到20%吗？", scope="world", blueprint={}, web_sources=[], primary_lang="zh")
+    assert ledger["calculations"][0]["verified"] is True
+    assert ledger["calculations"][0]["display"] == "20.2%"
+    assert ledger["calculations"][1]["display"] == "0.5%"
+    assert ledger["calculations"][2]["verified"] is True
+    assert ledger["calculations"][2]["value"] == pytest.approx(3.88, rel=1e-2)
+    # 2-party stakeholders MUST stay 2 (no bogus 3rd "核心决策者")
+    assert len(ledger["stakeholders_zh"]) == 2
+    assert sum(s["weight_pct"] for s in ledger["stakeholders_zh"]) == 100
+    assert [p["axis_value"] for p in ledger["sensitivity_zh"]] == ["55分钟", "65分钟", "75分钟", "85分钟", "95分钟"]
+
+    # 3. Leading chapter number stripped + localized Chinese Step labels + clean Markdown (no raw Python expr, real axis units)
+    ed, _ = tl._normalize_editorial({
+        "report6": {
+            "sec1_summary": {"title": "01 核心裁决", "lead": "第4年达到20.2%。", "paragraphs": ["第4年达到20.2%。", "提前1年完成目标。"]},
+        },
+    }, ledger, "风电5年内能达到20%吗？", "2031-12-23")
+    assert ed["report6_zh"]["sec1_summary"]["title"] == "核心裁决"
+    assert ed["report6_zh"]["sec1_summary"]["paragraphs"] == ["提前1年完成目标。"]
+    assert ed["report6_zh"]["sec6_resolution"]["rows"][0]["label"] == "行动 1"
+    assert ed["report6_en"]["sec6_resolution"]["rows"][0]["label"] == "Step 1"
+
+    rt, _ = tl._normalize_roundtable({}, ledger, 4)
+    v2 = tl.truth_ledger_to_v2_verdict({
+        "question": "风电5年内能达到20%吗？", "scope": "world", "lang": "zh",
+        "agent_count": 100, "max_rounds": 4, "due": "2031-12-23",
+        "ledger": ledger, "editorial": ed, "roundtable": rt, "metrics": {"llm_calls": 5},
+    })
+    md_zh = tl.render_truth_ledger_markdown(v2, lang="zh")
+    assert "| 55分钟 | **净省¥1,800**" in md_zh
+    assert "| 55% |" not in md_zh
+    assert "Python 核验结果" not in md_zh
+    assert "300 * 1.12**4" not in md_zh
+    assert "**20.2%**" in md_zh
+

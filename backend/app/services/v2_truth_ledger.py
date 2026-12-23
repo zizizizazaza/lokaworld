@@ -155,7 +155,7 @@ _BIN_OPS = {
     ast.Div: operator.truediv, ast.FloorDiv: operator.floordiv, ast.Mod: operator.mod, ast.Pow: operator.pow,
 }
 _UNARY_OPS = {ast.UAdd: operator.pos, ast.USub: operator.neg}
-_SAFE_FUNCS = {"min", "max", "round", "abs", "sum", "pow"}
+_SAFE_FUNCS = {"min", "max", "round", "abs", "sum", "pow", "sqrt", "log", "log10"}
 
 
 def safe_eval_arithmetic(expr: str, variables: Optional[Dict[str, float]] = None) -> float:
@@ -192,6 +192,21 @@ def safe_eval_arithmetic(expr: str, variables: Optional[Dict[str, float]] = None
             raise ValueError(f"{fn}() requires arguments")
         if fn == "abs" and len(args) == 1 and isinstance(args[0], float):
             return abs(args[0])
+        if fn == "sqrt" and len(args) == 1 and isinstance(args[0], float):
+            if args[0] < 0:
+                raise ValueError("sqrt() domain error")
+            return float(math.sqrt(args[0]))
+        if fn == "log10" and len(args) == 1 and isinstance(args[0], float):
+            if args[0] <= 0:
+                raise ValueError("log10() domain error")
+            return float(math.log10(args[0]))
+        if fn == "log" and isinstance(args[0], float):
+            if args[0] <= 0:
+                raise ValueError("log() domain error")
+            if len(args) == 1:
+                return float(math.log(args[0]))
+            if len(args) == 2 and isinstance(args[1], float) and args[1] > 0 and args[1] != 1.0:
+                return float(math.log(args[0], args[1]))
         if fn == "pow" and len(args) == 2 and all(isinstance(a, float) for a in args):
             return _pow(args[0], args[1])
         if fn == "round" and isinstance(args[0], float):
@@ -376,19 +391,21 @@ _SYNTHESIZER_SYS = (
     "- metric_label: concise name of the judging metric (<=24 chars)\n"
     "- tone: 'blue' | 'neg'\n"
     "- confidence_basis: 'verified_math' | 'observed_benchmark' | 'conditional_estimate'\n"
-    "- executive_verdict: 2 crisp human sentences summarizing the exact numbers and core tradeoff\n"
+    "- executive_verdict: 2 crisp plain-human sentences directly answering EVERY sub-question the user asked with exact numbers and core tradeoff (use normal clock times like '19:08', never raw minutes-since-midnight or code)\n"
     "- title_en, headline_stat_en (<=28 chars), metric_label_en, executive_verdict_en: concise English equivalents\n"
-    "- calculations: 3-8 items [{label, expr, unit, variables?}] using PURE Python arithmetic (+,-,*,/,**,min,max,round,sum) "
-    "covering EVERY option's exact total AND exact difference/change. Compute these accurately FIRST and make sure "
-    "headline_stat, executive_verdict, and bars match them 100%!\n"
+    "- calculations: 3-8 items [{label, expr, unit, variables?}] using PURE Python arithmetic (+,-,*,/,**,min,max,round,sum,sqrt,log,log10) "
+    "covering EVERY option's exact total AND exact difference/change. When unit is '%', ALWAYS multiply ratios by 100 in expr "
+    "(e.g. '300/2000*100', NEVER '300/2000'). Compute these accurately FIRST and make sure headline_stat, executive_verdict, and bars match them 100%!\n"
     "- assumptions: 4-7 items [{label, value, source:'user'|'web'|'estimate'}]\n"
-    "- bars: 3-4 items [{label, val, pct, tone}]. For 'compare', bars MUST compare ONLY candidate options (never ad channels). "
+    "- bars: 2-4 items [{label, val, pct, tone}]. For 'compare', bars MUST compare ONLY candidate options (never ad channels), "
+    "and each bar MUST show that specific option's OWN distinct outcome (NEVER duplicate the same value across baseline and comparison bars). "
     "val MUST include currency or unit (e.g. '$40,765', '$26,100', '¥135万', '-12%', '90%'), NEVER bare digits! pct is 10-100 visual width.\n"
     "- causal_steps: 4 items [{k:'01'..'04', title, desc}]\n"
-    "- stakeholders: 3-5 items [{name, weight_pct, role, behavior, constraints}] with weight_pct integers summing to 100\n"
+    "- stakeholders: 2-5 items [{name, weight_pct, role, behavior, constraints}] matching ONLY the real parties in this question (do NOT invent fake extra parties for a 2-party personal problem), with weight_pct integers summing to 100\n"
     "- flip_thresholds: 3 items [{condition, outcome}] with concrete numbers\n"
-    "- sensitivity_axis: REAL key variable of THIS question (e.g. '月续费率'/'房价年涨幅'/'出租车替代率'), NEVER generic jargon\n"
-    "- sensitivity: 5 items [{pct, val, note}] showing how the verdict shifts across 5 concrete levels of sensitivity_axis\n"
+    "- sensitivity_axis: REAL key variable of THIS question (e.g. '月续费率'/'房价年涨幅'/'单程通勤时间'), NEVER generic jargon\n"
+    "- sensitivity: 5 items [{axis_value, pct, val, note}] where axis_value is the human-readable level WITH real unit "
+    "(e.g. '55分钟', '6 MWh', '70%'), pct is an integer 0-100, val is the outcome with unit, and note is a concise explanation\n"
     "- action_plan: 3 PLAIN STRINGS (NOT objects!) for concrete actions the user can execute this week\n"
     "- sources: [{title, url}] strictly copied from web_sources (empty [] if web_sources is empty)\n"
     "HARD RULES: NEVER negative probability/win-rate; NEVER '待验证'/'Unrated' when conditional math/range is possible; "
@@ -398,8 +415,12 @@ _EDITORIAL_SYS = (
     "You are the Editorial Writer reading the verified Truth Ledger JSON (with AST-verified calculations) and analyst memos. "
     "Write ONLY in primary_lang (Chinese if 'zh', English if 'en'). Output ONE STRICT JSON object (no markdown fences) with keys:\n"
     "- report6: object with 6 DISTINCT non-repeating chapters sec1_summary, sec2_metrics, sec3_causal, sec4_matrix, "
-    "sec5_sensitivity, sec6_resolution — each {title, lead, paragraphs:[2 concise paragraphs]}. "
-    "Use the EXACT numbers from ledger.verified_math_summary and ledger.bars verbatim.\n"
+    "sec5_sensitivity, sec6_resolution — each {title, lead, paragraphs:[1-2 concise paragraphs]}:\n"
+    "  * Write for an ORDINARY NON-TECHNICAL READER: directly answer EVERY sub-question the user asked right in sec1_summary.lead.\n"
+    "  * title MUST be a plain clean heading WITHOUT leading numbers (e.g. '核心裁决与假设边界', NEVER '01 核心裁决与假设边界').\n"
+    "  * ALWAYS write times in everyday clock format (e.g. '18:43 出炉、19:08 晾完', NEVER '1,148 分钟（自0点）') and NEVER dump raw Python code like 'min(14, ...)' or '**' into prose.\n"
+    "  * ZERO repetition: paragraphs must add fresh reasoning or nuance — NEVER repeat lead or copy-paste bullet lists/tables verbatim.\n"
+    "  * Use the EXACT numbers from ledger.verified_math_summary and ledger.bars verbatim.\n"
     "- article: standalone publishable social long-form {title, lead, sections:[3-4 {h, b, bullets}], hook}:\n"
     "  * Written like a sharp human columnist (晚点 / 36氪深度 / Bloomberg Opinion) speaking directly to the reader.\n"
     "  * title: punchy editorial headline (distinct from report title).\n"
@@ -434,10 +455,21 @@ def _clean(val: Any, max_len: int = 0, *, keep_nl: bool = False) -> str:
     return s[:max_len].rstrip() if max_len and len(s) > max_len else s
 
 
+def _scale_pct_ratio(val: float, expr: str, unit: str) -> float:
+    """Auto-scale raw fractional ratios (e.g. 0.2018 -> 20.18) when unit is '%' and expr didn't multiply by 100."""
+    if unit.strip() in ("%", "pct") and 0 < abs(val) < 1.0:
+        if not re.search(r"(?:\*\s*100\b|\b100\s*\*)", expr) and ("/" in expr or "**" in expr):
+            return val * 100.0
+    return val
+
+
 def _fmt_calc(val: float, unit: str = "") -> str:
     u = unit.strip()
     if u in ("%", "pct"):
         return f"{val:.3f}%" if 0 < abs(val) < 0.1 else f"{val:.1f}%"
+    if ("自0点" in u or "midnight" in u.lower()) and 0 <= val < 1440:
+        mins = int(round(val))
+        return f"{(mins // 60) % 24:02d}:{mins % 60:02d}"
     num = (f"{val:,.2f}" if abs(val) < 100 else f"{val:,.1f}").rstrip("0").rstrip(".")
     return f"{'-' if val < 0 else ''}{u[0]}{num.lstrip('-')}{u[1:]}" if u.startswith(("$", "¥", "€", "£")) else f"{num} {u}".strip()
 
@@ -507,8 +539,8 @@ def _norm_stakeholders(raw_list: Any, lang: str) -> List[Dict[str, Any]]:
             "behavior": _clean(item.get("behavior") or ("按收益与约束动态调整。" if zh else "Adapts to incentives and limits."), 180),
             "constraints": _clean(item.get("constraints") or ("预算与时间上限" if zh else "Budget and time ceiling"), 140),
         })
-    for name, w in ([("核心决策者", 40), ("付费客户", 35), ("渠道/竞争方", 25)] if zh else [("Decision maker", 40), ("Paying customers", 35), ("Channels / rivals", 25)]):
-        if len(items) < 3:
+    for name, w in ([("核心决策者", 55), ("关键对方/受众", 45)] if zh else [("Decision maker", 55), ("Counterparty / audience", 45)]):
+        if len(items) < 2:
             items.append({"name": name, "weight_pct": float(w), "role": "核心主体" if zh else "Core group",
                           "behavior": "围绕现金流与回报做取舍。" if zh else "Trades off cashflow and effort.",
                           "constraints": "时间与资金约束" if zh else "Time and capital limits"})
@@ -571,7 +603,8 @@ def _normalize_and_verify_ledger(
         )
         try:
             val = safe_eval_arithmetic(expr, num_vars)
-            calcs.append({"label": _clean(c.get("label") or expr, 80), "expr": expr, "unit": unit, "verified": True, "value": round(val, 6), "display": _fmt_calc(val, unit)})
+            disp_val = _scale_pct_ratio(val, expr, unit)
+            calcs.append({"label": _clean(c.get("label") or expr, 80), "expr": expr, "unit": unit, "verified": True, "value": round(val, 6), "display": _fmt_calc(disp_val, unit)})
         except ValueError as exc:
             calcs.append({"label": _clean(c.get("label") or expr, 80), "expr": expr, "unit": unit, "verified": False, "value": None, "display": "", "error": str(exc)})
     verified = [c for c in calcs if c["verified"]]
@@ -618,8 +651,15 @@ def _normalize_and_verify_ledger(
         return out
 
     def _sens(xs: Any, ref: str, lang: str) -> List[Dict[str, Any]]:
-        pts = [{"pct": _to_int(p.get("pct", 50), 50), "val": _clean(p.get("val"), 40), "note": _clean(p.get("note"), 120)}
-               for p in (xs if isinstance(xs, list) else [])[:5] if isinstance(p, dict) and p.get("val")]
+        pts: List[Dict[str, Any]] = []
+        for p in (xs if isinstance(xs, list) else [])[:5]:
+            if not isinstance(p, dict) or not p.get("val"):
+                continue
+            item: Dict[str, Any] = {"pct": _to_int(p.get("pct", 50), 50), "val": _clean(p.get("val"), 40), "note": _clean(p.get("note"), 120)}
+            ax_val = _clean(p.get("axis_value") or p.get("axis") or "", 40)
+            if ax_val:
+                item["axis_value"] = ax_val
+            pts.append(item)
         return pts if len(pts) == 5 else [{"pct": pct, "val": ref, "note": f"{'假设档位' if lang == 'zh' else 'Level'} {pct}%"} for pct in (0, 25, 50, 75, 100)]
 
     def _acts(xs: Any, lang: str) -> List[str]:
@@ -713,8 +753,13 @@ def _normalize_editorial(raw: Dict[str, Any], ledger: Dict[str, Any], question: 
 
         def _sec(k: str, dt: str, dl: str, extra: Dict[str, Any]) -> Dict[str, Any]:
             src = r_raw.get(k) if isinstance(r_raw.get(k), dict) else {}
-            return {"title": _clean(src.get("title") or dt, 80), "lead": _clean(src.get("lead") or dl, 400),
-                    "paragraphs": [_clean(p, 520) for p in (src.get("paragraphs") or []) if _clean(p)][:4], **extra}
+            raw_title = re.sub(r"^\s*0?\d+[\.、:\s-]+", "", str(src.get("title") or "")).strip()
+            lead_txt = _clean(src.get("lead") or dl, 400)
+            paras = [
+                _clean(p, 520) for p in (src.get("paragraphs") or [])
+                if _clean(p) and _clean(p) != lead_txt
+            ][:4]
+            return {"title": _clean(raw_title or dt, 80), "lead": lead_txt, "paragraphs": paras, **extra}
 
         out[f"report6_{lang}"] = {
             "sec1_summary": _sec("sec1_summary", "核心裁决与假设边界" if zh else "Executive Summary & Assumptions", verdict,
@@ -733,7 +778,7 @@ def _normalize_editorial(raw: Dict[str, Any], ledger: Dict[str, Any], question: 
                                      thr[0]["condition"], {"axis_label": ledger[f"sensitivity_axis_{lang}"], "thresholds": thr, "points": sens}),
             "sec6_resolution": _sec("sec6_resolution", "本周行动清单与依据" if zh else "Action Checklist & Sources", acts[0],
                                     {"actions": acts, "sources": ledger["sources"], "method": acts[0], "seed": _clean(question, 90),
-                                     "due": due, "rows": [{"label": f"Step {i}", "value": a} for i, a in enumerate(acts, 1)]}),
+                                     "due": due, "rows": [{"label": f"行动 {i}" if zh else f"Step {i}", "value": a} for i, a in enumerate(acts, 1)]}),
         }
         a_raw = _pick_ed("article", lang)
         secs = [
@@ -1175,9 +1220,9 @@ def render_truth_ledger_markdown(verdict: Dict[str, Any], lang: str = "zh") -> s
         lines.append("")
     calcs = [c for c in (s2.get("calculations") or []) if isinstance(c, dict) and c.get("verified")]
     if calcs:
-        lines.extend(["| 核验项 | 公式 | Python 核验结果 |" if is_zh else "| Check | Formula | Verified Value |", "| --- | --- | --- |"])
+        lines.extend(["| 核验项 | 核验结果 |" if is_zh else "| Check | Verified Value |", "| --- | --- |"])
         for c in calcs:
-            lines.append(f"| {c.get('label', '')} | `{c.get('expr', '')}` | **{c.get('display', '')}** |")
+            lines.append(f"| {c.get('label', '')} | **{c.get('display', '')}** |")
         lines.append("")
 
     lines.extend([

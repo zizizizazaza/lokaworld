@@ -5221,7 +5221,7 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
       ${header}
       <section class="rp-sec" data-rp-sec="rp-1">
         <h3><small>01</small> ${esc(sh[0])}</h3>
-        ${typed && c.insight && c.insight !== sec1Lead ? `<p class="rp-lead">${esc(c.insight)}</p>` : ''}
+        ${typed && c.insight && !chapters[0]?.lead ? `<p class="rp-lead">${esc(c.insight)}</p>` : ''}
         ${prose(0, sec1Lead)}
         ${kpis}
         <table class="rp-assumptions">
