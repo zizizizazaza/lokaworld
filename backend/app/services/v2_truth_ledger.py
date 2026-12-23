@@ -330,11 +330,54 @@ def _sanitize_sources(items: Optional[List[Dict[str, Any]]], limit: int = 5) -> 
     return out
 
 
+_QUERY_PLAN_SYS = (
+    "You are a factual search query planner. Given a user question and current_date, output ONE STRICT JSON object "
+    '{"queries": [...]}.\n'
+    "Rules:\n"
+    "- If the question is a purely self-contained arithmetic/scheduling/inventory puzzle where ALL numbers are already "
+    "in the prompt and no external real-world statistics or institutional rules are needed, return {\"queries\": []}.\n"
+    "- Otherwise, output 1 to 2 concise, authoritative web search queries (<=100 chars each) to fetch real-world "
+    "official statistics, regulatory rules, or market benchmarks for the EXACT geography and time window (include the "
+    "relevant year from current_date and use English or the target region's official language when querying "
+    "international/non-Chinese topics)."
+)
+
+
+def _plan_search_queries(
+    question: str,
+    *,
+    current_date: str = "",
+    query_llm_fn: Optional[LlmFn] = None,
+) -> Optional[List[str]]:
+    """Use a fast tiny LLM call to craft 0-2 domain-accurate search queries; returns None on fallback."""
+    if not question.strip():
+        return []
+    caller = query_llm_fn
+    if caller is None:
+        try:
+            caller = make_truth_llm_fn(temperature=0.0, max_tokens=140, timeout=8.0)
+        except Exception:
+            return None
+    try:
+        raw = caller(
+            _QUERY_PLAN_SYS,
+            json.dumps({"question": question[:400], "current_date": current_date}, ensure_ascii=False),
+        )
+        obj = _extract_json(raw)
+        if isinstance(obj, dict) and isinstance(obj.get("queries"), list):
+            return [str(q).strip()[:110] for q in obj["queries"] if isinstance(q, str) and q.strip()][:2]
+    except Exception:
+        return None
+    return None
+
+
 def fetch_light_web_context(
     question: str, *, blueprint: Optional[Dict[str, Any]] = None,
     queries: Optional[List[str]] = None, max_results: int = 5,
+    current_date: str = "", query_llm_fn: Optional[LlmFn] = None,
+    use_query_planner: bool = False,
 ) -> List[Dict[str, str]]:
-    """Optional best-effort web search (1-2 concise queries, <= 5 short records)."""
+    """Optional best-effort web search (0-2 concise queries, <= 5 short records)."""
     if os.environ.get("LOKA_V2_SEARCH_LIMIT", "").strip() == "0":
         return []
     try:
@@ -349,7 +392,16 @@ def fetch_light_web_context(
 
     q_list = [q.strip()[:110] for q in (queries or []) if isinstance(q, str) and q.strip()][:2]
     if not q_list and question.strip():
-        q_list.append(re.sub(r"\s+", " ", question).strip()[:110])
+        planned = (
+            _plan_search_queries(question, current_date=current_date, query_llm_fn=query_llm_fn)
+            if (use_query_planner or query_llm_fn is not None) else None
+        )
+        if planned is not None:
+            q_list = planned
+        else:
+            q_list.append(re.sub(r"\s+", " ", question).strip()[:110])
+    if not q_list:
+        return []
     raw_items: List[Dict[str, Any]] = []
     for q in q_list[:2]:
         try:
@@ -365,17 +417,22 @@ def fetch_light_web_context(
 
 _PROPONENT_SYS = (
     "You are the Primary Analyst (Proponent). Write in the language specified by ctx.lang (Chinese if 'zh', English if 'en'). "
+    "ALWAYS anchor time windows on ctx.current_date (check real seasonality, calendar months, and upcoming policy dates — "
+    "never extrapolate peak-season evidence blindly onto an off-season window without flagging the mismatch). "
     "Using the question, user Blueprint (exact numbers, horizons, levers, judging rule), doc excerpts, and web sources: "
     "(1) FIRST show explicit step-by-step formulas and exact arithmetic for every option/scenario (e.g. geometric retention sums, "
     "mortgage/compounding math, monthly unit economics, breakeven, or labor-supply elasticity); "
     "(2) THEN state a clear primary path & ranking consistent with your exact arithmetic. "
-    "Tag every key input [user], [web], or [estimate]. Concise: <=450 words (~650 Chinese chars)."
+    "Tag EVERY key input honestly as [user], [web], or [estimate]; NEVER state an unverified memorized percentage/penetration rate as official fact. "
+    "Concise: <=450 words (~650 Chinese chars)."
 )
 _CRITIC_SYS = (
     "You are an Independent Critic working BLIND to the Proponent. Write in the language specified by ctx.lang "
-    "(Chinese if 'zh', English if 'en'). Challenge hidden costs, second-order friction, denominator/selection traps, "
-    "liquidity/survival risk, and opportunity cost. Give 3 exact numerical breakpoints that would flip the verdict. "
-    "Tag inputs [user], [web], or [estimate]. Concise: <=450 words (~650 Chinese chars)."
+    "(Chinese if 'zh', English if 'en'). Check ctx.current_date for seasonality/calendar-window traps and verify whether "
+    "cited evidence actually matches the forecast window and real institutional rules. Challenge hidden costs, second-order "
+    "friction, overlapping/non-exclusive group classifications, liquidity/survival risk, and opportunity cost. Give 3 exact "
+    "numerical breakpoints that would flip the verdict. Tag inputs [user], [web], or [estimate]; NEVER invent fake official stats. "
+    "Concise: <=450 words (~650 Chinese chars)."
 )
 _SYNTHESIZER_SYS = (
     "You are the Single-Truth-Ledger Synthesizer. Combine question, Blueprint, web sources, Proponent memo, and Critic "
@@ -395,14 +452,17 @@ _SYNTHESIZER_SYS = (
     "(e.g. '300/2000*100', NEVER '300/2000'). Compute these accurately FIRST and make sure headline_stat, executive_verdict, and bars match them 100%!\n"
     "- assumptions: 4-7 items [{label, value, source:'user'|'web'|'estimate'}]\n"
     "- bars: 2-4 items [{label, val, pct, tone}]. For 'compare', bars MUST compare ONLY candidate options (never ad channels), "
-    "and each bar MUST show that specific option's OWN distinct outcome (NEVER duplicate the same value across baseline and comparison bars). "
+    "and each bar MUST show that specific option's OWN distinct outcome matching `calculations` 100% (NEVER duplicate the same value across bars, "
+    "and NEVER display a range in `bars` that contradicts or excludes the calculated figure in `calculations`!). "
     "val MUST include currency or unit (e.g. '$40,765', '$26,100', '¥135万', '-12%', '90%'), NEVER bare digits! pct is 10-100 visual width.\n"
     "- causal_steps: 4 items [{k:'01'..'04', title, desc}]\n"
-    "- stakeholders: 2-5 items [{name, weight_pct, role, behavior, constraints}] matching ONLY the real parties in this question (do NOT invent fake extra parties for a 2-party personal problem), with weight_pct integers summing to 100\n"
-    "- flip_thresholds: 3 items [{condition, outcome}] with concrete numbers\n"
+    "- stakeholders: 2-5 items [{name, weight_pct, role, behavior, constraints}] matching ONLY the real, non-overlapping parties in this question "
+    "(weight_pct represents simulation focus/sample weight summing to 100 — do NOT pretend sample weights are real-world population shares unless backed by [web]).\n"
+    "- flip_thresholds: 3 items [{condition, outcome}] with concrete numbers 100% consistent with `sensitivity` and `calculations`\n"
     "- sensitivity_axis: REAL key variable of THIS question (e.g. '月续费率'/'房价年涨幅'/'单程通勤时间'), NEVER generic jargon\n"
-    "- sensitivity: 5 items [{axis_value, pct, val, note}] where axis_value is the human-readable level WITH real unit "
-    "(e.g. '55分钟', '6 MWh', '70%'), pct is an integer 0-100, val is the outcome with unit, and note is a concise explanation\n"
+    "- sensitivity: 5 items [{axis_value, pct, val, expr?, unit?, note}] where axis_value is the human-readable level WITH real unit "
+    "(e.g. '55分钟', '6 MWh', '70%'), pct is an integer 0-100, and when computable include pure-Python `expr` + `unit` so Python AST verifies every slider point! "
+    "All 5 points MUST strictly agree with `calculations`, `headline_stat`, and `flip_thresholds` (NEVER contradict prose thresholds!).\n"
     "- action_plan: 3 PLAIN STRINGS (NOT objects!) for concrete actions the user can execute this week\n"
     "- sources: [{title, url}] ONLY include URLs from web_sources that are DIRECTLY relevant and actually used for THIS question; output [] if web_sources is empty OR irrelevant (e.g. off-topic software docs on a personal math/scheduling question)!\n"
     "HARD RULES: NEVER negative probability/win-rate; NEVER '待验证'/'Unrated' when conditional math/range is possible; "
@@ -417,13 +477,16 @@ _EDITORIAL_SYS = (
     "  * title MUST be a plain clean heading WITHOUT leading numbers (e.g. '核心裁决与假设边界', NEVER '01 核心裁决与假设边界').\n"
     "  * ALWAYS write times in everyday clock format (e.g. '18:43 出炉、19:08 晾完', NEVER '1,148 分钟（自0点）') and NEVER dump raw Python code like 'min(14, ...)' or '**' into prose.\n"
     "  * ZERO repetition: paragraphs must add fresh reasoning or nuance — NEVER repeat lead or copy-paste bullet lists/tables verbatim.\n"
-    "  * Use the EXACT numbers from ledger.verified_math_summary and ledger.bars verbatim.\n"
+    "  * EPISTEMIC HONESTY: Clearly distinguish verified facts (`source:'web'`), user inputs (`source:'user'`), and scenario assumptions (`source:'estimate'`). "
+    "NEVER state `stakeholders.weight_pct` as a real-world census/population share (call it '模拟样本占比' / 'simulation sample weight' unless verified by web sources), and NEVER invent unverified institutional stats.\n"
+    "  * Use the EXACT numbers from ledger.verified_math_summary, ledger.bars, and ledger.sensitivity verbatim — ZERO contradictions between chapters, bars, and slider.\n"
     "- article: standalone publishable social long-form {title, lead, sections:[3-4 {h, b, bullets}], hook}:\n"
     "  * Written like a sharp human columnist (晚点 / 36氪深度 / Bloomberg Opinion) speaking directly to the reader.\n"
     "  * title: punchy editorial headline (distinct from report title).\n"
     "  * lead: gripping 2-3 sentence narrative opening hook — MUST be fresh and DIFFERENT from report6.sec1_summary.lead!\n"
-    "  * sections: 3-4 meaty chapters (each b = 220-340 Chinese chars or 130-200 English words, total ~1000-1400 chars) "
-    "weaving concrete verified math, real tradeoffs, and flip thresholds into crisp prose, plus 2-3 tight bullets per section.\n"
+    "  * sections: 3-4 meaty chapters (each b = 220-340 Chinese chars or 130-200 English words, total ~1000-1400 chars). "
+    "Avoid stacking walls of abstract percentages — instead walk through 1-3 concrete everyday persona/bill/cashflow mini-examples (clearly labeled as illustrative scenarios) "
+    "anchored strictly on ledger.verified_math_summary, and make `bullets` add concise takeaways rather than repeating sentences from `b`.\n"
     "  * hook: memorable closing punchline + concrete first-week action.\n"
     "- copy: {x, xhs, linkedin, script} — platform-native social posts & 45-sec voiceover script anchored on ledger.headline_stat.\n"
     "HARD RULES: Stay 100% consistent with ledger.verified_math_summary and ledger.headline_stat; ZERO boilerplate or jargon "
@@ -439,8 +502,11 @@ _ROUNDTABLE_SYS = (
     "  * r = round tag strictly 'R1'..'RN' (e.g. 'R1', 'R2', ..., NEVER a role description!)\n"
     "  * reply_to = name of the speaker being replied to (or empty string '')\n"
     "- quotes: 3 sharpest stakeholder quotes [{name, role, text, chips:[2 short follow-up questions], reply}]\n"
-    "- replay: exact max_rounds items [{r:'R1'..'RN', phase, v, d, trigger}] showing trajectory ending at ledger.headline_stat\n"
-    "HARD RULES: Cite exact verified ledger numbers; NEVER contradict headline_stat; ZERO banned jargon or '待验证'."
+    "- replay: exact max_rounds items [{r:'R1'..'RN', phase, v, d, trigger}] showing how the SINGLE primary metric converges to ledger.headline_stat:\n"
+    "  * CRITICAL UNIT CONSISTENCY: EVERY round's `v` MUST measure the EXACT SAME metric and unit as `ledger.headline_stat` "
+    "(showing step-by-step convergence as real-world constraints/frictions are layered in). NEVER mix incompatible units across rounds "
+    "(e.g. NEVER put population share % in R1, wholesale shift % in R2, and months in R5 on the same trajectory!).\n"
+    "HARD RULES: Cite exact verified ledger numbers; NEVER invent fake institutional stats or contradict headline_stat; ZERO banned jargon or '待验证'."
 )
 
 
@@ -650,9 +716,27 @@ def _normalize_and_verify_ledger(
     def _sens(xs: Any, ref: str, lang: str) -> List[Dict[str, Any]]:
         pts: List[Dict[str, Any]] = []
         for p in (xs if isinstance(xs, list) else [])[:5]:
-            if not isinstance(p, dict) or not p.get("val"):
+            if not isinstance(p, dict):
                 continue
-            item: Dict[str, Any] = {"pct": _to_int(p.get("pct", 50), 50), "val": _clean(p.get("val"), 40), "note": _clean(p.get("note"), 120)}
+            val_str = _clean(p.get("val"), 40)
+            expr_str = str(p.get("expr") or "").strip()
+            unit_str = str(p.get("unit") or "").strip()
+            verified_pt = False
+            if expr_str:
+                try:
+                    raw_v = safe_eval_arithmetic(expr_str)
+                    disp_v = _scale_pct_ratio(raw_v, expr_str, unit_str)
+                    computed_disp = _fmt_calc(disp_v, unit_str)
+                    if computed_disp:
+                        val_str = computed_disp
+                        verified_pt = True
+                except ValueError:
+                    pass
+            if not val_str:
+                continue
+            item: Dict[str, Any] = {"pct": _to_int(p.get("pct", 50), 50), "val": val_str, "note": _clean(p.get("note"), 120)}
+            if verified_pt:
+                item["verified"] = True
             ax_val = _clean(p.get("axis_value") or p.get("axis") or "", 40)
             if ax_val:
                 item["axis_value"] = ax_val
@@ -923,13 +1007,22 @@ def run_stage1_research(
     *, question: str, scope: str = "personal", blueprint: Optional[Dict[str, Any]] = None,
     doc_text: str = "", web_sources: Optional[List[Dict[str, str]]] = None,
     llm_fn: Optional[Callable[[str, str], str]] = None, lang: str = "zh",
+    use_query_planner: bool = False,
 ) -> Dict[str, Any]:
     """Stage 1 (Parallel): Proponent Analyst + Blind Independent Critic."""
     plang = "en" if str(lang or "zh").lower().startswith("en") else "zh"
+    today_iso = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     caller = llm_fn or make_truth_llm_fn()
-    sources = _sanitize_sources(web_sources, limit=5) if web_sources is not None else fetch_light_web_context(question, blueprint=blueprint)
+    sources = (
+        _sanitize_sources(web_sources, limit=5)
+        if web_sources is not None
+        else fetch_light_web_context(
+            question, blueprint=blueprint, current_date=today_iso,
+            use_query_planner=(use_query_planner or llm_fn is None),
+        )
+    )
     ctx = {
-        "question": question, "scope": scope, "lang": plang,
+        "question": question, "scope": scope, "lang": plang, "current_date": today_iso,
         "blueprint": blueprint or {}, "doc_excerpt": (doc_text or "")[:3000], "web_sources": sources,
     }
     ctx_json = json.dumps(ctx, ensure_ascii=False)

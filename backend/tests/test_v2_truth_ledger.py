@@ -867,3 +867,66 @@ def test_report_readability_fixes_axis_value_pct_ratio_log_sqrt_and_two_party():
     assert v2_long["zh"]["question"] == long_q
 
 
+def test_universal_credibility_current_date_ast_slider_and_query_planner(monkeypatch):
+    # 1. Stage 1 always injects `current_date` (YYYY-MM-DD) into context for seasonality checks
+    seen_ctx: List[Dict[str, Any]] = []
+
+    def _capture_llm(system: str, user: str) -> str:
+        seen_ctx.append(json.loads(user))
+        return "memo [estimate]"
+
+    s1 = tl.run_stage1_research(
+        question="未来3个月生意怎么样？", scope="personal", web_sources=[], llm_fn=_capture_llm, lang="zh",
+    )
+    assert s1["ctx"]["current_date"]
+    assert len(s1["ctx"]["current_date"]) == 10 and s1["ctx"]["current_date"][4] == "-"
+    assert len(seen_ctx) == 2 and all("current_date" in c for c in seen_ctx)
+
+    # 2. Formula-verified sensitivity points compute exact AST display values (eliminating slider/body drift)
+    raw_slider = {
+        "verdict_type": "forecast",
+        "title": "按可转移用电比例核算3个月账单降幅",
+        "headline_stat": "降幅 8.4%",
+        "metric_label": "3个月电费降幅",
+        "tone": "blue",
+        "sensitivity_axis": "可转移用电占比",
+        "sensitivity": [
+            {"axis_value": "10%", "pct": 10, "val": "手填错数99%", "expr": "300 * 0.10 * 0.07 / 75 * 100", "unit": "%", "note": "10%档"},
+            {"axis_value": "20%", "pct": 20, "val": "手填错数", "expr": "300 * 0.20 * 0.07 / 75 * 100", "unit": "%", "note": "20%档"},
+            {"axis_value": "30%", "pct": 30, "val": "手填错数", "expr": "300 * 0.30 * 0.07 / 75 * 100", "unit": "%", "note": "30%档"},
+            {"axis_value": "40%", "pct": 40, "val": "手填错数", "expr": "300 * 0.40 * 0.07 / 75 * 100", "unit": "%", "note": "40%档"},
+            {"axis_value": "50%", "pct": 50, "val": "手填错数", "expr": "300 * 0.50 * 0.07 / 75 * 100", "unit": "%", "note": "50%档"},
+        ],
+    }
+    ledger_s = tl._normalize_and_verify_ledger(raw_slider, question="测试", scope="world", blueprint={}, web_sources=[], primary_lang="zh")
+    assert [p["val"] for p in ledger_s["sensitivity_zh"]] == ["2.8%", "5.6%", "8.4%", "11.2%", "14.0%"]
+    assert all(p.get("verified") is True for p in ledger_s["sensitivity_zh"])
+
+    # 3. Query planner returning `queries: []` for self-contained math skips ws.search completely
+    monkeypatch.delenv("LOKA_V2_SEARCH_LIMIT", raising=False)
+    search_calls: List[str] = []
+    fake_app = types.ModuleType("app")
+    fake_services = types.ModuleType("app.services")
+    fake_ws = types.ModuleType("app.services.web_search")
+    fake_ws.is_configured = lambda: True  # type: ignore[attr-defined]
+    fake_ws.search = lambda q, **kw: (search_calls.append(q), {"results": [{"title": "Hit", "url": "https://example.org/stat", "content": "fact"}]})[1]  # type: ignore[attr-defined]
+    fake_app.services = fake_services  # type: ignore[attr-defined]
+    fake_services.web_search = fake_ws  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "app", fake_app)
+    monkeypatch.setitem(sys.modules, "app.services", fake_services)
+    monkeypatch.setitem(sys.modules, "app.services.web_search", fake_ws)
+
+    res_skip = tl.fetch_light_web_context(
+        "72个餐包一盘18个烤22分钟", current_date="2026-12-23",
+        query_llm_fn=lambda _s, _u: '{"queries": []}',
+    )
+    assert res_skip == [] and search_calls == []
+
+    res_hit = tl.fetch_light_web_context(
+        "海外政策问题", current_date="2026-12-23",
+        query_llm_fn=lambda _s, _u: '{"queries": ["official tariff rule 2026"]}',
+    )
+    assert len(res_hit) == 1 and search_calls == ["official tariff rule 2026"]
+
+
+

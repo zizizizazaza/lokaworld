@@ -368,9 +368,6 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
                   <button type="button" data-sublang="en">English</button>
                 </div>
               </div>
-              <label class="chk-row"><span data-ref="lblIO">Input-Output 投入产出</span><input type="checkbox" checked data-model="IO" /></label>
-              <label class="chk-row"><span data-ref="lblCGE">CGE 一般均衡</span><input type="checkbox" checked data-model="CGE" /></label>
-              <label class="chk-row"><span data-ref="lblMC">Monte Carlo 随机扰动</span><input type="checkbox" data-model="MC" /></label>
               <label class="chk-row" data-ref="publishSetting"><span data-ref="lblLedger">完成后发布到公开广场</span><input type="checkbox" checked data-ref="chkPublish" /></label>
             </div>
           </div>
@@ -1227,6 +1224,10 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
       return;
     }
     state.rawNlPrompt = raw;
+    if (!(state.docTexts && state.docTexts.length)) {
+      state.seed = '';
+      state.seedBadge = '';
+    }
     const hit = NL_PARSE_RULES.find(r => r.re.test(raw));
     let usedAi = false;
 
@@ -2197,13 +2198,27 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     }
   }
 
+  function isAwaitingAiBlueprint() {
+    return Boolean(
+      state.analyzingTopic
+      && isLoggedIn()
+      && !state.aiBlueprint
+      && (!state.blueprint || !state.blueprint.dirty)
+    );
+  }
+
   function updateSideSummary() {
-    const bp = buildBlueprint(state, { forceRebuild: false });
     const isEn = state.uiLang === 'en';
-    const ag = Number(state.agents) || 100;
-    const rd = Number(state.rounds) || 6;
     const st = q('bpSideSumTitle');
     const sm = q('bpSideSumMeta');
+    if (isAwaitingAiBlueprint()) {
+      if (st) st.textContent = isEn ? 'Drafting your plan…' : '正在生成专属实验单…';
+      if (sm) sm.textContent = isEn ? 'Tailoring parameters, cohorts & judging rules' : 'AI 正在匹配基础参数、人群阵营与判定标准';
+      return;
+    }
+    const bp = buildBlueprint(state, { forceRebuild: false });
+    const ag = Number(state.agents) || 100;
+    const rd = Number(state.rounds) || 6;
     if (st) st.textContent = isEn ? 'Plan ready to run' : '实验单已就绪';
     if (!sm || !bp) return;
     if (bp.scope === 'org') {
@@ -2224,10 +2239,9 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
   }
 
   function renderBlueprintUI() {
-    const bp = buildBlueprint(state, { forceRebuild: false, hydrateFromAnalysis: Boolean(state.analyzedCohorts || state.analyzedInsts) });
     const isEn = state.uiLang === 'en';
     const sc = BP_SCOPE_COPY[isEn ? 'en' : 'zh'] || BP_SCOPE_COPY.zh;
-    const scope = bp.scope || 'personal';
+    const scope = state.scope || 'personal';
 
     const pill = q('bpScopePill');
     if (pill) {
@@ -2238,6 +2252,33 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     if (note) note.textContent = sc.note[scope] || sc.note.personal;
 
     const blocks = q('bpBlocks');
+    if (isAwaitingAiBlueprint()) {
+      if (blocks) {
+        const titles = sc.t[scope] || sc.t.personal;
+        blocks.innerHTML = `
+          <div class="bp-skeleton-wrap" aria-busy="true">
+            ${titles.map((t, i) => `
+              <section class="bp-section bp-skeleton-sec">
+                <div class="bp-sec-head">
+                  <div class="bp-sec-title-wrap">
+                    <span class="bp-num">0${i + 1}</span>
+                    <h3 class="bp-sec-title">${esc(t)}</h3>
+                  </div>
+                </div>
+                <div class="bp-skel-grid ${i === 3 ? 'single' : ''}">
+                  <div class="bp-skel-card"></div>
+                  ${i === 3 ? '' : '<div class="bp-skel-card"></div>'}
+                </div>
+              </section>
+            `).join('')}
+          </div>`;
+      }
+      syncScaleControlsUI();
+      updateSideSummary();
+      return;
+    }
+
+    const bp = buildBlueprint(state, { forceRebuild: false, hydrateFromAnalysis: Boolean(state.analyzedCohorts || state.analyzedInsts) });
     if (blocks) {
       blocks.innerHTML = renderBlueprintSectionsHtml(bp, state, esc);
     }

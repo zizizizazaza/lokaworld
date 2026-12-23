@@ -3462,6 +3462,7 @@ def handle_v2_world_setup(ctx: NodeContext, node: WorkflowNode) -> None:
             doc_text=ctx.doc_text or "",
             llm_fn=tl.make_truth_llm_fn(max_tokens=6500),
             lang=lang,
+            use_query_planner=True,
         )
         ctx.check_cancel()
         s1["blueprint"] = bp
