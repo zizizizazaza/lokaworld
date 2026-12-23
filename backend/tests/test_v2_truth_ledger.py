@@ -845,3 +845,25 @@ def test_report_readability_fixes_axis_value_pct_ratio_log_sqrt_and_two_party():
     assert "300 * 1.12**4" not in md_zh
     assert "**20.2%**" in md_zh
 
+    # 4. Explicit `sources: []` MUST NOT be overwritten with irrelevant web_sources
+    raw_empty_src = {**raw, "sources": []}
+    irrelevant_web = [{"title": "Orkes Workflow Engine", "url": "https://orkes.io/docs", "snippet": "unrelated"}]
+    ledger_clean = tl._normalize_and_verify_ledger(
+        raw_empty_src, question="邻居找我做72个餐包，傍晚5点开烤7点取，每盘18个烤22分钟换盘5分钟晾25分钟，能全接吗？最多接多少或提前多久开烤？",
+        scope="personal", blueprint={}, web_sources=irrelevant_web, primary_lang="zh",
+    )
+    assert ledger_clean["sources"] == []
+
+    # 5. Full untruncated original question preserved in verdict & sec1_summary.assumptions.event
+    long_q = "邻居找我做72个餐包，周五晚上7点整来取。我只有一台烤箱，傍晚5点第一盘能进炉，一盘最多18个，烤22分钟，换盘要5分钟。出炉后每盘都要晾25分钟才能装袋，有地方同时晾，装袋很快可以忽略。我能全接吗？如果来不及，最多能答应多少，或者得提前多久开烤？"
+    ed_long, _ = tl._normalize_editorial({}, ledger_clean, long_q, "2026-12-24")
+    assert ed_long["report6_zh"]["sec1_summary"]["assumptions"]["event"] == long_q
+    v2_long = tl.truth_ledger_to_v2_verdict({
+        "question": long_q, "scope": "personal", "lang": "zh",
+        "agent_count": 100, "max_rounds": 4, "due": "2026-12-24",
+        "ledger": ledger_clean, "editorial": ed_long, "roundtable": rt, "metrics": {"llm_calls": 5},
+    })
+    assert v2_long["question"] == long_q
+    assert v2_long["zh"]["question"] == long_q
+
+

@@ -1,11 +1,47 @@
 // Preserve the requested observation window. A month is not four weeks.
 export function slotsToHorizon(slots = {}) {
   const text = String(slots?.horizon ?? slots).trim().toLowerCase();
-  const match = text.match(/^(\d+)\s*(天|日|days?|d|周|星期|weeks?|wks?|w|个月|月|months?|mos?|m|年|years?|yrs?|y)(?:内|后)?$/);
-  if (!match || !Number(match[1])) return null;
-  const unit = match[2];
-  const suffix = /^(天|日|d)/.test(unit) ? 'd' : /^(周|星期|w)/.test(unit) ? 'w' : /^(个月|月|m)/.test(unit) ? 'm' : 'y';
-  return String(Number(match[1])) + suffix;
+  if (!text) return null;
+  const match = text.match(/^(\d+)\s*(小时|钟头|hours?|hrs?|h|天|日|days?|d|周|星期|weeks?|wks?|w|个月|月|months?|mos?|m|年|years?|yrs?|y)(?:内|后)?$/);
+  if (match && Number(match[1])) {
+    const unit = match[2];
+    const suffix = /^(小时|钟头|h)/.test(unit) ? 'h'
+      : /^(天|日|d)/.test(unit) ? 'd'
+      : /^(周|星期|w)/.test(unit) ? 'w'
+      : /^(个月|月|m)/.test(unit) ? 'm'
+      : 'y';
+    return String(Number(match[1])) + suffix;
+  }
+  // Clock-time windows such as "周五17:00至19:00" or "17:00-19:00" -> exact hour span
+  const clock = text.match(/(\d{1,2})\s*[:：]\s*(\d{2})\s*(?:至|到|-|~|—|–|to)\s*(\d{1,2})\s*[:：]\s*(\d{2})/);
+  if (clock) {
+    const startMin = Number(clock[1]) * 60 + Number(clock[2]);
+    const endMin = Number(clock[3]) * 60 + Number(clock[4]);
+    let diff = endMin - startMin;
+    if (diff <= 0) diff += 24 * 60;
+    const hrs = Math.max(1, Math.min(720, Math.ceil(diff / 60)));
+    return `${hrs}h`;
+  }
+  // Common Chinese / English shorthand windows
+  if (/^(半年|half\s+a?\s*year)$/.test(text)) return '6m';
+  if (/^(一季度|一个季度|1\s*quarter|one\s+quarter)$/.test(text)) return '3m';
+  if (/^(一年|one\s+year)$/.test(text)) return '1y';
+  if (/^(今天|今晚|当天|今日|today|tonight|same\s*day)$/.test(text)) return '1d';
+  if (/^(本周|这周|this\s+week)$/.test(text)) return '1w';
+  if (/^(本月|这个月|this\s+month)$/.test(text)) return '1m';
+  if (/^(今年|this\s+year)$/.test(text)) return '1y';
+  // Embedded explicit duration inside a short phrase like "未来 3 个月" or "within 2 hours"
+  const embedded = text.match(/(\d+)\s*(小时|钟头|hours?|hrs?|天|日|days?|周|星期|weeks?|个月|months?|年|years?)/);
+  if (embedded && Number(embedded[1])) {
+    const unit = embedded[2];
+    const suffix = /^(小时|钟头|h)/.test(unit) ? 'h'
+      : /^(天|日|d)/.test(unit) ? 'd'
+      : /^(周|星期|w)/.test(unit) ? 'w'
+      : /^(个月|m)/.test(unit) ? 'm'
+      : 'y';
+    return String(Number(embedded[1])) + suffix;
+  }
+  return null;
 }
 
 // Only enable the cash-flow editor when both the options and the intended

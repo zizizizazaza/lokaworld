@@ -221,6 +221,7 @@ function normalizePlazaItem(item, idx) {
     duration: item.duration || '0:45',
     sec: Number(item.sec) || 45,
     title,
+    question: String(item.question || item.scenario || '').trim(),
     insight,
     slots,
     seed: item.seed || item.seed_label || item.anchor || 'Loka World Live Run',
@@ -898,6 +899,7 @@ function normalizeVerdictBranch(src, fallback = {}, ctx = {}) {
   const pick = (k, alt) => (src[k] !== undefined && src[k] !== null ? src[k] : (alt !== undefined ? alt : fallback[k]));
 
   const title = pick('title') || ctx.title || '';
+  const question = pick('question') || ctx.question || '';
   const stat = pick('stat') || src.headline_stat || fallback.stat || ctx.stat || 'DONE';
   const isNeg = typeof src.neg === 'boolean'
     ? src.neg
@@ -1024,6 +1026,7 @@ function normalizeVerdictBranch(src, fallback = {}, ctx = {}) {
     ...pub,
     article,
     title,
+    ...(question ? { question } : {}),
     stat,
     tone,
     insight,
@@ -1424,6 +1427,7 @@ export async function loadProjectAsV2Case(projectId, shareTokenOverride = null) 
     duration: v2.duration || formatDurationSec(totalSec),
     sec: totalSec,
     title,
+    question: String(v2.question || bundle.scenario || cfg.requirement || '').trim(),
     insight,
     slots,
     seed,

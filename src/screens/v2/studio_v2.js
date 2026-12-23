@@ -401,7 +401,10 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
 
       <div class="result" data-ref="resultWrap">
         <div class="r-head">
-          <h2 class="r-title" data-ref="rTitle"></h2>
+          <div class="r-head-main">
+            <h2 class="r-title" data-ref="rTitle"></h2>
+            <p class="r-question hidden" data-ref="rQuestion"></p>
+          </div>
           <div class="r-head-actions">
             <button type="button" class="btn-text nowrap" data-action="remix-current">Remix ↗</button>
           </div>
@@ -1239,9 +1242,9 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     };
 
     const applyLocalRegexParse = () => {
-      const horMatch = raw.match(/(\d+\s*(?:天|周|个月|月|年|days?|weeks?|months?|years?))/i);
+      const horMatch = raw.match(/(\d+\s*(?:小时|天|周|个月|月|年|hours?|hrs?|days?|weeks?|months?|years?))/i);
       const parts = raw.split(/还是|vs|VS|or|或者/);
-      const ev = raw.replace(/[？?。!！]+$/, '').slice(0, 32);
+      const ev = raw.replace(/[？?。!！]+$/, '').slice(0, 80);
       const tgt = parts.length > 1
         ? `${parts[0].trim().slice(-12)} vs ${parts[1].replace(/[？?。!！]+$/, '').trim().slice(0, 14)}`
         : (isEn ? 'two key competing options' : '核心方案 A vs B');
@@ -1948,6 +1951,12 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     }
   }
 
+  function effectiveQuestion(extraPlansOverride, langOverride) {
+    const rawNl = String(state.rawNlPrompt || '').trim();
+    if (rawNl) return rawNl;
+    return slotsToQuestion(state.slots, langOverride || state.uiLang, state.scope, extraPlansOverride ?? state.extraPlans);
+  }
+
   /* ================= SCREEN 2: SANDBOX CONFIRMATION ================= */
   async function enterSandbox() {
     const req = state.scope === 'org'
@@ -1984,7 +1993,7 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     state.topicAnalysis = null;
     state.blueprint = null;
     state.aiBlueprint = null;
-    const question = slotsToQuestion(state.slots, state.uiLang, state.scope, state.extraPlans);
+    const question = effectiveQuestion(state.extraPlans);
     state.currentQuestion = question;
     state.comparison = comparisonSetup(state.slots, state.scope);
     // The additional assumptions appear in public reports. Keep this control
@@ -2242,7 +2251,7 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     if (titleEl) {
       titleEl.textContent = state.resuming
         ? (state.uiLang === 'en' ? 'Simulation in progress' : '已重连正在进行的推演')
-        : slotsToQuestion(state.slots, state.uiLang, state.scope, state.extraPlans);
+        : effectiveQuestion(state.extraPlans);
     }
 
     const sEl = q('s2Seed');
@@ -2325,10 +2334,10 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     const extraPlansClean = (state.scope === 'org' ? state.extraPlans : [])
       .map(v => String(v || '').trim())
       .filter(Boolean);
-    const question = slotsToQuestion(state.slots, state.uiLang, state.scope, extraPlansClean);
+    const question = effectiveQuestion(extraPlansClean);
     const timeHorizon = slotsToHorizon(state.slots);
     if (!timeHorizon) {
-      toast(state.uiLang === 'en' ? 'Enter a time period such as 90 days or 12 months.' : '请填写明确的时间范围，例如 90 天或 12 个月。');
+      toast(state.uiLang === 'en' ? 'Enter a time period such as 2 hours, 90 days, or 12 months.' : '请填写明确的时间范围，例如 2 小时、90 天或 12 个月。');
       return;
     }
     const models = [...root.querySelectorAll('[data-ref="advPanel"] input[data-model]:checked')]
@@ -2857,6 +2866,28 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
 
     const rTitle = q('rTitle');
     if (rTitle) rTitle.textContent = c._isReal ? c.title : `${state.uiLang === 'en' ? 'Demo' : '示例'} · ${c.title}`;
+
+    const rQ = q('rQuestion');
+    if (rQ) {
+      const rawQ = String(
+        c.question
+        || state.active?.question
+        || c.rawBundle?.scenario
+        || state.active?.rawBundle?.scenario
+        || c.report6?.sec1_summary?.assumptions?.event
+        || ''
+      ).trim();
+      const normTitle = String(c.title || '').replace(/\s+/g, '');
+      const normQ = rawQ.replace(/\s+/g, '');
+      if (rawQ && normQ && normQ !== normTitle && !normTitle.includes(normQ)) {
+        const lbl = state.uiLang === 'en' ? 'Question: ' : '原问题：';
+        rQ.innerHTML = `<span class="r-q-lbl">${esc(lbl)}</span>${esc(rawQ)}`;
+        rQ.classList.remove('hidden');
+      } else {
+        rQ.textContent = '';
+        rQ.classList.add('hidden');
+      }
+    }
 
     q('pubBtn-video')?.classList.toggle('hidden', Boolean(c.historical_warning));
     q('rtab-replay')?.classList.toggle('hidden', Boolean(c.historical_warning || !c.replay?.length));
@@ -5492,7 +5523,7 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
       renderSandbox();
       if (prev !== lang && isLoggedIn() && state.aiBlueprint && state.aiBlueprint.lang !== lang && (!state.blueprint || !state.blueprint.dirty)) {
         const refreshId = state.analysisId = (state.analysisId || 0) + 1;
-        const nextQ = slotsToQuestion(state.slots, lang, state.scope, state.extraPlans);
+        const nextQ = effectiveQuestion(state.extraPlans, lang);
         state.currentQuestion = nextQ;
         const snapScope = state.scope;
         draftBlueprintApi({
@@ -6228,6 +6259,7 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
       const list = getPresetsForScope(k);
       if (list && list[idx] != null) {
         state.slots[k] = list[idx];
+        if (k === 'event' || k === 'target') state.rawNlPrompt = '';
         closePops();
         syncSlots(false);
       }
@@ -6266,6 +6298,7 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     if (t.matches('[data-slot-input]')) {
       const k = t.dataset.slotInput;
       state.slots[k] = t.value;
+      if (k === 'event' || k === 'target') state.rawNlPrompt = '';
       t.classList.toggle('empty', !t.value.trim());
       sizeSlot(t);
       return;

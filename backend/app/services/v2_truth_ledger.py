@@ -350,9 +350,6 @@ def fetch_light_web_context(
     q_list = [q.strip()[:110] for q in (queries or []) if isinstance(q, str) and q.strip()][:2]
     if not q_list and question.strip():
         q_list.append(re.sub(r"\s+", " ", question).strip()[:110])
-        rule = str((blueprint or {}).get("judging_rule") or (blueprint or {}).get("metric") or "").strip()
-        if rule:
-            q_list.append(f"{q_list[0][:70]} {rule[:35]} benchmark".strip()[:110])
     raw_items: List[Dict[str, Any]] = []
     for q in q_list[:2]:
         try:
@@ -385,7 +382,7 @@ _SYNTHESIZER_SYS = (
     "memo into ONE STRICT JSON object (no markdown fences) in the user's primary language (ctx.lang; e.g. Chinese for 'zh') "
     "with these EXACT keys:\n"
     "- verdict_type: 'compare' | 'delta' | 'forecast' | 'probability'\n"
-    "- title: crisp decision title (<=36 chars, distinct from raw question)\n"
+    "- title: clear, self-contained decision title (16-38 Chinese chars or 36-78 English chars) that keeps the key context/constraints so a reader immediately understands the exact question — NEVER cryptic shorthand and do NOT stuff the final answer into the title!\n"
     "- headline_stat: SHORT punchy poster verdict (<=22 chars, MUST include unit/winner, e.g. 'SMB定制 · +$10.5K', "
     "'付费墙多收 $14,665', '租房+定投 +¥28万', '上门喂猫 · 90%保本', '骑手时薪 -12%'). NEVER a long sentence!\n"
     "- metric_label: concise name of the judging metric (<=24 chars)\n"
@@ -407,7 +404,7 @@ _SYNTHESIZER_SYS = (
     "- sensitivity: 5 items [{axis_value, pct, val, note}] where axis_value is the human-readable level WITH real unit "
     "(e.g. '55分钟', '6 MWh', '70%'), pct is an integer 0-100, val is the outcome with unit, and note is a concise explanation\n"
     "- action_plan: 3 PLAIN STRINGS (NOT objects!) for concrete actions the user can execute this week\n"
-    "- sources: [{title, url}] strictly copied from web_sources (empty [] if web_sources is empty)\n"
+    "- sources: [{title, url}] ONLY include URLs from web_sources that are DIRECTLY relevant and actually used for THIS question; output [] if web_sources is empty OR irrelevant (e.g. off-topic software docs on a personal math/scheduling question)!\n"
     "HARD RULES: NEVER negative probability/win-rate; NEVER '待验证'/'Unrated' when conditional math/range is possible; "
     "ZERO banned jargon ('压力指数','极端护盘','拐点轮次','剪刀差','溢出效应','中等对冲','无干预基准','权衡成本','IO/CGE')."
 )
@@ -675,12 +672,14 @@ def _normalize_and_verify_ledger(
     ] or [{"label": _clean(k, 40), "value": _clean(v, 100), "source": "user"} for k, v in list((blueprint or {}).items())[:4]]
 
     allowed = {s["url"]: s for s in web_sources}
+    raw_sources = raw.get("sources")
     kept = []
-    for s in (raw.get("sources") if isinstance(raw.get("sources"), list) else []):
+    for s in (raw_sources if isinstance(raw_sources, list) else []):
         u = str(s.get("url") or "").strip() if isinstance(s, dict) else ""
         if u in allowed and not any(x["url"] == u for x in kept):
             kept.append({"title": allowed[u]["title"], "url": u})
-    kept = kept or [{"title": s["title"], "url": s["url"]} for s in web_sources[:5]]
+    if not isinstance(raw_sources, list):
+        kept = [{"title": s["title"], "url": s["url"]} for s in web_sources[:5]]
 
     raw_steps_p = _get("causal_steps", plang)
     raw_steps_s = _get("causal_steps", slang)
@@ -763,7 +762,7 @@ def _normalize_editorial(raw: Dict[str, Any], ledger: Dict[str, Any], question: 
 
         out[f"report6_{lang}"] = {
             "sec1_summary": _sec("sec1_summary", "核心裁决与假设边界" if zh else "Executive Summary & Assumptions", verdict,
-                                 {"assumptions": {"event": _clean(question, 90), "target": ", ".join(b["label"] for b in bars[:3]),
+                                 {"assumptions": {"event": _clean(question, 500), "target": ", ".join(b["label"] for b in bars[:3]),
                                                   "metric": ledger[f"metric_label_{lang}"], "horizon": due, "items": ledger["assumptions"]}}),
             "sec2_metrics": _sec("sec2_metrics", "关键指标与核算拆解" if zh else "Core Metrics & Breakdown",
                                  f"{ledger[f'metric_label_{lang}']}：{stat}" if zh else f"{ledger[f'metric_label_{lang}']}: {stat}",
@@ -909,11 +908,14 @@ def _normalize_roundtable(raw: Dict[str, Any], ledger: Dict[str, Any], max_round
 
 def _derive_due_date(question: str, blueprint: Optional[Dict[str, Any]]) -> str:
     raw = str((blueprint or {}).get("time_horizon") or (blueprint or {}).get("horizon") or question or "")
-    m = re.search(r"(\d+)\s*(年|years?|y\b|个月|months?|m\b|周|weeks?|w\b|天|days?|d\b)", raw, re.I)
+    m = re.search(r"(\d+)\s*(年|years?|y\b|个月|months?|m\b|周|weeks?|w\b|天|days?|d\b|小时|hours?|hrs?|h\b)", raw, re.I)
     days = 90
     if m:
         n, u = int(m.group(1)), m.group(2).lower()
-        days = max(7, min(3650, n * (365 if u.startswith(("年", "y")) else 30 if u.startswith(("个", "m")) else 7 if u.startswith(("周", "w")) else 1)))
+        if u.startswith(("小", "h")):
+            days = max(1, int(math.ceil(n / 24.0)))
+        else:
+            days = max(1, min(3650, n * (365 if u.startswith(("年", "y")) else 30 if u.startswith(("个", "m")) else 7 if u.startswith(("周", "w")) else 1)))
     return (datetime.now(timezone.utc) + timedelta(days=days)).strftime("%Y-%m-%d")
 
 
@@ -1110,7 +1112,8 @@ def truth_ledger_to_v2_verdict(engine_result: Dict[str, Any], *, project_id: str
             {"t": r6["sec6_resolution"]["title"], "s": due, "c": art["hook"]},
         ]
         packs[lang] = {
-            "content_version": 4, "title": ledger[f"title_{lang}"], "stat": stat, "tone": ledger["tone"],
+            "content_version": 4, "title": ledger[f"title_{lang}"], "question": _clean(question, 600),
+            "stat": stat, "tone": ledger["tone"],
             "insight": insight, "bars": bars, "compare": compare,
             "cohorts": cohorts, "insts": cohorts[:3], "sent": roundtable["sent"],
             "debates": roundtable[f"debates_{lang}"], "quotes": roundtable[f"quotes_{lang}"],
@@ -1138,7 +1141,8 @@ def truth_ledger_to_v2_verdict(engine_result: Dict[str, Any], *, project_id: str
     return {
         "id": pid, "version": 2, "content_version": 4, "isReal": True, "scope": scope,
         "cat": legacy_cat, "cats": cats,
-        "title": primary["title"], "stat": primary["stat"], "tone": primary["tone"], "neg": primary["tone"] == "neg",
+        "title": primary["title"], "question": _clean(question, 600),
+        "stat": primary["stat"], "tone": primary["tone"], "neg": primary["tone"] == "neg",
         "insight": primary["insight"], "sub": primary["insight"],
         "bars": primary["bars"], "compare": primary["compare"],
         "cohorts": primary["cohorts"], "insts": primary["insts"], "inst": inst_compat,

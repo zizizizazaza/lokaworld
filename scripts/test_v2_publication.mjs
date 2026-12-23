@@ -69,6 +69,10 @@ test('observation periods are never silently rounded to weeks or years', () => {
   assert.equal(slotsToHorizon('90 days'), '90d');
   assert.equal(slotsToHorizon('12 months'), '12m');
   assert.equal(slotsToHorizon('5 years'), '5y');
+  assert.equal(slotsToHorizon('2 小时'), '2h');
+  assert.equal(slotsToHorizon('周五17:00至19:00'), '2h');
+  assert.equal(slotsToHorizon('半年'), '6m');
+  assert.equal(slotsToHorizon('当天'), '1d');
   assert.equal(slotsToHorizon('not specified'), null);
 });
 

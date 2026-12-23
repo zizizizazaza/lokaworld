@@ -2021,10 +2021,15 @@ html:has(.run-compare[open]) {
 
 .loka-v2-root .r-head {
   display: flex;
-  align-items: baseline;
+  align-items: flex-start;
   justify-content: space-between;
   gap: 16px;
   margin-bottom: 14px;
+}
+
+.loka-v2-root .r-head-main {
+  min-width: 0;
+  flex: 1 1 auto;
 }
 
 .loka-v2-root .r-head-actions {
@@ -2032,6 +2037,7 @@ html:has(.run-compare[open]) {
   align-items: center;
   gap: 10px;
   flex-shrink: 0;
+  padding-top: 2px;
 }
 
 .loka-v2-root .r-title {
@@ -2041,6 +2047,23 @@ html:has(.run-compare[open]) {
   font-weight: 700;
   letter-spacing: -0.025em;
   line-height: 1.3;
+}
+
+.loka-v2-root .r-question {
+  margin: 8px 0 0;
+  padding: 8px 12px;
+  background: var(--bg-soft, #f7f7f5);
+  border-left: 2.5px solid var(--line-strong, #d4d4ce);
+  border-radius: 6px;
+  font-size: 13.5px;
+  line-height: 1.6;
+  color: var(--ink-2, #4b5563);
+  word-break: break-word;
+}
+
+.loka-v2-root .r-q-lbl {
+  font-weight: 600;
+  color: var(--ink, #111827);
 }
 
 .loka-v2-root .r-tabs {

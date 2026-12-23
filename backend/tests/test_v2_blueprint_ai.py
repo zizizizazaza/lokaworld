@@ -365,3 +365,33 @@ def test_workflow_blueprint_endpoints_enforce_auth_invite_and_work(wf_client, mo
     assert sum(a["share"] for a in bp_data["audiences"]) == 100
     assert len(bp_data["factors"]) >= 3
     assert len(bp_data["rulePresets"]) == 2
+
+
+def test_horizon_utils_supports_hours_and_parse_nl_preserves_long_constraints():
+    from app.services import v2_blueprint_ai as bp
+    from app.services.horizon_utils import normalize_horizon, parse_horizon
+    assert normalize_horizon("2h", strict=True) == "2h"
+    assert normalize_horizon("2 hours", strict=True) == "2h"
+    assert normalize_horizon("0h", strict=True) is None
+    assert normalize_horizon("1000h", strict=True) is None
+    meta = parse_horizon("2h")
+    assert meta["code"] == "2h" and meta["unit"] == "h" and meta["chart_unit"] == "Hour"
+
+    long_prompt = (
+        "邻居找我做72个餐包，周五晚上7点整来取。我只有一台烤箱，傍晚5点第一盘能进炉，"
+        "一盘最多18个，烤22分钟，换盘要5分钟，晾25分钟。2小时内能全接吗？"
+    )
+    stub = lambda _s, _u: json.dumps({
+        "scope": "personal",
+        "slots": {
+            "event": "单烤箱17:00开烤72个餐包，每盘18个、烤22分钟、换盘5分钟、出炉晾25分钟，19:00取货",
+            "target": "72个餐包排产方案",
+            "metric": "最大可交付量与最早开烤时间",
+            "horizon": "2 小时",
+        },
+        "summary": "评估单烤箱两小时内能否完成72个餐包并算出最早开烤时间。",
+    }, ensure_ascii=False)
+    parsed = bp.parse_natural_question(long_prompt, lang="zh", llm_fn=stub)
+    assert "每盘18个" in parsed["slots"]["event"] and "晾25分钟" in parsed["slots"]["event"]
+    assert parsed["slots"]["horizon"] == "2 小时"
+

@@ -15,14 +15,15 @@ import math
 import re
 from typing import Any, Dict, Optional
 
-_COMPACT_RE = re.compile(r"^\s*(\d+)\s*([dwmy])\s*$", re.I)
+_COMPACT_RE = re.compile(r"^\s*(\d+)\s*([hdwmy])\s*$", re.I)
 _VERBOSE_RE = re.compile(
-    r"^\s*(\d+)\s*(days?|d|weeks?|wks?|w|months?|mos?|m|years?|yrs?|y)\s*$",
+    r"^\s*(\d+)\s*(hours?|hrs?|h|days?|d|weeks?|wks?|w|months?|mos?|m|years?|yrs?|y)\s*$",
     re.I,
 )
 
-# Safety bounds: 1 day to 50 years
+# Safety bounds: 1 hour to 50 years
 _MAX_BY_UNIT = {
+    "h": 720,    # up to 30 days in hours
     "d": 3650,   # ~10 years in days
     "w": 2600,   # 50 years in weeks
     "m": 600,    # 50 years in months
@@ -130,7 +131,10 @@ def parse_horizon(raw: Any, *, default: str = "4w") -> Dict[str, Any]:
     val = int(m.group(1))
     unit = m.group(2).lower()
 
-    if unit == "d":
+    if unit == "h":
+        years = val / 8760.0
+        weeks = val / 168.0
+    elif unit == "d":
         years = val / 365.0
         weeks = val / 7.0
     elif unit == "w":
@@ -146,7 +150,9 @@ def parse_horizon(raw: Any, *, default: str = "4w") -> Dict[str, Any]:
     is_multi_year = years > 1.05
 
     # Chart x-axis unit & total span
-    if unit == "d":
+    if unit == "h":
+        chart_unit, chart_span = ("Hour", val)
+    elif unit == "d":
         chart_unit, chart_span = ("Day", val)
     elif unit == "w":
         if val <= 2:
@@ -181,6 +187,7 @@ def parse_horizon(raw: Any, *, default: str = "4w") -> Dict[str, Any]:
         label = _PRESET_LABELS[code]
     else:
         unit_word = {
+            "h": "hour" if val == 1 else "hours",
             "d": "day" if val == 1 else "days",
             "w": "week" if val == 1 else "weeks",
             "m": "month" if val == 1 else "months",
