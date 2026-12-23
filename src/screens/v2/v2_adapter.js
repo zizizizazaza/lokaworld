@@ -606,10 +606,13 @@ export async function executeV2Simulation(
     scope = 'world',
     timeHorizon = '12w',
     tier = 'std',
+    agentCount = null,
+    maxRounds = null,
     models = ['IO', 'CGE'],
     topicAnalysis = null,
     axes = null,
     customCohorts = null,
+    blueprint = null,
     docText = '',
     publishPublic = true,
     category = 'world',
@@ -623,6 +626,8 @@ export async function executeV2Simulation(
 ) {
   const { onProgress, onRunStarted, signal } = callbacks;
   const tCfg = TIERS[tier] || TIERS.std;
+  const resolvedAgents = Math.max(20, Math.min(500, Number(agentCount) || tCfg.agents));
+  const resolvedRounds = Math.max(2, Math.min(12, Number(maxRounds) || tCfg.rounds));
   const economicModels = (Array.isArray(models) ? models : [])
     .map(m => String(m).toLowerCase())
     .filter(Boolean);
@@ -634,14 +639,17 @@ export async function executeV2Simulation(
   if (Array.isArray(customCohorts) && customCohorts.length) {
     mergedTopicAnalysis = { ...(mergedTopicAnalysis || {}), custom_cohorts: customCohorts };
   }
+  if (blueprint && typeof blueprint === 'object') {
+    mergedTopicAnalysis = { ...(mergedTopicAnalysis || {}), blueprint };
+  }
 
   onProgress && onProgress(4, 'Compiling V2 simulation workflow…', null);
 
   const dag = await planV2Workflow({
     question,
     scope,
-    agentCount: tCfg.agents,
-    maxRounds: tCfg.rounds,
+    agentCount: resolvedAgents,
+    maxRounds: resolvedRounds,
     timeHorizon,
     economicModels,
     slots,

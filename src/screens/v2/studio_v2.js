@@ -27,6 +27,17 @@ import {
   EN_SEEDS,
   localizeCase,
 } from './v2_data.js';
+import {
+  NL_EXAMPLES,
+  NL_PARSE_RULES,
+  BP_SCOPE_COPY,
+} from './v2_blueprint_data.js';
+import {
+  buildBlueprint,
+  getAudCounts,
+  renderBlueprintSectionsHtml,
+  formatBlueprintContextBlock,
+} from './v2_blueprint.js';
 import { createV2Arena } from './v2_arena.js';
 import {
   slotsToQuestion,
@@ -143,6 +154,24 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
         </div>
 
         <div class="composer" data-ref="composer">
+          <div class="composer-head">
+            <div class="input-mode-switch" role="tablist" aria-label="Input Mode">
+              <button type="button" class="im-btn active" data-ref="modeBtn-slots" data-input-mode="slots">精准填空</button>
+              <button type="button" class="im-btn" data-ref="modeBtn-nl" data-input-mode="nl">说一句</button>
+            </div>
+            <span class="composer-head-hint" data-ref="composerHeadHint">下一步自动配好模拟人群、数字前提与考题</span>
+          </div>
+
+          <div class="nl-box hidden" data-ref="nlBox">
+            <textarea class="nl-textarea" data-ref="nlInput" rows="2" placeholder="直接说一句你关心的话题（哪怕很宽泛），比如：我拿 3 万兼职做 AI 副业能赚到钱吗？"></textarea>
+            <div class="nl-chips" data-ref="nlChips"></div>
+            <div class="nl-bar">
+              <span class="nl-hint" data-ref="nlHint">自动拆解进精准填空，下一步生成可修改的推演实验单</span>
+              <button type="button" class="btn-primary" data-ref="btnNlParse" data-action="parse-nl">智能拆解填入 →</button>
+            </div>
+          </div>
+
+          <div data-ref="slotsWrap">
           <div class="madlibs">
             <div class="madlibs-line" data-ref="mlLine1">
               <span class="ml-txt" data-ref="mlIf">如果</span>
@@ -217,7 +246,10 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
 
           <div class="composer-foot">
             <div data-ref="seedArea"></div>
-            <button type="button" class="btn-primary" data-ref="btnEnterSandbox" data-action="enter-sandbox">推演 →</button>
+            <div class="composer-foot-right">
+              <button type="button" class="btn-primary" data-ref="btnEnterSandbox" data-action="enter-sandbox">生成推演方案 →</button>
+            </div>
+          </div>
           </div>
         </div>
 
@@ -244,14 +276,18 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
       </section>
     </main>
 
-    <!-- ============ SCREEN 2: SANDBOX CONFIRMATION ============ -->
+    <!-- ============ SCREEN 2: SCOPE-SPECIFIC AI-DRAFTED SIMULATION BLUEPRINT ============ -->
     <main class="v2-screen hidden" data-ref="screen2">
       <div class="sandbox">
-        <div>
+        <div data-ref="bpMain">
           <div class="s2-head">
+            <div class="bp-eyebrow-row">
+              <span class="bp-scope-pill personal" data-ref="bpScopePill">个人决策</span>
+              <span class="bp-eyebrow-note" data-ref="bpEyebrowNote">按以下 4 项生成推演，点击即可修改</span>
+            </div>
             <div class="s2-title-row">
               <h2 class="s2-title" data-ref="s2Title"></h2>
-              <button type="button" class="btn-text nowrap" data-ref="btnEditPrompt" data-action="go-home">修改命题</button>
+              <button type="button" class="btn-text nowrap" data-ref="btnEditPrompt" data-action="go-home">← 修改问题</button>
             </div>
             <p class="s2-seed hidden" data-ref="s2Seed"></p>
           </div>
@@ -263,24 +299,18 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
             <span data-ref="s2AnalyzingText">AI 正在拆解命题的核心机构与受影响群体…</span>
           </div>
 
-          <div class="section-kicker" data-ref="kickerInst">核心机构与路径</div>
-          <div class="role-grid" data-ref="instGrid"></div>
-
-          <div class="section-kicker" data-ref="kickerCohort">受影响群体</div>
-          <div class="role-grid" data-ref="cohortGrid"></div>
-
-          <div class="role-detail hidden" data-ref="roleDetail"></div>
-
-          <div class="add-row">
-            <input data-ref="newCohortInput" type="text" placeholder="追加自定义观察群体，例如：商超配送站长" />
-            <button type="button" class="btn-text" data-ref="btnAddCohort" data-action="add-cohort">+ 追加</button>
-          </div>
+          <div data-ref="bpBlocks"></div>
         </div>
 
         <aside class="controls">
+          <div class="bp-side-summary">
+            <div class="bp-side-sum-title" data-ref="bpSideSumTitle">实验单已就绪</div>
+            <div class="bp-side-sum-meta num" data-ref="bpSideSumMeta">100 人 · 6 轮 · 4 项参数</div>
+          </div>
+
           <div>
             <div class="ctrl-label">
-              <span data-ref="lblTier">推演精度</span>
+              <span data-ref="lblTier">快捷规模</span>
               <span class="beta-badge" data-ref="betaBadge">内测邀请免费</span>
             </div>
             <div class="seg" data-ref="segTier">
@@ -288,7 +318,23 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
               <button type="button" class="active" data-tier="std">标准</button>
               <button type="button" data-tier="deep">深度</button>
             </div>
-            <div class="ctrl-hint num" data-ref="tierHint">100 位智能体 · 6 轮博弈</div>
+
+            <div class="ctrl-slider-block">
+              <div class="ctrl-slider-head">
+                <span data-ref="lblAgentsCount">Agent 数量</span>
+                <span class="ctrl-slider-val num" data-ref="valAgents">100 人</span>
+              </div>
+              <input type="range" class="ctrl-range" data-ref="rangeAgents" min="20" max="500" step="10" value="100" />
+            </div>
+
+            <div class="ctrl-slider-block">
+              <div class="ctrl-slider-head">
+                <span data-ref="lblRoundsCount">推演轮次</span>
+                <span class="ctrl-slider-val num" data-ref="valRounds">6 轮</span>
+              </div>
+              <input type="range" class="ctrl-range" data-ref="rangeRounds" min="2" max="12" step="1" value="6" />
+            </div>
+            <div class="ctrl-hint num" data-ref="tierHint" style="margin-top:8px;">100 位智能体 · 6 轮博弈</div>
           </div>
 
           <div>
@@ -656,6 +702,12 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     geoLangChecked: Boolean(getSavedManualLang()),
     screen: 1,
     scope: 'personal',
+    inputMode: 'slots',
+    rawNlPrompt: '',
+    nlRuleKey: '',
+    blueprint: null,
+    agents: 100,
+    rounds: 6,
     topicBatchIdx: 0,
     slots: { ...CASES[1].slots },
     extraPlans: [],
@@ -1082,6 +1134,9 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     if (scope === 'org') scope = 'world';
     if (!['personal', 'world'].includes(scope)) return;
     state.scope = scope;
+    state.nlRuleKey = '';
+    state.rawNlPrompt = '';
+    state.blueprint = null;
     state.topicBatchIdx = 0;
     state.extraPlans = [];
     root.querySelectorAll('[data-ref="scopeTabs"] .scope-btn').forEach(b => {
@@ -1101,6 +1156,110 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     renderOrgCtx();
     syncSlots(true);
     renderTopicRecs();
+    renderNlChips();
+  }
+
+  /* ---- v22 Dual-Track Input (Structured Slots + Natural Language Smart Parse) ---- */
+  function setInputMode(mode) {
+    state.inputMode = mode === 'nl' ? 'nl' : 'slots';
+    const isNl = state.inputMode === 'nl';
+    q('modeBtn-slots')?.classList.toggle('active', !isNl);
+    q('modeBtn-nl')?.classList.toggle('active', isNl);
+    q('nlBox')?.classList.toggle('hidden', !isNl);
+    q('slotsWrap')?.classList.toggle('hidden', isNl);
+    if (isNl) {
+      renderNlChips();
+      const ta = q('nlInput');
+      if (ta) setTimeout(() => ta.focus(), 40);
+    }
+  }
+
+  function renderNlChips() {
+    const box = q('nlChips');
+    if (!box) return;
+    const list = (NL_EXAMPLES[state.scope] || NL_EXAMPLES.personal)[state.uiLang] || [];
+    box.innerHTML = list.map((txt, idx) => (
+      `<button type="button" class="nl-chip" data-nl-example="${idx}">${esc(txt)}</button>`
+    )).join('');
+  }
+
+  function pickNlExample(idx) {
+    const list = (NL_EXAMPLES[state.scope] || NL_EXAMPLES.personal)[state.uiLang] || [];
+    const txt = list[idx] || '';
+    const ta = q('nlInput');
+    if (ta) ta.value = txt;
+  }
+
+  function parseNaturalInput(forcedText) {
+    const ta = q('nlInput');
+    const raw = String(forcedText != null ? forcedText : (ta ? ta.value : '')).trim();
+    const isEn = state.uiLang === 'en';
+    if (!raw) {
+      toast(isEn ? 'Type a topic or click an example chip first' : '先输入一句关心的话题，或点下方示例');
+      if (ta) ta.focus();
+      return;
+    }
+    state.rawNlPrompt = raw;
+    const hit = NL_PARSE_RULES.find(r => r.re.test(raw));
+    if (hit) {
+      state.nlRuleKey = hit.key;
+      const targetScope = hit.scope === 'org' ? 'world' : hit.scope;
+      if (state.scope !== targetScope) {
+        state.scope = targetScope;
+        root.querySelectorAll('[data-ref="scopeTabs"] .scope-btn').forEach(b => b.classList.toggle('active', b.dataset.scope === targetScope));
+        applyMadlibsLayout(targetScope);
+        renderOrgCtx();
+        renderTopicRecs();
+      }
+      const rawCase = CASES.find(c => c.id === hit.caseId) || state.active;
+      if (rawCase) state.active = rawCase;
+      const payload = { ...(isEn ? hit.en : hit.zh) };
+      if (payload.pathB) {
+        payload.target = `${payload.target} vs ${payload.pathB}`;
+        delete payload.pathB;
+      }
+      state.slots = { ...state.slots, ...payload };
+    } else {
+      state.nlRuleKey = '';
+      const horMatch = raw.match(/(\d+\s*(?:天|周|个月|月|年|days?|weeks?|months?|years?))/i);
+      const parts = raw.split(/还是|vs|VS|or|或者/);
+      const ev = raw.replace(/[？?。!！]+$/, '').slice(0, 32);
+      const tgt = parts.length > 1
+        ? `${parts[0].trim().slice(-12)} vs ${parts[1].replace(/[？?。!！]+$/, '').trim().slice(0, 14)}`
+        : (isEn ? 'two key competing options' : '核心方案 A vs B');
+      state.slots = {
+        ...state.slots,
+        event: ev,
+        target: tgt,
+        metric: isEn ? 'net outcome & win odds' : '净收益与胜率对比',
+        horizon: horMatch ? horMatch[1] : (isEn ? '12 months' : '12 个月'),
+      };
+    }
+    state.blueprint = null;
+    setInputMode('slots');
+    syncSlots(true);
+    toast(isEn
+      ? 'Parsed into slots — click "Build Simulation Plan →" to review audience & numbers'
+      : '已智能拆解填入，点「生成推演方案 →」查看人群与前提');
+  }
+
+  function syncDualInputI18n() {
+    const isEn = state.uiLang === 'en';
+    const setT = (ref, v) => { const el = q(ref); if (el) el.textContent = v; };
+    const setPh = (ref, v) => { const el = q(ref); if (el) el.placeholder = v; };
+    setT('modeBtn-slots', isEn ? 'Structured' : '精准填空');
+    setT('modeBtn-nl', isEn ? 'Say it' : '说一句');
+    setT('composerHeadHint', isEn
+      ? 'Next step auto-drafts audience, numbers & questions'
+      : '下一步自动配好模拟人群、数字前提与考题');
+    setPh('nlInput', isEn
+      ? 'Type any question in plain English (broad is fine), e.g. Can I make money on a $5K AI side hustle?'
+      : '直接说一句你关心的话题（哪怕很宽泛），比如：我拿 3 万兼职做 AI 副业能赚到钱吗？');
+    setT('nlHint', isEn
+      ? 'Auto-splits your question into structured slots to draft a full test plan'
+      : '自动拆解进精准填空，下一步生成可修改的推演实验单');
+    setT('btnNlParse', isEn ? 'Smart-fill slots →' : '智能拆解填入 →');
+    renderNlChips();
   }
 
   function renderTopicRecs() {
@@ -1126,12 +1285,16 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     const item = pool[state.topicBatchIdx % pool.length][i];
     if (!item) return;
     const raw = CASES.find(c => c.id === item.caseId) || CASES[0];
+    state.nlRuleKey = '';
+    state.rawNlPrompt = '';
+    state.blueprint = null;
     state.active = raw;
     state.slots = { ...item.slots };
     state.extraPlans = [];
     state.seed = item.seed || '';
     state.seedBadge = '';
     state.remixedFrom = null;
+    setInputMode('slots');
     renderExtraPlans();
     syncSlots(true);
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -1554,6 +1717,9 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
   async function openCase(id) {
     const raw = findCaseById(id);
     if (!raw) return;
+    state.nlRuleKey = '';
+    state.rawNlPrompt = '';
+    state.blueprint = null;
     if (raw._isReal && raw.projectId) {
       await openRealProject(raw.projectId, raw.shareToken || null);
       return;
@@ -1655,6 +1821,9 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
       : (raw.cats && raw.cats.includes('personal') ? 'personal' : 'world');
 
     state.scope = targetScope;
+    state.nlRuleKey = '';
+    state.rawNlPrompt = '';
+    state.blueprint = null;
     state.extraPlans = Array.isArray(c.slots?.extraPlans) ? [...c.slots.extraPlans] : [];
     root.querySelectorAll('[data-ref="scopeTabs"] .scope-btn').forEach(b => {
       b.classList.toggle('active', b.dataset.scope === targetScope);
@@ -1728,6 +1897,7 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     state.analyzedInsts = null;
     state.analyzedCohorts = null;
     state.topicAnalysis = null;
+    state.blueprint = null;
     state.comparison = comparisonSetup(state.slots, state.scope);
     // The additional assumptions appear in public reports. Keep this control
     // visible during comparisons and restore the prior preference elsewhere.
@@ -1753,6 +1923,9 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
           state.analyzedInsts = res.inst && res.inst.length ? res.inst : null;
           state.analyzedCohorts = res.cohorts && res.cohorts.length ? res.cohorts : null;
           state.topicAnalysis = res.rawAnalysis || null;
+          if (!state.blueprint || !state.blueprint.dirty) {
+            buildBlueprint(state, { forceRebuild: false, hydrateFromAnalysis: true });
+          }
         }
       } catch (err) {
         console.warn('[v2] analyzeV2Scenario skipped:', err);
@@ -1860,6 +2033,91 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     return plans;
   }
 
+  function syncScaleControlsUI() {
+    const isEn = state.uiLang === 'en';
+    const ag = Math.max(20, Math.min(500, Number(state.agents) || 100));
+    const rd = Math.max(2, Math.min(12, Number(state.rounds) || 6));
+    state.agents = ag;
+    state.rounds = rd;
+
+    const rAg = q('rangeAgents');
+    const rRd = q('rangeRounds');
+    if (rAg && Number(rAg.value) !== ag) rAg.value = ag;
+    if (rRd && Number(rRd.value) !== rd) rRd.value = rd;
+
+    const vAg = q('valAgents');
+    const vRd = q('valRounds');
+    if (vAg) vAg.textContent = isEn ? `${ag}` : `${ag} 人`;
+    if (vRd) vRd.textContent = isEn ? `${rd} rds` : `${rd} 轮`;
+
+    const lAg = q('lblAgentsCount');
+    const lRd = q('lblRoundsCount');
+    if (lAg) lAg.textContent = isEn ? 'Agents' : 'Agent 数量';
+    if (lRd) lRd.textContent = isEn ? 'Rounds' : '推演轮次';
+
+    const matchedTier = Object.keys(TIERS).find(k => TIERS[k].agents === ag && TIERS[k].rounds === rd) || '';
+    root.querySelectorAll('[data-ref="segTier"] button').forEach(b => {
+      b.classList.toggle('active', (!state.resuming || !!state.resumedTier) && b.dataset.tier === matchedTier);
+    });
+
+    const th = q('tierHint');
+    if (th) {
+      th.textContent = state.resuming && !state.resumedTier
+        ? ''
+        : (isEn
+            ? `${ag} agents · ${rd} rounds${matchedTier ? '' : ' (custom)'}`
+            : `${ag} 位智能体 · ${rd} 轮博弈${matchedTier ? '' : '（自定义）'}`);
+    }
+  }
+
+  function updateSideSummary() {
+    const bp = buildBlueprint(state, { forceRebuild: false });
+    const isEn = state.uiLang === 'en';
+    const ag = Number(state.agents) || 100;
+    const rd = Number(state.rounds) || 6;
+    const st = q('bpSideSumTitle');
+    const sm = q('bpSideSumMeta');
+    if (st) st.textContent = isEn ? 'Plan ready to run' : '实验单已就绪';
+    if (!sm || !bp) return;
+    if (bp.scope === 'org') {
+      sm.textContent = isEn
+        ? `${ag} agents · ${rd} rds · ${bp.plans.length} plans · ${bp.questions.length} polls`
+        : `${ag} 人 · ${rd} 轮 · ${bp.plans.length} 套方案 · ${bp.questions.length} 道实测题`;
+    } else if (bp.scope === 'world') {
+      const onCount = (bp.levers || []).filter(l => l.on).length;
+      sm.textContent = isEn
+        ? `${ag} agents · ${rd} rds · ${bp.assumptions.length} params · ${onCount} active levers`
+        : `${ag} 人 · ${rd} 轮 · ${bp.assumptions.length} 项参数 · 已启 ${onCount} 个开关`;
+    } else {
+      const fOn = (bp.factors || []).filter(f => f.on).length;
+      sm.textContent = isEn
+        ? `${ag} agents · ${rd} rds · ${bp.assumptions.length} nums · ${fOn} factors`
+        : `${ag} 人 · ${rd} 轮 · ${bp.assumptions.length} 项参数 · 已选 ${fOn} 个因素`;
+    }
+  }
+
+  function renderBlueprintUI() {
+    const bp = buildBlueprint(state, { forceRebuild: false, hydrateFromAnalysis: Boolean(state.analyzedCohorts || state.analyzedInsts) });
+    const isEn = state.uiLang === 'en';
+    const sc = BP_SCOPE_COPY[isEn ? 'en' : 'zh'] || BP_SCOPE_COPY.zh;
+    const scope = bp.scope || 'personal';
+
+    const pill = q('bpScopePill');
+    if (pill) {
+      pill.className = `bp-scope-pill ${scope}`;
+      pill.textContent = sc.pill[scope] || sc.pill.personal;
+    }
+    const note = q('bpEyebrowNote');
+    if (note) note.textContent = sc.note[scope] || sc.note.personal;
+
+    const blocks = q('bpBlocks');
+    if (blocks) {
+      blocks.innerHTML = renderBlueprintSectionsHtml(bp, state, esc);
+    }
+    syncScaleControlsUI();
+    updateSideSummary();
+  }
+
   function renderSandbox() {
     renderComparisonEditor();
     const titleEl = q('s2Title');
@@ -1869,18 +2127,14 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
         : slotsToQuestion(state.slots, state.uiLang, state.scope, state.extraPlans);
     }
 
-    const [k1, k2] = scCopy().kickers[state.scope] || scCopy().kickers.world;
-    const el1 = q('kickerInst');
-    const el2 = q('kickerCohort');
-    if (el1) el1.textContent = k1;
-    if (el2) el2.textContent = k2;
-
     const sEl = q('s2Seed');
     if (sEl) {
       const orgCtxSummary = (state.scope === 'org' && state.orgContexts && state.orgContexts.length)
         ? state.orgContexts.map(x => x.label).join(' · ')
         : '';
-      if (orgCtxSummary) {
+      if (state.resuming) {
+        sEl.classList.add('hidden');
+      } else if (orgCtxSummary) {
         sEl.textContent = `${state.uiLang === 'en' ? 'Project context: ' : '项目背景：'}${orgCtxSummary}`;
         sEl.classList.remove('hidden');
       } else if (state.seed) {
@@ -1898,66 +2152,21 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
       if (txt) txt.textContent = tr('analyzingTopic');
     }
 
-    const { insts, cohorts } = currentSandboxRoles();
-    el1?.classList.toggle('hidden', !insts.length);
-    el2?.classList.toggle('hidden', !cohorts.length);
-    if (state.resuming) sEl?.classList.add('hidden');
-    if (!state.analyzingTopic && !state.resuming && !insts.length && !cohorts.length) {
-      el1.textContent = state.uiLang === 'en' ? 'No preview available. Participants will be assigned during the run.' : '暂无角色预览，启动推演后将按命题分配角色。';
-      el1.classList.remove('hidden');
-    }
-
-    const instGrid = q('instGrid');
-    if (instGrid) {
-      instGrid.innerHTML = insts.map((x, i) => `
-        <button type="button" class="role-card ${state.selectedRole === `i-${i}` ? 'selected' : ''}" data-role="i-${i}">
-          <div class="role-top"><span class="role-name">${esc(x.name)}</span><span class="role-weight num">${esc(x.w)}</span></div>
-          <div class="role-desc">${esc(x.d)}</div>
-        </button>
-      `).join('');
-    }
-
-    const cohortGrid = q('cohortGrid');
-    if (cohortGrid) {
-      cohortGrid.innerHTML = cohorts.map((x, i) => `
-        <button type="button" class="role-card ${state.selectedRole === `c-${i}` ? 'selected' : ''}" data-role="c-${i}">
-          <div class="role-top"><span class="role-name">${esc(x.name)}</span><span class="role-weight num">${esc(x.w)}</span></div>
-          <div class="role-desc">${esc(x.d)}</div>
-        </button>
-      `).join('');
-    }
-
-    const detail = q('roleDetail');
-    if (detail) {
-      if (!state.selectedRole) {
-        detail.classList.add('hidden');
-      } else {
-        const [t, idxStr] = state.selectedRole.split('-');
-        const idx = parseInt(idxStr, 10);
-        const obj = t === 'i' ? insts[idx] : cohorts[idx];
-        if (obj && Array.isArray(obj.p) && obj.p.length) {
-          detail.innerHTML = obj.p.map(([k, v]) => `<div><span>${esc(k)}</span><strong>${esc(v)}</strong></div>`).join('');
-          detail.classList.remove('hidden');
-        } else {
-          detail.classList.add('hidden');
-        }
-      }
-    }
-
-    const th = q('tierHint');
-    if (th) th.textContent = state.resuming && !state.resumedTier ? '' : tr('tierHints')[state.tier];
-    root.querySelectorAll('[data-tier]').forEach(b => {
-      b.classList.toggle('active', (!state.resuming || !!state.resumedTier) && b.dataset.tier === state.tier);
-    });
+    renderBlueprintUI();
     updateCostLine();
     syncSimRunUi();
   }
 
   function updateCostLine() {
-    const t = TIERS[state.tier] || TIERS.std;
+    const ag = Number(state.agents) || 100;
+    const rd = Number(state.rounds) || 6;
+    const etaSec = Math.max(25, Math.round(ag * 0.28 + rd * 5.5));
+    const etaText = state.uiLang === 'en'
+      ? (etaSec < 60 ? `~${etaSec}s` : `~${Math.round(etaSec / 60 * 10) / 10} min`)
+      : (etaSec < 60 ? `约 ${etaSec} 秒` : `约 ${(etaSec / 60).toFixed(1).replace(/\.0$/, '')} 分钟`);
     const cl = q('costLine');
     if (cl) {
-      cl.textContent = tr('estCost')(state.uiLang === 'en' ? t.eta : t.etaZh);
+      cl.textContent = tr('estCost')(etaText);
     }
     const en = q('etaNote');
     if (en) en.textContent = tr('etaNote');
@@ -1970,12 +2179,14 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     const txtEl = q('progText');
     const btn = q('btnRun');
     if (prog) prog.classList.toggle('hidden', !state.isSimRunning);
-    q('chkPublish').disabled = state.isSimRunning;
+    if (q('chkPublish')) q('chkPublish').disabled = state.isSimRunning;
+    if (q('rangeAgents')) q('rangeAgents').disabled = state.isSimRunning;
+    if (q('rangeRounds')) q('rangeRounds').disabled = state.isSimRunning;
     if (btn) {
       btn.disabled = state.isSimRunning || state.analyzingTopic;
       btn.textContent = tr('runBtn');
     }
-    root.querySelectorAll('[data-tier], [data-action="add-cohort"]').forEach(b => {
+    root.querySelectorAll('[data-tier], [data-bp-action]').forEach(b => {
       b.disabled = state.isSimRunning;
     });
     if (pct != null && fill) fill.style.width = `${Math.max(0, Math.min(100, pct))}%`;
@@ -2005,9 +2216,16 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     const models = [...root.querySelectorAll('[data-ref="advPanel"] input[data-model]:checked')]
       .map(el => el.dataset.model);
     const publishPublic = Boolean(q('chkPublish')?.checked);
+    const bp = buildBlueprint(state, { forceRebuild: false });
+    const bpAudiences = Array.isArray(bp?.audiences) && bp.audiences.length ? bp.audiences : [];
     const { cohorts } = currentSandboxRoles();
-    const axes = cohorts.map(c => `${c.name}: ${c.d}`);
-    const combinedDocText = buildCombinedDocText();
+    const axes = bpAudiences.length
+      ? bpAudiences.map(a => `${a.name}: ${a.desc}`)
+      : cohorts.map(c => `${c.name}: ${c.d}`);
+    const customCohortNames = bpAudiences.filter(a => a.custom).map(a => a.name).filter(Boolean);
+    const baseDocText = buildCombinedDocText();
+    const bpCtx = (bp && (bp.dirty || state.rawNlPrompt)) ? formatBlueprintContextBlock(bp, state) : '';
+    const combinedDocText = [baseDocText, bpCtx].filter(Boolean).join('\n\n');
     const cleanSlots = { ...state.slots };
     if (state.scope === 'org') {
       cleanSlots.planA = cleanSlots.target || '';
@@ -2045,10 +2263,13 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
           scope: state.scope,
           timeHorizon,
           tier: state.tier,
+          agentCount: state.agents,
+          maxRounds: state.rounds,
           models: models.length ? models : ['IO', 'CGE'],
           topicAnalysis: state.topicAnalysis,
           axes,
-          customCohorts: state.customCohorts.map(c => c.name).filter(Boolean),
+          customCohorts: customCohortNames,
+          blueprint: bp,
           docText: combinedDocText,
           publishPublic,
           category: targetCategory,
@@ -4703,6 +4924,26 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
       ];
     }
 
+    // Append custom Simulation Blueprint rows when user ran with edited blueprint
+    if (state.fromRun && state.blueprint && state.blueprint.dirty) {
+      const bp = state.blueprint;
+      const totalAg = Number(c.agents || state.agents) || 100;
+      const { counts } = getAudCounts(bp.audiences, totalAg);
+      const audLine = (bp.audiences || []).map((a, i) => `${a.name} (${counts[i]}${en ? '' : '人'})`).join(' · ');
+      const numLine = (bp.assumptions || []).map(a => `${a.label}: ${a.val}`).join(' · ');
+      const ruleLine = bp.rule ? `${bp.rule.win} ｜ ${en ? 'Fail: ' : '出局：'}${bp.rule.lose}` : '';
+      if (numLine) sec1Assumptions.push([en ? 'Blueprint Numbers' : '基础参数', numLine]);
+      if (audLine) sec1Assumptions.push([en ? 'Audience Groups' : '人群阵营', audLine]);
+      if (bp.scope === 'world') {
+        const activeLevers = (bp.levers || []).filter(l => l.on).map(l => `${l.name} (${l.val})`).join(' · ');
+        if (activeLevers) sec1Assumptions.push([en ? 'Active Switches' : '已启政策/变量', activeLevers]);
+      } else if (bp.scope === 'personal') {
+        const activeFactors = (bp.factors || []).filter(f => f.on).map(f => f.name).join(' · ');
+        if (activeFactors) sec1Assumptions.push([en ? 'Key Factors' : '考量因素', activeFactors]);
+      }
+      if (ruleLine) sec1Assumptions.push([en ? 'Judging Rule' : '判定标准', ruleLine]);
+    }
+
     // Section 02: Key Metric Shifts + IO/CGE/MC quant methodology badge
     const sec2Lead = r6?.sec2_metrics?.lead || r6?.sec2_metrics?.summary || c.insight;
     const evidence = evidenceView(r6?.sec2_metrics, state.uiLang);
@@ -4921,6 +5162,8 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     setT('btnAttachUrl', d.attach);
     setT('btnEnterSandbox', d.simulate);
     setT('plazaHeading', d.plazaHeading);
+    syncDualInputI18n();
+    syncScaleControlsUI();
     renderSeedPresets();
 
     setT('btnEditPrompt', d.editPrompt);
@@ -5013,8 +5256,21 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     q('langZh')?.classList.toggle('active', lang === 'zh');
     q('langEn')?.classList.toggle('active', lang === 'en');
     const nextCase = lc(state.active);
-    if (state.screen !== 2 && prevCase && nextCase && state.slots.event === prevCase.slots.event) {
+    if (state.nlRuleKey) {
+      const hit = NL_PARSE_RULES.find(r => r.key === state.nlRuleKey);
+      if (hit) {
+        const payload = { ...(lang === 'en' ? hit.en : hit.zh) };
+        if (payload.pathB) {
+          payload.target = `${payload.target} vs ${payload.pathB}`;
+          delete payload.pathB;
+        }
+        state.slots = { ...state.slots, ...payload };
+      }
+    } else if (state.screen !== 2 && prevCase && nextCase && state.slots.event === prevCase.slots.event) {
       state.slots = { ...nextCase.slots };
+    }
+    if (state.blueprint && !state.blueprint.dirty) {
+      state.blueprint = null;
     }
     if (prevCase && nextCase && state.seed === prevCase.seed) {
       state.seed = nextCase.seed;
@@ -5204,6 +5460,7 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
         renderTopicRecs();
         return;
       }
+      if (act === 'parse-nl') { parseNaturalInput(); return; }
       if (act === 'enter-sandbox') { enterSandbox(); return; }
       if (act === 'add-cohort') {
         const inp = q('newCohortInput');
@@ -5267,6 +5524,245 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
       if (act === 'arena-reset') { arena.reset(); return; }
       if (act === 'arena-speed') { arena.toggleSpeed(); return; }
       if (act === 'set-lang') { setUiLang(actEl.dataset.lang); return; }
+    }
+
+    // 5b. Dual-track Input mode & NL example chips
+    const modeBtn = t.closest('[data-input-mode]');
+    if (modeBtn) {
+      setInputMode(modeBtn.dataset.inputMode);
+      return;
+    }
+    const nlChip = t.closest('[data-nl-example]');
+    if (nlChip) {
+      pickNlExample(parseInt(nlChip.dataset.nlExample, 10));
+      return;
+    }
+
+    // 5c. Screen 2 Simulation Blueprint actions
+    const bpActEl = t.closest('[data-bp-action]');
+    if (bpActEl) {
+      const bpAct = bpActEl.dataset.bpAction;
+      const idx = parseInt(bpActEl.dataset.bpIdx, 10);
+      const bp = buildBlueprint(state, { forceRebuild: false });
+      const isEn = state.uiLang === 'en';
+      if (bpAct === 'adj-aud-share') {
+        e.stopPropagation();
+        const delta = parseInt(bpActEl.dataset.bpDelta, 10) || 0;
+        const cur = bp.audiences[idx];
+        if (cur) {
+          cur.share = Math.max(10, Math.min(80, (Number(cur.share) || 30) + delta));
+          bp.dirty = true;
+          renderBlueprintUI();
+        }
+        return;
+      }
+      if (bpAct === 'select-aud') {
+        if (t.closest('.bp-aud-foot')) return;
+        bp.selectedAudIdx = bp.selectedAudIdx === idx ? -1 : idx;
+        renderBlueprintUI();
+        return;
+      }
+      if (bpAct === 'remove-aud') {
+        if (bp.audiences.length <= 1) {
+          toast(isEn ? 'Keep at least 1 audience group' : '至少保留 1 类模拟人群');
+          return;
+        }
+        bp.audiences.splice(idx, 1);
+        bp.selectedAudIdx = -1;
+        bp.dirty = true;
+        renderBlueprintUI();
+        return;
+      }
+      if (bpAct === 'add-aud') {
+        const inp = q('newAudInput');
+        const v = inp ? inp.value.trim() : '';
+        if (!v) return;
+        bp.audiences.push({
+          name: v,
+          share: 20,
+          desc: isEn ? 'Added audience perspective tracked separately' : '已追加为独立受众分群参与本轮投票',
+          tags: [isEn ? 'Custom' : '自定义'],
+          custom: true,
+        });
+        bp.selectedAudIdx = bp.audiences.length - 1;
+        bp.dirty = true;
+        if (inp) inp.value = '';
+        renderBlueprintUI();
+        return;
+      }
+      if (bpAct === 'add-assump') {
+        const lEl = q('newAssumpLabel');
+        const vEl = q('newAssumpVal');
+        const label = lEl ? lEl.value.trim() : '';
+        const val = vEl ? vEl.value.trim() : '';
+        if (!label || !val) {
+          toast(isEn ? 'Enter both a name and a value' : '请同时填写前提名称和数值/区间');
+          return;
+        }
+        bp.assumptions.push({
+          label, val, origVal: val, edited: true, custom: true,
+          note: isEn ? 'Custom premise added for this run' : '自定义新增前提，将直接传入推演账本',
+        });
+        bp.dirty = true;
+        if (lEl) lEl.value = '';
+        if (vEl) vEl.value = '';
+        renderBlueprintUI();
+        return;
+      }
+      if (bpAct === 'remove-assump') {
+        if (bp.assumptions.length <= 2) return;
+        bp.assumptions.splice(idx, 1);
+        bp.dirty = true;
+        renderBlueprintUI();
+        return;
+      }
+      if (bpAct === 'reset-assumps') {
+        buildBlueprint(state, { forceRebuild: true, hydrateFromAnalysis: Boolean(state.analyzedCohorts || state.analyzedInsts) });
+        renderBlueprintUI();
+        toast(isEn ? 'Reset to AI default plan' : '已恢复为 AI 默认实验单');
+        return;
+      }
+      if (bpAct === 'toggle-factor') {
+        if (bp.factors && bp.factors[idx]) {
+          bp.factors[idx].on = !bp.factors[idx].on;
+          bp.dirty = true;
+          renderBlueprintUI();
+        }
+        return;
+      }
+      if (bpAct === 'add-factor') {
+        const inp = q('newFactorInput');
+        const v = inp ? inp.value.trim() : '';
+        if (!v) return;
+        if (!Array.isArray(bp.factors)) bp.factors = [];
+        bp.factors.push({
+          on: true,
+          name: v,
+          desc: isEn ? 'Custom factor weighted in this run' : '已加入本次推演重点权重',
+        });
+        bp.dirty = true;
+        if (inp) inp.value = '';
+        renderBlueprintUI();
+        return;
+      }
+      if (bpAct === 'remove-factor') {
+        if (!bp.factors || bp.factors.length <= 1) return;
+        bp.factors.splice(idx, 1);
+        bp.dirty = true;
+        renderBlueprintUI();
+        return;
+      }
+      if (bpAct === 'toggle-lever') {
+        if (bp.levers && bp.levers[idx]) {
+          bp.levers[idx].on = !bp.levers[idx].on;
+          bp.dirty = true;
+          renderBlueprintUI();
+        }
+        return;
+      }
+      if (bpAct === 'add-lever') {
+        const nEl = q('newLeverName');
+        const vEl = q('newLeverVal');
+        const name = nEl ? nEl.value.trim() : '';
+        const val = vEl ? vEl.value.trim() : '';
+        if (!name) {
+          toast(isEn ? 'Enter a policy or trigger name first' : '请先输入干预政策或催化变量名称');
+          return;
+        }
+        bp.levers.push({
+          on: true,
+          name,
+          val: val || (isEn ? 'Active' : '已触发'),
+          desc: isEn ? 'Custom variable toggled on for this run' : '自定义变量，将在推演中实时生效',
+        });
+        bp.dirty = true;
+        if (nEl) nEl.value = '';
+        if (vEl) vEl.value = '';
+        renderBlueprintUI();
+        return;
+      }
+      if (bpAct === 'remove-lever') {
+        if (!bp.levers || bp.levers.length <= 1) return;
+        bp.levers.splice(idx, 1);
+        bp.dirty = true;
+        renderBlueprintUI();
+        return;
+      }
+      if (bpAct === 'add-plan') {
+        if (bp.plans.length >= 4) {
+          toast(isEn ? 'Up to 4 plans supported (A–D)' : '最多同时对比 4 套方案（A–D）');
+          return;
+        }
+        const letter = String.fromCharCode(65 + bp.plans.length);
+        bp.plans.push({
+          letter,
+          name: isEn ? `Custom Plan ${letter}` : `新方案 ${letter}`,
+          tactic: isEn ? 'Describe the key difference vs A & B' : '填写与方案 A/B 的核心打法差异',
+          budget: isEn ? 'Equal budget' : '同预算测试',
+        });
+        bp.dirty = true;
+        renderBlueprintUI();
+        return;
+      }
+      if (bpAct === 'remove-plan') {
+        if (bp.plans.length <= 2) return;
+        bp.plans.splice(idx, 1);
+        bp.plans.forEach((p, i) => { p.letter = String.fromCharCode(65 + i); });
+        bp.dirty = true;
+        renderBlueprintUI();
+        return;
+      }
+      if (bpAct === 'cycle-q-type') {
+        const qItem = bp.questions[idx];
+        if (qItem) {
+          const order = ['single', 'open', 'scale'];
+          const next = order[(order.indexOf(qItem.type) + 1) % order.length];
+          qItem.type = next;
+          if (next === 'single' && (!qItem.options || !qItem.options.length)) {
+            qItem.options = isEn ? ['Option A', 'Option B'] : ['选项 A', '选项 B'];
+          }
+          bp.dirty = true;
+          renderBlueprintUI();
+        }
+        return;
+      }
+      if (bpAct === 'add-q') {
+        bp.questions.push({
+          type: 'open',
+          text: isEn ? 'What hidden risk could invalidate the top option?' : '有哪些容易被忽略的风险会推翻第一名的方案？',
+        });
+        bp.dirty = true;
+        renderBlueprintUI();
+        return;
+      }
+      if (bpAct === 'remove-q') {
+        if (bp.questions.length <= 1) return;
+        bp.questions.splice(idx, 1);
+        bp.dirty = true;
+        renderBlueprintUI();
+        return;
+      }
+      if (bpAct === 'remove-q-opt') {
+        const oi = parseInt(bpActEl.dataset.bpOi, 10);
+        const qItem = bp.questions[idx];
+        if (qItem && Array.isArray(qItem.options) && qItem.options.length > 2) {
+          qItem.options.splice(oi, 1);
+          bp.dirty = true;
+          renderBlueprintUI();
+        }
+        return;
+      }
+      if (bpAct === 'apply-rule-preset') {
+        const p = bp.rulePresets && bp.rulePresets[idx];
+        if (p) {
+          bp.rule.win = p.win;
+          bp.rule.lose = p.lose;
+          bp.dirty = true;
+          renderBlueprintUI();
+          toast(isEn ? 'Evaluation rule updated' : '已切换输赢判定尺子');
+        }
+        return;
+      }
     }
 
     // 6. Seed preset pick
@@ -5344,10 +5840,13 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     const tierBtn = t.closest('[data-tier]');
     if (tierBtn) {
       state.tier = tierBtn.dataset.tier;
-      root.querySelectorAll('[data-ref="segTier"] button').forEach(b => b.classList.toggle('active', b.dataset.tier === state.tier));
-      const th = q('tierHint');
-      if (th) th.textContent = tr('tierHints')[state.tier];
+      if (TIERS[state.tier]) {
+        state.agents = TIERS[state.tier].agents;
+        state.rounds = TIERS[state.tier].rounds;
+      }
+      syncScaleControlsUI();
       updateCostLine();
+      if (state.screen === 2) renderBlueprintUI();
       return;
     }
     const ratioBtn = t.closest('[data-ratio]');
@@ -5549,6 +6048,66 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
       }
       return;
     }
+    if (t.matches('[data-ref="rangeAgents"]')) {
+      state.agents = Math.max(20, Math.min(500, Math.round(Number(t.value) / 10) * 10 || 100));
+      syncScaleControlsUI();
+      updateCostLine();
+      if (state.screen === 2) renderBlueprintUI();
+      return;
+    }
+    if (t.matches('[data-ref="rangeRounds"]')) {
+      state.rounds = Math.max(2, Math.min(12, Math.round(Number(t.value)) || 6));
+      syncScaleControlsUI();
+      updateCostLine();
+      updateSideSummary();
+      return;
+    }
+    if (t.matches('[data-bp-input]')) {
+      const kind = t.dataset.bpInput;
+      const idx = parseInt(t.dataset.bpIdx, 10);
+      const field = t.dataset.bpField;
+      const bp = buildBlueprint(state, { forceRebuild: false });
+      const isEn = state.uiLang === 'en';
+      if (kind === 'assump-val' && bp.assumptions[idx]) {
+        const a = bp.assumptions[idx];
+        a.val = t.value;
+        a.edited = (t.value.trim() !== String(a.origVal || '').trim());
+        bp.dirty = true;
+        const card = root.querySelector(`[data-bp-assump-card="${idx}"]`);
+        if (card) {
+          card.classList.toggle('edited', a.edited);
+          const right = card.querySelector('.bp-assump-right');
+          if (right) {
+            right.innerHTML = `${a.isOdds ? `<span class="bp-odds-pill">${isEn ? 'Market Odds' : '盘口基准'}</span>` : ''}${a.edited ? `<span class="bp-edited-pill">${isEn ? 'Edited' : '已调'}</span>` : ''}${bp.assumptions.length > 2 ? `<button type="button" class="bp-x-btn" data-bp-action="remove-assump" data-bp-idx="${idx}" aria-label="Remove">×</button>` : ''}`;
+          }
+        }
+        q('btnResetAssump')?.classList.toggle('hidden', !bp.assumptions.some(x => x.edited || x.custom));
+      } else if (kind === 'aud-field' && bp.audiences[idx] && field) {
+        bp.audiences[idx][field] = t.value;
+        bp.dirty = true;
+        const cards = root.querySelectorAll('[data-ref="bpAudGrid"] .bp-aud-card');
+        if (cards[idx]) {
+          const el = cards[idx].querySelector(field === 'name' ? '.bp-aud-name' : '.bp-aud-desc');
+          if (el) el.textContent = t.value;
+        }
+      } else if (kind === 'factor-name' && bp.factors && bp.factors[idx]) {
+        bp.factors[idx].name = t.value;
+        bp.dirty = true;
+      } else if (kind === 'lever-field' && bp.levers && bp.levers[idx] && field) {
+        bp.levers[idx][field] = t.value;
+        bp.dirty = true;
+      } else if (kind === 'plan-field' && bp.plans && bp.plans[idx] && field) {
+        bp.plans[idx][field] = t.value;
+        bp.dirty = true;
+      } else if (kind === 'q-text' && bp.questions && bp.questions[idx]) {
+        bp.questions[idx].text = t.value;
+        bp.dirty = true;
+      } else if (kind === 'rule-field' && bp.rule && field) {
+        bp.rule[field] = t.value;
+        bp.dirty = true;
+      }
+      return;
+    }
     if (t.matches('[data-ref="sensSlider"]')) {
       updateSens(t.value);
       return;
@@ -5621,6 +6180,48 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
   root.addEventListener('keydown', (e) => {
     if (e.key !== 'Enter') return;
     const t = e.target;
+    if (t.matches('[data-ref="nlInput"]') && !e.shiftKey) {
+      e.preventDefault();
+      parseNaturalInput();
+      return;
+    }
+    if (t.matches('[data-ref="newAssumpVal"]')) {
+      e.preventDefault();
+      root.querySelector('[data-bp-action="add-assump"]')?.click();
+      return;
+    }
+    if (t.matches('[data-ref="newAudInput"]')) {
+      e.preventDefault();
+      root.querySelector('[data-bp-action="add-aud"]')?.click();
+      return;
+    }
+    if (t.matches('[data-ref="newFactorInput"]')) {
+      e.preventDefault();
+      root.querySelector('[data-bp-action="add-factor"]')?.click();
+      return;
+    }
+    if (t.matches('[data-ref="newLeverVal"]')) {
+      e.preventDefault();
+      root.querySelector('[data-bp-action="add-lever"]')?.click();
+      return;
+    }
+    if (t.matches('[data-bp-q-opt-add]')) {
+      e.preventDefault();
+      const idx = parseInt(t.dataset.bpQOptAdd, 10);
+      const v = t.value.trim();
+      if (v) {
+        const bp = buildBlueprint(state, { forceRebuild: false });
+        const qItem = bp.questions[idx];
+        if (qItem) {
+          if (!Array.isArray(qItem.options)) qItem.options = [];
+          qItem.options.push(v);
+          bp.dirty = true;
+          t.value = '';
+          renderBlueprintUI();
+        }
+      }
+      return;
+    }
     if (t.matches('[data-ref="seedUrl"]')) {
       e.preventDefault();
       handleAttachSeedUrl();

@@ -5047,3 +5047,954 @@ html:has(.run-compare[open]) {
     padding: 0;
   }
 }
+
+
+/* ================= V22: DUAL-TRACK INPUT & SCOPE-SPECIFIC SIMULATION BLUEPRINT ================= */
+/* v20: Clean Dual-track Input (Structured slots + Natural language smart parse) */
+.loka-v2-root .composer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding-bottom: 11px;
+  margin-bottom: 14px;
+  border-bottom: 1px solid var(--line);
+}
+.loka-v2-root .input-mode-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 999px;
+  background: #f1f0eb;
+}
+.loka-v2-root .im-btn {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--ink-2);
+  padding: 4px 12px;
+  border-radius: 999px;
+  transition: background 0.14s ease, color 0.14s ease, box-shadow 0.14s ease;
+}
+.loka-v2-root .im-btn:hover { color: var(--ink); }
+.loka-v2-root .im-btn.active {
+  background: #ffffff;
+  color: var(--ink);
+  font-weight: 600;
+  box-shadow: 0 1px 3px rgba(20, 20, 19, 0.08);
+}
+.loka-v2-root .composer-head-hint {
+  font-size: 12px;
+  color: var(--ink-3);
+  white-space: nowrap;
+}
+
+/* Natural Language smart-parse view */
+.loka-v2-root .nl-box {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.loka-v2-root .nl-textarea {
+  width: 100%;
+  min-height: 76px;
+  resize: vertical;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #fafaf7;
+  padding: 12px 14px;
+  font-family: inherit;
+  font-size: 15.5px;
+  line-height: 1.55;
+  color: var(--ink);
+  outline: none;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+.loka-v2-root .nl-textarea:focus {
+  border-color: rgba(37, 99, 235, 0.45);
+  background: #ffffff;
+}
+.loka-v2-root .nl-textarea::placeholder { color: var(--ink-3); }
+.loka-v2-root .nl-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+}
+.loka-v2-root .nl-chip {
+  font-size: 12px;
+  color: var(--ink-2);
+  background: #f3f2ed;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  padding: 4px 11px;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+.loka-v2-root .nl-chip:hover {
+  background: var(--blue-soft);
+  border-color: rgba(37, 99, 235, 0.25);
+  color: var(--blue-ink);
+}
+.loka-v2-root .nl-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding-top: 4px;
+}
+.loka-v2-root .nl-hint {
+  font-size: 12px;
+  color: var(--ink-3);
+}
+.loka-v2-root .composer-foot-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+@media (max-width: 640px) {
+  .loka-v2-root .composer-head-hint { white-space: normal; }
+}
+
+
+/* ================= v20: AI-Drafted Simulation Blueprint (4 editable blocks) ================= */
+.loka-v2-root .bp-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--blue-ink);
+  margin-bottom: 8px;
+}
+.loka-v2-root .bp-eyebrow::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--blue);
+  flex-shrink: 0;
+}
+.loka-v2-root .bp-section {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 20px 22px;
+  margin-bottom: 16px;
+}
+.loka-v2-root .bp-sec-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+  flex-wrap: wrap;
+}
+.loka-v2-root .bp-sec-title-wrap {
+  display: flex;
+  align-items: baseline;
+  gap: 9px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.loka-v2-root .bp-num {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--ink-2);
+  background: #f1f0eb;
+  padding: 2px 7px;
+  border-radius: 6px;
+  flex-shrink: 0;
+}
+.loka-v2-root .bp-sec-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  color: var(--ink);
+}
+.loka-v2-root .bp-sec-sub {
+  font-size: 12px;
+  color: var(--ink-3);
+}
+.loka-v2-root .bp-head-badge {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-2);
+  background: #f5f4f0;
+  border-radius: 999px;
+  padding: 3px 10px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.loka-v2-root .bp-link-btn {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--blue-ink);
+  padding: 3px 8px;
+  border-radius: 7px;
+  white-space: nowrap;
+  transition: background 0.14s ease;
+}
+.loka-v2-root .bp-link-btn:hover { background: var(--blue-soft); }
+.loka-v2-root .bp-link-btn.muted { color: var(--ink-2); }
+.loka-v2-root .bp-link-btn.muted:hover { background: rgba(20, 20, 19, 0.05); color: var(--ink); }
+
+/* Block 1: Audience Cards */
+.loka-v2-root .bp-aud-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.loka-v2-root .bp-aud-card {
+  background: #fafaf8;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 13px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
+}
+.loka-v2-root .bp-aud-card:hover {
+  border-color: var(--line-strong);
+  background: #ffffff;
+}
+.loka-v2-root .bp-aud-card.editing {
+  background: #ffffff;
+  border-color: var(--blue);
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.08);
+}
+.loka-v2-root .bp-aud-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+.loka-v2-root .bp-aud-name {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--ink);
+  line-height: 1.35;
+}
+.loka-v2-root .bp-aud-count {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--blue-ink);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.loka-v2-root .bp-aud-desc {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.48;
+  color: var(--ink-2);
+}
+.loka-v2-root .bp-aud-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.loka-v2-root .bp-tag {
+  font-size: 11px;
+  color: var(--ink-2);
+  background: #efeee9;
+  border-radius: 999px;
+  padding: 2px 8px;
+  line-height: 1.35;
+}
+.loka-v2-root .bp-aud-foot {
+  margin-top: auto;
+  padding-top: 8px;
+  border-top: 1px dashed var(--line);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.loka-v2-root .bp-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.loka-v2-root .bp-step-btn {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  border: 1px solid var(--line-strong);
+  background: #ffffff;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+}
+.loka-v2-root .bp-step-btn:hover {
+  border-color: var(--blue);
+  color: var(--blue-ink);
+  background: var(--blue-soft);
+}
+.loka-v2-root .bp-step-pct {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ink-2);
+  min-width: 30px;
+  text-align: center;
+}
+.loka-v2-root .bp-aud-edit-tip {
+  font-size: 11px;
+  color: var(--ink-3);
+}
+.loka-v2-root .bp-aud-editor {
+  margin-top: 12px;
+  padding: 13px 14px;
+  border-radius: 12px;
+  background: #f5f7fc;
+  border: 1px solid rgba(37, 99, 235, 0.22);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr) auto;
+  gap: 10px;
+  align-items: end;
+}
+.loka-v2-root .bp-field-lbl {
+  display: block;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-2);
+  margin-bottom: 4px;
+}
+.loka-v2-root .bp-inline-input {
+  width: 100%;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: #ffffff;
+  padding: 6px 10px;
+  font-size: 13px;
+  color: var(--ink);
+  outline: none;
+}
+.loka-v2-root .bp-inline-input:focus {
+  border-color: var(--blue);
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.1);
+}
+.loka-v2-root .bp-del-btn {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--red);
+  padding: 6px 10px;
+  border-radius: 8px;
+  white-space: nowrap;
+}
+.loka-v2-root .bp-del-btn:hover { background: rgba(220, 38, 38, 0.07); }
+
+/* Block 2: Numeric Assumptions (Guesstimate-style editable ranges) */
+.loka-v2-root .bp-assump-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.loka-v2-root .bp-assump-card {
+  background: #fafaf8;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+.loka-v2-root .bp-assump-card:focus-within {
+  background: #ffffff;
+  border-color: rgba(37, 99, 235, 0.45);
+}
+.loka-v2-root .bp-assump-card.edited {
+  border-color: rgba(37, 99, 235, 0.32);
+  background: #f8faff;
+}
+.loka-v2-root .bp-assump-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.loka-v2-root .bp-assump-lbl {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+.loka-v2-root .bp-assump-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.loka-v2-root .bp-edited-pill {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--blue-ink);
+  background: var(--blue-soft);
+  border-radius: 999px;
+  padding: 1px 7px;
+}
+.loka-v2-root .bp-x-btn {
+  font-size: 14px;
+  color: var(--ink-3);
+  line-height: 1;
+  padding: 0 3px;
+}
+.loka-v2-root .bp-x-btn:hover { color: var(--red); }
+.loka-v2-root .bp-num-input {
+  width: 100%;
+  border: none;
+  border-bottom: 1.5px dashed rgba(37, 99, 235, 0.45);
+  background: transparent;
+  padding: 2px 2px 4px;
+  font-family: var(--font-display);
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--blue-ink);
+  outline: none;
+  font-variant-numeric: tabular-nums;
+}
+.loka-v2-root .bp-num-input:focus {
+  border-bottom-style: solid;
+  border-bottom-color: var(--blue);
+}
+.loka-v2-root .bp-assump-note {
+  font-size: 11.5px;
+  color: var(--ink-3);
+  line-height: 1.4;
+}
+
+/* Block 3: Survey Questions (Artificial Societies Surveys style) */
+.loka-v2-root .bp-q-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.loka-v2-root .bp-q-card {
+  background: #fafaf8;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 13px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+.loka-v2-root .bp-q-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.loka-v2-root .bp-q-idx {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--ink-2);
+  flex-shrink: 0;
+}
+.loka-v2-root .bp-q-type {
+  font-size: 11px;
+  font-weight: 700;
+  border-radius: 999px;
+  padding: 2px 9px;
+  flex-shrink: 0;
+  transition: opacity 0.14s ease;
+}
+.loka-v2-root .bp-q-type:hover { opacity: 0.8; }
+.loka-v2-root .bp-q-type.single { background: var(--blue-soft); color: var(--blue-ink); }
+.loka-v2-root .bp-q-type.open { background: rgba(217, 119, 87, 0.14); color: #b45309; }
+.loka-v2-root .bp-q-type.scale { background: #ecece8; color: var(--ink); }
+.loka-v2-root .bp-q-input {
+  flex: 1;
+  min-width: 0;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  padding: 4px 6px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink);
+  outline: none;
+}
+.loka-v2-root .bp-q-input:hover { background: rgba(20, 20, 19, 0.03); }
+.loka-v2-root .bp-q-input:focus {
+  background: #ffffff;
+  border-color: rgba(37, 99, 235, 0.45);
+}
+.loka-v2-root .bp-q-opts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding-left: 2px;
+}
+.loka-v2-root .bp-opt-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--ink-2);
+  background: #ffffff;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 3px 9px;
+}
+.loka-v2-root .bp-opt-add-input {
+  width: 118px;
+  border: 1px dashed var(--line-strong);
+  border-radius: 999px;
+  background: transparent;
+  padding: 3px 9px;
+  font-size: 12px;
+  color: var(--ink);
+  outline: none;
+}
+.loka-v2-root .bp-opt-add-input:focus {
+  border-style: solid;
+  border-color: var(--blue);
+  background: #ffffff;
+}
+.loka-v2-root .bp-q-open-tip {
+  font-size: 12px;
+  color: var(--ink-3);
+  padding-left: 2px;
+}
+
+/* Block 4: Win / Lose Rule (Elicit criteria style) */
+.loka-v2-root .bp-rule-box {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.loka-v2-root .bp-rule-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.loka-v2-root .bp-rule-lbl {
+  width: 72px;
+  flex-shrink: 0;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--ink);
+}
+.loka-v2-root .bp-rule-lbl.lose { color: var(--red); }
+.loka-v2-root .bp-rule-presets {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding-left: 84px;
+  margin-top: 2px;
+}
+.loka-v2-root .bp-preset-chip {
+  font-size: 11.5px;
+  color: var(--ink-2);
+  background: #f3f2ed;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  padding: 3px 10px;
+  transition: all 0.14s ease;
+}
+.loka-v2-root .bp-preset-chip:hover {
+  background: var(--blue-soft);
+  border-color: rgba(37, 99, 235, 0.28);
+  color: var(--blue-ink);
+}
+
+/* Add rows under Block 1 & Block 2 */
+.loka-v2-root .bp-add-bar {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--line);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.loka-v2-root .bp-add-input {
+  flex: 1;
+  min-width: 150px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fafaf8;
+  padding: 6px 10px;
+  font-size: 12.5px;
+  outline: none;
+}
+.loka-v2-root .bp-add-input:focus {
+  background: #ffffff;
+  border-color: var(--blue);
+}
+.loka-v2-root .bp-add-input.val {
+  flex: 0 0 140px;
+}
+
+/* Right summary card + independent Agent/Rounds sliders inside controls */
+.loka-v2-root .bp-side-summary {
+  background: #fafaf8;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 12px 13px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.loka-v2-root .bp-side-sum-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: #15803d;
+}
+.loka-v2-root .bp-side-sum-meta {
+  font-size: 12px;
+  color: var(--ink-2);
+  line-height: 1.45;
+}
+.loka-v2-root .ctrl-slider-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 12px;
+}
+.loka-v2-root .ctrl-slider-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+.loka-v2-root .ctrl-slider-val {
+  font-family: var(--font-display);
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--blue-ink);
+}
+.loka-v2-root .ctrl-range {
+  width: 100%;
+  accent-color: var(--ink);
+  cursor: pointer;
+  height: 5px;
+  margin: 0;
+}
+
+/* v21: Scope-specific Blueprint Pills, Plans (Org) & Levers (World) */
+.loka-v2-root .bp-eyebrow-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  margin-bottom: 10px;
+}
+.loka-v2-root .bp-scope-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 3px 10px;
+  border-radius: 999px;
+  letter-spacing: 0.01em;
+}
+.loka-v2-root .bp-scope-pill.personal {
+  background: rgba(217, 119, 87, 0.14);
+  color: #b45309;
+}
+.loka-v2-root .bp-scope-pill.org {
+  background: var(--blue-soft);
+  color: var(--blue-ink);
+}
+.loka-v2-root .bp-scope-pill.world {
+  background: #141413;
+  color: #fafaf9;
+}
+.loka-v2-root .bp-eyebrow-note {
+  font-size: 12px;
+  color: var(--ink-3);
+}
+
+/* Org exclusive: Plan A / B / C / D cards */
+.loka-v2-root .bp-plan-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.loka-v2-root .bp-plan-grid.cols-3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.loka-v2-root .bp-plan-card {
+  background: #fafaf8;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 13px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+.loka-v2-root .bp-plan-card:focus-within {
+  background: #ffffff;
+  border-color: var(--blue);
+}
+.loka-v2-root .bp-plan-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.loka-v2-root .bp-plan-badge {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--blue-ink);
+  background: var(--blue-soft);
+  border-radius: 6px;
+  padding: 2px 8px;
+  flex-shrink: 0;
+}
+.loka-v2-root .bp-plan-budget-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--ink-3);
+  padding-top: 6px;
+  border-top: 1px dashed var(--line);
+}
+.loka-v2-root .bp-plan-budget-input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--blue-ink);
+  outline: none;
+  font-variant-numeric: tabular-nums;
+}
+.loka-v2-root .bp-plan-tactic {
+  font-size: 12.5px;
+  color: var(--ink-2);
+  line-height: 1.45;
+  resize: none;
+  min-height: 48px;
+  font-family: inherit;
+}
+
+/* Personal exclusive: Clean 2-col Key Factors toggle grid */
+.loka-v2-root .bp-factor-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.loka-v2-root .bp-factor-card {
+  background: #fafaf8;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 12px 13px;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  transition: border-color 0.14s ease, background 0.14s ease, opacity 0.14s ease;
+}
+.loka-v2-root .bp-factor-card.on {
+  background: #f8faff;
+  border-color: rgba(37, 99, 235, 0.36);
+}
+.loka-v2-root .bp-factor-card:not(.on) {
+  opacity: 0.7;
+}
+.loka-v2-root .bp-factor-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.loka-v2-root .bp-factor-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.loka-v2-root .bp-factor-name {
+  flex: 1;
+  min-width: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  padding: 1px 4px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ink);
+  outline: none;
+}
+.loka-v2-root .bp-factor-name:focus {
+  background: #ffffff;
+  border-color: rgba(37, 99, 235, 0.45);
+}
+.loka-v2-root .bp-factor-desc {
+  font-size: 11.5px;
+  color: var(--ink-2);
+  line-height: 1.42;
+  padding-left: 4px;
+}
+@media (max-width: 640px) {
+  .loka-v2-root .bp-factor-grid { grid-template-columns: 1fr; }
+}
+
+/* World exclusive: Polymarket Odds highlight card */
+.loka-v2-root .bp-assump-card.is-odds {
+  background: #f5f7ff;
+  border-color: rgba(37, 99, 235, 0.34);
+}
+.loka-v2-root .bp-odds-pill {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #ffffff;
+  background: var(--blue);
+  border-radius: 999px;
+  padding: 1px 7px;
+}
+
+/* World exclusive: Policy Intervention & Catalyst Toggle Cards */
+.loka-v2-root .bp-lever-list {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+.loka-v2-root .bp-lever-card {
+  background: #fafaf8;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 12px 14px;
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  transition: border-color 0.14s ease, background 0.14s ease, opacity 0.14s ease;
+}
+.loka-v2-root .bp-lever-card.on {
+  background: #f8faff;
+  border-color: rgba(37, 99, 235, 0.38);
+}
+.loka-v2-root .bp-lever-card:not(.on) {
+  opacity: 0.72;
+}
+.loka-v2-root .bp-switch {
+  position: relative;
+  width: 34px;
+  height: 20px;
+  border-radius: 999px;
+  background: #d6d3d1;
+  flex-shrink: 0;
+  margin-top: 2px;
+  transition: background 0.16s ease;
+}
+.loka-v2-root .bp-switch::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 1px 2px rgba(20, 20, 19, 0.18);
+  transition: transform 0.16s var(--ease);
+}
+.loka-v2-root .bp-switch.on {
+  background: var(--blue);
+}
+.loka-v2-root .bp-switch.on::after {
+  transform: translateX(14px);
+}
+.loka-v2-root .bp-lever-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.loka-v2-root .bp-lever-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.loka-v2-root .bp-lever-name {
+  flex: 1;
+  min-width: 160px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  padding: 2px 4px;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--ink);
+  outline: none;
+}
+.loka-v2-root .bp-lever-name:focus {
+  background: #ffffff;
+  border-color: rgba(37, 99, 235, 0.45);
+}
+.loka-v2-root .bp-lever-val {
+  width: 112px;
+  border: none;
+  border-bottom: 1.5px dashed rgba(37, 99, 235, 0.45);
+  background: transparent;
+  padding: 2px 4px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--blue-ink);
+  text-align: right;
+  outline: none;
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+.loka-v2-root .bp-lever-val:focus {
+  border-bottom-style: solid;
+  border-bottom-color: var(--blue);
+}
+.loka-v2-root .bp-lever-desc {
+  font-size: 12px;
+  color: var(--ink-2);
+  padding-left: 4px;
+  line-height: 1.45;
+}
+.loka-v2-root .bp-ctx-note {
+  margin-bottom: 12px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: #f3f5fb;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+.loka-v2-root .bp-sub-divider {
+  margin: 14px 0 10px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--line);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.loka-v2-root .bp-sub-kicker {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ink-2);
+}
+
+@media (max-width: 860px) {
+  .loka-v2-root .bp-aud-grid, .loka-v2-root .bp-plan-grid, .loka-v2-root .bp-plan-grid.cols-3 { grid-template-columns: 1fr; }
+  .loka-v2-root .bp-aud-editor { grid-template-columns: 1fr; }
+}
+@media (max-width: 640px) {
+  .loka-v2-root .bp-assump-grid { grid-template-columns: 1fr; }
+  .loka-v2-root .bp-rule-row { flex-direction: column; align-items: stretch; gap: 4px; }
+  .loka-v2-root .bp-rule-presets { padding-left: 0; }
+}
