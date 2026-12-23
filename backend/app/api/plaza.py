@@ -48,6 +48,25 @@ plaza_bp = Blueprint("plaza", __name__)
 
 _VALID_SCOPES = {"personal", "org", "world"}
 _HANDLE_SAFE_RE = re.compile(r"[^A-Za-z0-9_.-]")
+_UNRATED_STATS = {"待验证", "unrated", "tbd", "n/a", "pending"}
+
+
+def _is_unrated_plaza_verdict(verdict: Dict[str, Any]) -> bool:
+    """Filter legacy/insufficient '待验证' / 'Unrated' cards out of public Plaza feeds
+    while leaving direct share links intact."""
+    if not isinstance(verdict, dict) or not verdict:
+        return False
+    if verdict.get("historical_warning"):
+        return True
+    metric = verdict.get("metric")
+    if isinstance(metric, dict) and str(metric.get("status") or "").strip().lower() == "insufficient":
+        return True
+    for pack in (verdict, verdict.get("zh"), verdict.get("en")):
+        if not isinstance(pack, dict):
+            continue
+        if str(pack.get("stat") or "").strip().lower() in _UNRATED_STATS:
+            return True
+    return False
 
 
 def _utc_iso(dt) -> Optional[str]:
@@ -218,6 +237,9 @@ def list_plaza():
                 logger.warning(f"plaza verdict extract failed for {pid}: {e}")
                 verdict = {}
 
+        if _is_unrated_plaza_verdict(verdict):
+            continue
+
         cat = str(meta.get("category") or verdict.get("cat") or "macro").strip().lower()
         scope = str(meta.get("scope") or verdict.get("scope") or "world").strip().lower()
         verdict_cats = {
@@ -341,6 +363,9 @@ def plaza_activity():
                 verdict = publication_view(ensure_v2_verdict(pdir, pid))
             except Exception:
                 verdict = {}
+
+        if _is_unrated_plaza_verdict(verdict):
+            continue
 
         title = str(verdict.get("title") or db_title or "Untitled Simulation")[:160]
         stat = str(verdict.get("stat") or "Verdict")

@@ -523,6 +523,63 @@ def test_plaza_list_only_exposes_explicitly_public_completed_projects(client):
     assert r_miss.get_json()["data"] == []
 
 
+def test_plaza_filters_out_unrated_and_historical_warning_cards_but_keeps_share_link(app_ctx):
+    flask_app, uploads = app_ctx
+    client = flask_app.test_client()
+    from app.db import session_scope
+    from app.models_db import Project
+
+    # 1. Seed a v3 insufficient ("待验证") public project
+    p_insuff = uploads / "proj_unrated_v3"
+    p_insuff.mkdir(parents=True, exist_ok=True)
+    (p_insuff / "05f_verdict.json").write_text(json.dumps({
+        "id": "proj_unrated_v3", "version": 2, "content_version": 3, "isReal": True,
+        "title": "旧版数据不足案例", "stat": "待验证",
+        "metric": {"status": "insufficient", "tier": "qualitative", "kind": "amount"},
+        "zh": {"title": "旧版数据不足案例", "stat": "待验证"},
+        "en": {"title": "Old insufficient case", "stat": "Unrated"},
+    }, ensure_ascii=False), encoding="utf-8")
+
+    # 2. Seed a legacy negative-probability (historical_warning) public project
+    p_hist = uploads / "proj_hist_warn"
+    p_hist.mkdir(parents=True, exist_ok=True)
+    (p_hist / "05f_verdict.json").write_text(json.dumps({
+        "id": "proj_hist_warn", "version": 2, "isReal": True,
+        "title": "副业胜率 -26%", "stat": "-26%",
+        "zh": {"title": "副业胜率 -26%", "stat": "-26%"},
+        "en": {"title": "Side hustle win rate", "stat": "-26%"},
+    }, ensure_ascii=False), encoding="utf-8")
+
+    with session_scope() as s:
+        s.add(Project(
+            id="proj_unrated_v3", owner_id="did:privy:user_a",
+            title="旧版数据不足案例", scenario="insufficient test", status="completed",
+            share_token="tok_unrated_v3_abcdefghijklmnopqrstuvwxyz",
+            meta={"is_public": True, "category": "personal"},
+        ))
+        s.add(Project(
+            id="proj_hist_warn", owner_id="did:privy:user_a",
+            title="副业胜率 -26%", scenario="historical warning test", status="completed",
+            share_token="tok_hist_warn_abcdefghijklmnopqrstuvwxyz",
+            meta={"is_public": True, "category": "personal"},
+        ))
+
+    # Both hidden from public /api/plaza and /api/plaza/activity
+    plaza_ids = [i["id"] for i in client.get("/api/plaza").get_json()["data"]]
+    assert "proj_public_1" in plaza_ids
+    assert "proj_unrated_v3" not in plaza_ids
+    assert "proj_hist_warn" not in plaza_ids
+
+    act_ids = [i["project_id"] for i in client.get("/api/plaza/activity").get_json()["data"]["items"]]
+    assert "proj_unrated_v3" not in act_ids
+    assert "proj_hist_warn" not in act_ids
+
+    # Direct share link STILL works (historical data preserved)
+    r_share = client.get("/api/project/proj_unrated_v3/data?share=tok_unrated_v3_abcdefghijklmnopqrstuvwxyz")
+    assert r_share.status_code == 200
+    assert r_share.get_json()["data"]["v2_verdict"]["stat"] == "待验证"
+
+
 def test_plaza_video_duration_requires_rendered_mp4_and_valid_metadata(client, app_ctx):
     folder = app_ctx[1] / "proj_public_1"
     meta = folder / "05e_report_video.json"
