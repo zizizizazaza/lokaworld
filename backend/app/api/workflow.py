@@ -730,6 +730,70 @@ def workflow_analyze_topic():
         return jsonify({"success": False, "error": str(e)}), 500
 
 
+@workflow_bp.route("/parse-nl", methods=["POST"])
+@login_required
+def workflow_parse_nl():
+    """Parse a free-form natural-language question into v22 structured slots."""
+    gated = _invite_gate_response()
+    if gated is not None:
+        return gated
+    rl = _workflow_rate_limit("workflow_llm", limit=20)
+    if rl is not None:
+        return rl
+    body = request.get_json(silent=True) or {}
+    text = (body.get("text") or "").strip()
+    if not text:
+        return jsonify({"success": False, "error": "text is required"}), 400
+    lang = str(body.get("lang") or "zh").strip().lower()
+    lang = "en" if lang == "en" else "zh"
+    try:
+        from ..services.v2_blueprint_ai import parse_natural_question
+        result = parse_natural_question(text=text[:1000], lang=lang)
+        return jsonify({"success": True, "data": result})
+    except Exception as e:  # noqa: BLE001
+        logger.error(f"parse-nl failed: {e}", exc_info=True)
+        return jsonify({"success": False, "error": str(e)}), 500
+
+
+@workflow_bp.route("/draft-blueprint", methods=["POST"])
+@login_required
+def workflow_draft_blueprint():
+    """Draft all 4 blocks of the v22 Simulation Blueprint tailored to a question."""
+    gated = _invite_gate_response()
+    if gated is not None:
+        return gated
+    rl = _workflow_rate_limit("workflow_llm", limit=20)
+    if rl is not None:
+        return rl
+    body = request.get_json(silent=True) or {}
+    question = (body.get("question") or "").strip()
+    if not question:
+        return jsonify({"success": False, "error": "question is required"}), 400
+    scope = str(body.get("scope") or "personal").strip().lower()
+    if scope not in ("personal", "world", "org"):
+        scope = "personal"
+    slots = body.get("slots") if isinstance(body.get("slots"), dict) else None
+    lang = str(body.get("lang") or "zh").strip().lower()
+    lang = "en" if lang == "en" else "zh"
+    doc_text = body.get("doc_text") or ""
+    if not isinstance(doc_text, str):
+        doc_text = ""
+    doc_text = doc_text.strip()[:8000]
+    try:
+        from ..services.v2_blueprint_ai import draft_simulation_blueprint
+        result = draft_simulation_blueprint(
+            question=question[:1000],
+            scope=scope,
+            slots=slots,
+            lang=lang,
+            doc_text=doc_text,
+        )
+        return jsonify({"success": True, "data": result})
+    except Exception as e:  # noqa: BLE001
+        logger.error(f"draft-blueprint failed: {e}", exc_info=True)
+        return jsonify({"success": False, "error": str(e)}), 500
+
+
 @workflow_bp.route("/<workflow_id>", methods=["GET"])
 @login_required
 def workflow_get(workflow_id: str):

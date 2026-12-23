@@ -36,7 +36,7 @@ def _invalid_probability(pack):
 
 def publication_view(verdict):
     """Suppress invalid probability headlines without changing genuine negative deltas."""
-    if not verdict or verdict.get("content_version") == 3 or verdict.get("historical_warning"):
+    if not verdict or (verdict.get("content_version") or 0) >= 3 or verdict.get("historical_warning"):
         return verdict
     if not any(_invalid_probability(p) for p in (verdict, verdict.get("zh"), verdict.get("en"))):
         return verdict
@@ -65,7 +65,7 @@ def publication_view(verdict):
 def project_view(verdict):
     """Include copy-ready Markdown in the detail response, never in the plaza list."""
     view = publication_view(verdict)
-    if not view or view.get("content_version") != 3:
+    if not view or (view.get("content_version") or 0) < 3:
         return view
     from .verdict_extractor import render_v2_report_markdown
     return {**view, **{

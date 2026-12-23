@@ -57,11 +57,116 @@ function buildAudiencesFromAnalyzedRoles(state, lang) {
   });
 }
 
+function getMatchingAiBlueprint(state, scope, lang) {
+  const ai = state && state.aiBlueprint;
+  if (!ai || typeof ai !== 'object') return null;
+  if (ai.scope && ai.scope !== scope) return null;
+  if (ai.lang && ai.lang !== lang) return null;
+  const curQ = String(state.currentQuestion || '').trim();
+  const aiQ = String(ai.question || '').trim();
+  if (aiQ && curQ && aiQ !== curQ) return null;
+  const data = (ai.data && typeof ai.data === 'object') ? ai.data : ai;
+  const hasContent = (Array.isArray(data.assumptions) && data.assumptions.length)
+    || (Array.isArray(data.audiences) && data.audiences.length)
+    || (Array.isArray(data.factors) && data.factors.length)
+    || (Array.isArray(data.levers) && data.levers.length)
+    || (data.rule && (data.rule.win || data.rule.lose));
+  return hasContent ? data : null;
+}
+
+function applyAiBlueprintBlocks(bp, aiData, scope) {
+  if (!bp || !aiData) return;
+
+  if (Array.isArray(aiData.assumptions) && aiData.assumptions.length) {
+    const cleanAssumps = aiData.assumptions
+      .filter(a => a && typeof a === 'object')
+      .map((a) => {
+        const label = String(a.label || '').trim();
+        const val = String(a.val ?? a.value ?? '').trim();
+        const note = String(a.note || '').trim();
+        return {
+          label,
+          val,
+          note,
+          origVal: val,
+          edited: false,
+          isOdds: Boolean(a.isOdds),
+        };
+      })
+      .filter(a => a.label && a.val);
+    if (cleanAssumps.length) bp.assumptions = cleanAssumps;
+  }
+
+  if (Array.isArray(aiData.audiences) && aiData.audiences.length) {
+    const cleanAuds = aiData.audiences
+      .filter(a => a && typeof a === 'object')
+      .map((a) => ({
+        name: String(a.name || '').trim(),
+        share: Math.max(5, Math.min(85, Math.round(Number(a.share) || 25))),
+        desc: String(a.desc || a.description || '').trim(),
+        tags: Array.isArray(a.tags)
+          ? a.tags.map(t => String(t || '').trim()).filter(Boolean).slice(0, 3)
+          : [],
+      }))
+      .filter(a => a.name);
+    if (cleanAuds.length) bp.audiences = cleanAuds;
+  }
+
+  if (scope === 'world' && Array.isArray(aiData.levers) && aiData.levers.length) {
+    const cleanLevers = aiData.levers
+      .filter(lv => lv && typeof lv === 'object')
+      .map((lv, idx) => ({
+        on: typeof lv.on === 'boolean' ? lv.on : idx === 0,
+        name: String(lv.name || '').trim(),
+        val: String(lv.val ?? lv.value ?? '').trim(),
+        desc: String(lv.desc || lv.description || '').trim(),
+      }))
+      .filter(lv => lv.name);
+    if (cleanLevers.length) bp.levers = cleanLevers;
+  }
+
+  if (scope === 'personal' && Array.isArray(aiData.factors) && aiData.factors.length) {
+    const cleanFactors = aiData.factors
+      .filter(f => f && typeof f === 'object')
+      .map((f, idx) => ({
+        on: typeof f.on === 'boolean' ? f.on : idx < 3,
+        name: String(f.name || '').trim(),
+        desc: String(f.desc || f.description || '').trim(),
+      }))
+      .filter(f => f.name);
+    if (cleanFactors.length) bp.factors = cleanFactors;
+  }
+
+  if (aiData.rule && typeof aiData.rule === 'object' && (aiData.rule.win || aiData.rule.lose)) {
+    bp.rule = {
+      win: String(aiData.rule.win || bp.rule?.win || '').trim(),
+      lose: String(aiData.rule.lose || bp.rule?.lose || '').trim(),
+    };
+  }
+
+  if (Array.isArray(aiData.rulePresets) && aiData.rulePresets.length) {
+    const cleanPresets = aiData.rulePresets
+      .filter(p => p && typeof p === 'object')
+      .map((p) => ({
+        label: String(p.label || '').trim(),
+        win: String(p.win || '').trim(),
+        lose: String(p.lose || '').trim(),
+      }))
+      .filter(p => p.label && (p.win || p.lose));
+    if (cleanPresets.length) bp.rulePresets = cleanPresets;
+  }
+
+  bp.selectedAudIdx = -1;
+  bp._hydratedFromAi = true;
+  bp._hydratedFromAiBlueprint = true;
+}
+
 export function buildBlueprint(state, { forceRebuild = false, hydrateFromAnalysis = false } = {}) {
   const key = getBlueprintKey(state);
   const scope = state.scope || 'personal';
   const lang = state.uiLang === 'en' ? 'en' : 'zh';
   const isEn = lang === 'en';
+  const aiData = getMatchingAiBlueprint(state, scope, lang);
 
   if (
     !forceRebuild
@@ -70,7 +175,14 @@ export function buildBlueprint(state, { forceRebuild = false, hydrateFromAnalysi
     && state.blueprint.lang === lang
     && state.blueprint.scope === scope
   ) {
-    if (hydrateFromAnalysis && !state.blueprint.dirty && !state.blueprint._hydratedFromAi) {
+    if (aiData && !state.blueprint.dirty && !state.blueprint._hydratedFromAiBlueprint) {
+      applyAiBlueprintBlocks(state.blueprint, aiData, scope);
+    } else if (
+      hydrateFromAnalysis
+      && !state.blueprint.dirty
+      && !state.blueprint._hydratedFromAi
+      && !state.blueprint._hydratedFromAiBlueprint
+    ) {
       const aiAuds = buildAudiencesFromAnalyzedRoles(state, lang);
       if (aiAuds && aiAuds.length) {
         state.blueprint.audiences = aiAuds;
@@ -150,7 +262,7 @@ export function buildBlueprint(state, { forceRebuild = false, hydrateFromAnalysi
     { on: true, name: '时间与精力成本', desc: '是否影响主业或日常生活节奏' },
   ]);
 
-  const aiAuds = hydrateFromAnalysis ? buildAudiencesFromAnalyzedRoles(state, lang) : null;
+  const aiAuds = (!aiData && hydrateFromAnalysis) ? buildAudiencesFromAnalyzedRoles(state, lang) : null;
 
   state.blueprint = {
     sourceKey: key,
@@ -158,6 +270,7 @@ export function buildBlueprint(state, { forceRebuild = false, hydrateFromAnalysi
     lang,
     audiences: (aiAuds && aiAuds.length) ? aiAuds : base.audiences,
     _hydratedFromAi: Boolean(aiAuds && aiAuds.length),
+    _hydratedFromAiBlueprint: false,
     assumptions,
     questions: base.questions || [],
     factors,
@@ -168,6 +281,9 @@ export function buildBlueprint(state, { forceRebuild = false, hydrateFromAnalysi
     selectedAudIdx: -1,
     dirty: false,
   };
+  if (aiData) {
+    applyAiBlueprintBlocks(state.blueprint, aiData, scope);
+  }
   return state.blueprint;
 }
 

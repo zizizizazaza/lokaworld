@@ -768,6 +768,7 @@ def test_v2_publication_workflow_to_exports(app_ctx, monkeypatch, has_inputs, wi
     client = flask_app.test_client()
     pid = "proj_public_1"
     directory = uploads / pid
+    monkeypatch.setenv("LOKA_V2_ENGINE", "legacy")
     monkeypatch.setattr(v2_engine, "make_default_llm_fn", lambda **kwargs: None)
     monkeypatch.setattr(report_pdf, "ensure_report_pdf", lambda *a, **kw: None)
     from app.services import v2_commerce
@@ -828,6 +829,160 @@ def test_v2_publication_workflow_to_exports(app_ctx, monkeypatch, has_inputs, wi
                 assert b["val"] in card
         assert "pressure index" not in video.lower() and "极端护盘" not in video
     assert report_pdf._report_sources(directory, "en")[1] != report_pdf._report_sources(directory, "zh")[1]
+
+
+def test_v2_truth_ledger_workflow_to_exports(app_ctx, monkeypatch):
+    """Verify default LOKA_V2_ENGINE=truth_ledger flows cleanly through all 4 workflow
+    nodes, /api/project/<id>/data, /api/plaza, PDF HTML, 4.2 video, and social cards."""
+    from app.services import workflow_nodes as nodes, v2_truth_ledger as tl, report_pdf
+    from app.services.editorial_video_42 import build_42_spec, build_42_storyboard, build_42_html
+    from app.services.social_cards import VALID_CARD_TYPES, build_card_html
+
+    flask_app, uploads = app_ctx
+    client = flask_app.test_client()
+    pid = "proj_public_1"
+    directory = uploads / pid
+    monkeypatch.delenv("LOKA_V2_ENGINE", raising=False)
+    monkeypatch.setenv("LOKA_V2_SEARCH_LIMIT", "0")
+    monkeypatch.setattr(report_pdf, "ensure_report_pdf", lambda *a, **kw: None)
+
+    def _stub_llm(system: str, user: str) -> str:
+        if "Primary Analyst (Proponent)" in system:
+            return "Option A = 300 * 29 * sum(0.9**k for k in range(6)) = $40,764.63 [user]; Option B = $26,100 [user]."
+        if "Independent Critic" in system:
+            return "Monthly retention below 71% flips the outcome [estimate]."
+        if "Single-Truth-Ledger Synthesizer" in system:
+            return json.dumps({
+                "verdict_type": "compare",
+                "title": "付费墙 vs 模板：6个月实收差",
+                "title_en": "Paywall vs Templates: 6-Month Cash Delta",
+                "headline_stat": "付费墙多收 $14,665",
+                "headline_stat_en": "Paywall +$14,665",
+                "metric_label": "6个月累计实收差额",
+                "metric_label_en": "6-Month Cumulative Revenue Delta",
+                "tone": "blue",
+                "confidence_basis": "verified_math",
+                "executive_verdict": "按精确几何续费核算，付费墙6个月累计实收 $40,764.63，模板 $26,100，净多收 $14,664.63。",
+                "executive_verdict_en": "Paywall nets $40,764.63 vs $26,100 for templates (+$14,664.63).",
+                "calculations": [
+                    {"label": "付费墙6个月累计实收", "expr": "300 * 29 * sum(0.9**k for k in range(6))", "unit": "$"},
+                    {"label": "模板6个月累计实收", "expr": "150 * 29 * 6", "unit": "$"},
+                    {"label": "净差额", "expr": "300 * 29 * sum(0.9**k for k in range(6)) - 150 * 29 * 6", "unit": "$"},
+                ],
+                "assumptions": [{"label": "月续费率", "value": "90%", "source": "user"}],
+                "bars": [
+                    {"label": "付费墙方案", "val": "$40,765", "pct": 100, "tone": "blue"},
+                    {"label": "模板方案", "val": "$26,100", "pct": 64, "tone": "amber"},
+                ],
+                "causal_steps": [
+                    {"k": "01", "title": "首月锁定订阅基数", "desc": "首月300人实收$8,700。"},
+                    {"k": "02", "title": "90%月留存滚出复利", "desc": "6个月累计1,406订阅人月。"},
+                    {"k": "03", "title": "无新增导致末月收窄", "desc": "第6月单月优势缩至$787。"},
+                    {"k": "04", "title": "保留漏斗是关键", "desc": "全量上墙会损伤新粉入口。"},
+                ],
+                "stakeholders": [
+                    {"name": "核心付费粉丝", "weight_pct": 50, "role": "买单方", "behavior": "看重持续更新", "constraints": "预算敏感"},
+                    {"name": "泛流量读者", "weight_pct": 30, "role": "漏斗入口", "behavior": "看免费内容", "constraints": "转化率低"},
+                    {"name": "创作者本人", "weight_pct": 20, "role": "供给方", "behavior": "平衡现金与增长", "constraints": "每周产出上限"},
+                ],
+                "flip_thresholds": [
+                    {"condition": "月续费率低于 71%", "outcome": "付费墙实收被模板反超"},
+                    {"condition": "首月订阅低于 192 人", "outcome": "模板方案反超"},
+                    {"condition": "模板月销升至 235 份", "outcome": "模板方案胜出"},
+                ],
+                "sensitivity_axis": "月续费率",
+                "sensitivity": [
+                    {"pct": 60, "val": "$20,762", "note": "落后模板"},
+                    {"pct": 71, "val": "$26,100", "note": "打平阈值"},
+                    {"pct": 80, "val": "$32,097", "note": "小幅领先"},
+                    {"pct": 90, "val": "$40,765", "note": "基准情景"},
+                    {"pct": 95, "val": "$46,089", "note": "高留存复利"},
+                ],
+                "action_plan": [
+                    "本周先用10%深度内容试水付费墙转化率",
+                    "同步上架$29模板追踪自然销量",
+                    "第30天核对真实次月续费率是否高于75%",
+                ],
+                "sources": [],
+            }, ensure_ascii=False)
+        if "Editorial Writer" in system:
+            return json.dumps({
+                "report6": {
+                    "sec1_summary": {"title": "核心裁决与边界", "lead": "付费墙6个月多收$14,665。", "paragraphs": ["精确算账结果明确。"]},
+                    "sec2_metrics": {"title": "核算拆解", "lead": "$40,764.63 vs $26,100。", "paragraphs": ["公式已通过AST核验。"]},
+                    "sec3_causal": {"title": "四步机制", "lead": "留存滚复利，无新增拖后腿。", "paragraphs": ["第6月单月优势收窄。"]},
+                    "sec4_matrix": {"title": "参与方矩阵", "lead": "三类主体激励不同。", "paragraphs": ["核心粉丝决定续费。"]},
+                    "sec5_sensitivity": {"title": "反转阈值", "lead": "71%月续费是分水岭。", "paragraphs": ["首月192人同样关键。"]},
+                    "sec6_resolution": {"title": "本周行动清单", "lead": "先小规模测转化再锁墙。", "paragraphs": ["守住免费内容漏斗。"]},
+                },
+                "article": {
+                    "title": "12万粉上付费墙能多赚$14,665，但先看清这两条生死线",
+                    "lead": "账面上付费墙6个月领先模板整整$14,665，但真正决定你能不能拿到这笔钱的，不是单价，而是首月192人和71%续费率。",
+                    "sections": [
+                        {"h": "精确算账：$40,765 vs $26,100", "b": "按90%连续续费，付费墙6个月累计实收$40,764.63，模板稳定收$26,100。", "bullets": ["付费墙：$40,764.63", "模板：$26,100.00"]},
+                        {"h": "两条反转红线：192人与71%", "b": "只要首月订阅跌破192人或续费率低于71%，模板方案就会直接反超。", "bullets": ["首月订阅 >= 192人", "月续费率 >= 71%"]},
+                    ],
+                    "hook": "这周先拿10%内容做付费墙小测，拿到真实次月续费率再拍板。",
+                },
+                "copy": {"x": "实算：$40,765 vs $26,100。", "xhs": "12万粉付费墙真账。", "linkedin": "Retention beats hype.", "script": "别拍脑袋估付费墙收入。"},
+            }, ensure_ascii=False)
+        if "Stakeholder Roundtable Writer" in system:
+            return json.dumps({
+                "sent": [56, 22, 22],
+                "debates": [
+                    {"n": "核心付费粉丝", "role": "买单方", "r": f"R{i+1}", "stance": "bull", "text": f"R{i+1}：内容过硬的话90%续费率撑得住$40,765。", "reply_to": ""}
+                    for i in range(6)
+                ],
+                "quotes": [
+                    {"name": "核心付费粉丝", "role": "买单方", "text": "前半年现金流确实领先。", "chips": ["第7个月呢？"], "reply": "看新增。"},
+                    {"name": "泛流量读者", "role": "漏斗入口", "text": "锁70%我就取关了。", "chips": ["锁多少合适？"], "reply": "先锁10-30%。"},
+                    {"name": "创作者本人", "role": "供给方", "text": "先测转化再全量上墙。", "chips": ["止损线？"], "reply": "续费低于71%停。"},
+                ],
+                "replay": [{"r": f"R{i+1}", "phase": f"阶段{i+1}", "v": "付费墙多收 $14,665", "d": "核对实收与留存。", "trigger": "创作者本人"} for i in range(6)],
+            }, ensure_ascii=False)
+        raise AssertionError(system[:60])
+
+    monkeypatch.setattr(tl, "make_truth_llm_fn", lambda **kwargs: _stub_llm)
+    slots = dict(event="12万粉70%内容改$29付费墙", target="付费墙 vs 模板", metric="6个月累计实收差额", horizon="6个月")
+    ctx = nodes.NodeContext(
+        run_dir=directory,
+        requirement="如果我的12万粉账号把70%内容改$29付费墙 vs 每月卖150份$29模板，6个月实收差多少？",
+        backend_url="",
+        agent_count=100,
+        max_rounds=6,
+        slots=slots,
+        sim_kind="v2",
+        scope="personal",
+        time_horizon="6m",
+        project_id=pid,
+    )
+    for node_name in ("v2_world_setup", "v2_quant_models", "v2_agent_sim", "v2_verdict_report"):
+        nodes.HANDLERS[node_name](ctx, types.SimpleNamespace(id=node_name))
+
+    token = "tok_public_1_abcdefghijklmnopqrstuvwxyz"
+    data = client.get(f"/api/project/{pid}/data?share={token}").get_json()["data"]["v2_verdict"]
+    feed = client.get("/api/plaza").get_json()["data"][0]
+    assert data["content_version"] == feed["content_version"] == 4
+    assert data["stat"] == feed["stat"] == "付费墙多收 $14,665"
+    assert feed["cohort_count"] == len(data["zh"]["cohorts"]) == 3
+    assert data["zh"]["article"]["sections"]
+    assert data["zh"]["report_markdown"] == (directory / "05c_report.md").read_text(encoding="utf-8")
+    assert "40,764.6" in data["zh"]["report_markdown"]
+
+    html = report_pdf._build_html(directory, lang="zh")
+    assert html and "付费墙多收" in html
+
+    spec = build_42_spec(directory, sub_lang="zh")
+    assert spec["engine"] == "editorial_4.2" and len(spec["segments"]) >= 6
+    assert len(build_42_storyboard(directory, sub_lang="zh")["scenes"]) == 6
+    timings = dict(total_duration=40, speech_end=39, segments=[
+        dict(s, index=i + 1, start=4 * i, end=4 * i + 3, duration=3) for i, s in enumerate(spec["segments"])
+    ])
+    video_html = build_42_html(spec, timings, sub_lang="zh", shot_uris={})
+    assert "付费墙" in video_html
+    for card_type in VALID_CARD_TYPES:
+        card_html, w, h = build_card_html(card_type, data, lang="zh")
+        assert w > 0 and h > 0 and "待验证" not in card_html
 
 
 def test_backend_runtime_version(client):

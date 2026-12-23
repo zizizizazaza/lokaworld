@@ -135,7 +135,7 @@ def _is_valid_project_id(project_id: str) -> bool:
 
 def _comparison_counts(verdict: Dict[str, Any]) -> Dict[str, int]:
     """Only expose counts from a published report, never its participants or source details."""
-    if verdict.get("content_version") != 3 or verdict.get("historical_warning"):
+    if (verdict.get("content_version") or 0) < 3 or verdict.get("historical_warning"):
         return {}
     pack = verdict.get("zh") or verdict.get("en") or verdict
     if not isinstance(pack, dict):

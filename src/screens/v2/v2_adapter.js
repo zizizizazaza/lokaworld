@@ -524,6 +524,70 @@ export async function analyzeV2Scenario(question, lang = 'zh') {
   };
 }
 
+/**
+ * Call POST /api/workflow/parse-nl to parse any natural-language prompt into
+ * v22 scope + structured Mad-Libs slots.
+ */
+export async function parseNaturalQuestionApi(text, lang = 'zh') {
+  const cleanText = String(text || '').trim();
+  if (!cleanText) throw new Error('text is required');
+  const res = await authFetch('/api/workflow/parse-nl', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      text: cleanText,
+      lang: lang === 'en' ? 'en' : 'zh',
+    }),
+  });
+  let body = null;
+  try { body = await res.json(); } catch {}
+  if (!res.ok || !(body && body.success)) {
+    const err = new Error((body && body.error) || `parseNaturalQuestion failed (${res.status})`);
+    err.status = res.status;
+    if (body && body.code) err.code = body.code;
+    throw err;
+  }
+  return body.data;
+}
+
+/**
+ * Call POST /api/workflow/draft-blueprint to draft all 4 blocks of the v22
+ * Simulation Blueprint tailored specifically to the user's question.
+ */
+export async function draftBlueprintApi({
+  question,
+  scope = 'personal',
+  slots = null,
+  lang = 'zh',
+  docText = '',
+} = {}) {
+  const cleanQ = String(question || '').trim();
+  if (!cleanQ) throw new Error('question is required');
+  const payload = {
+    question: cleanQ,
+    scope: String(scope || 'personal').toLowerCase(),
+    lang: lang === 'en' ? 'en' : 'zh',
+  };
+  if (slots && typeof slots === 'object') payload.slots = slots;
+  if (docText && String(docText).trim()) {
+    payload.doc_text = String(docText).trim().slice(0, 8000);
+  }
+  const res = await authFetch('/api/workflow/draft-blueprint', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  let body = null;
+  try { body = await res.json(); } catch {}
+  if (!res.ok || !(body && body.success)) {
+    const err = new Error((body && body.error) || `draftBlueprint failed (${res.status})`);
+    err.status = res.status;
+    if (body && body.code) err.code = body.code;
+    throw err;
+  }
+  return body.data;
+}
+
 function mapRunProgress(status) {
   if (!status) return { pct: 5, text: 'Initializing…' };
   const pct = typeof status.progress === 'number'
@@ -790,6 +854,42 @@ function stripHtml(html) {
 }
 
 /**
+ * Normalize backend-generated `article` object (supporting both Truth Ledger
+ * `{title, lead, sections, hook}` and v2_publication `{..., closing, sources}`).
+ */
+function normalizeArticle(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const rawSections = Array.isArray(raw.sections) ? raw.sections : [];
+  const sections = rawSections
+    .filter(s => s && typeof s === 'object')
+    .map(s => {
+      const bullets = Array.isArray(s.bullets)
+        ? s.bullets.map(x => String(x || '').trim()).filter(Boolean)
+        : [];
+      return {
+        ...s,
+        heading: String(s.heading ?? s.h ?? s.title ?? '').trim(),
+        body: String(s.body ?? s.b ?? s.text ?? '').trim(),
+        ...(bullets.length ? { bullets } : {}),
+      };
+    })
+    .filter(s => s.body || (s.bullets && s.bullets.length));
+  const title = String(raw.title || '').trim();
+  const lead = String(raw.lead || '').trim();
+  const hook = String(raw.hook || '').trim();
+  const closing = String(raw.closing || hook || '').trim();
+  if (!title && !lead && !sections.length && !hook && !closing) return null;
+  return {
+    ...raw,
+    title,
+    lead,
+    sections,
+    hook: hook || closing,
+    closing,
+  };
+}
+
+/**
  * Normalize a single language branch (root v2_verdict, v2_verdict.zh, or v2_verdict.en)
  * into a clean localized view object.
  */
@@ -917,9 +1017,12 @@ function normalizeVerdictBranch(src, fallback = {}, ctx = {}) {
   const compare = (src.compare && src.compare.left) ? src.compare : fallback.compare;
   const slots = (src.slots && src.slots.event) ? src.slots : fallback.slots;
   const seed = src.seed || src.seed_label || fallback.seed || '';
+  const pub = publicationFields(src, fallback);
+  const article = normalizeArticle(src.article);
 
   return {
-    ...publicationFields(src, fallback),
+    ...pub,
+    article,
     title,
     stat,
     tone,
@@ -1283,8 +1386,13 @@ export async function loadProjectAsV2Case(projectId, shareTokenOverride = null) 
   const seed = v2.seed || v2.seed_label || 'Real Loka World Simulation';
 
   // Build bilingual tree when backend supplies v2.zh and/or v2.en
+  const rootPub = publicationFields(v2);
+  const rootArticle = !v2.historical_warning
+    ? normalizeArticle(v2.article || bundle.article)
+    : null;
   const baseNormalized = {
-    ...publicationFields(v2),
+    ...rootPub,
+    article: rootArticle,
     title, stat, tone, insight, bars, insts, cohorts, quotes, sent, debates, scenes, copy, replay, report, report6, compare, slots, seed,
   };
   let bilingual = null;
@@ -1307,7 +1415,8 @@ export async function loadProjectAsV2Case(projectId, shareTokenOverride = null) 
     shareToken: tok || bundle.share_token || null,
     id: shortId,
     plaza: plazaMeta(v2, cfg),
-    ...publicationFields(v2),
+    ...rootPub,
+    article: rootArticle,
     scope,
     cats: Array.isArray(v2.cats) && v2.cats.length ? v2.cats : mapBackendCategoryToV2Cats(v2.cat || bundle.category, scope),
     stat,

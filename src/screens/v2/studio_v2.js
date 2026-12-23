@@ -47,6 +47,8 @@ import {
   uploadSeedDocument,
   extractUrlContent,
   analyzeV2Scenario,
+  parseNaturalQuestionApi,
+  draftBlueprintApi,
   executeV2Simulation,
   cancelV2Run,
   reattachActiveV2Run,
@@ -720,7 +722,10 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     inputMode: 'slots',
     rawNlPrompt: '',
     nlRuleKey: '',
+    parsingNl: false,
     blueprint: null,
+    aiBlueprint: null,
+    currentQuestion: '',
     agents: 100,
     rounds: 6,
     topicBatchIdx: 0,
@@ -1153,6 +1158,8 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     state.nlRuleKey = '';
     state.rawNlPrompt = '';
     state.blueprint = null;
+    state.aiBlueprint = null;
+    state.currentQuestion = '';
     state.topicBatchIdx = 0;
     state.extraPlans = [];
     root.querySelectorAll('[data-ref="scopeTabs"] .scope-btn').forEach(b => {
@@ -1206,7 +1213,8 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     if (ta) ta.value = txt;
   }
 
-  function parseNaturalInput(forcedText) {
+  async function parseNaturalInput(forcedText) {
+    if (state.parsingNl) return;
     const ta = q('nlInput');
     const raw = String(forcedText != null ? forcedText : (ta ? ta.value : '')).trim();
     const isEn = state.uiLang === 'en';
@@ -1217,9 +1225,10 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     }
     state.rawNlPrompt = raw;
     const hit = NL_PARSE_RULES.find(r => r.re.test(raw));
-    if (hit) {
-      state.nlRuleKey = hit.key;
-      const targetScope = hit.scope === 'org' ? 'world' : hit.scope;
+    let usedAi = false;
+
+    const applyScopeUi = (targetScope) => {
+      if (targetScope !== 'personal' && targetScope !== 'world') return;
       if (state.scope !== targetScope) {
         state.scope = targetScope;
         root.querySelectorAll('[data-ref="scopeTabs"] .scope-btn').forEach(b => b.classList.toggle('active', b.dataset.scope === targetScope));
@@ -1227,16 +1236,9 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
         renderOrgCtx();
         renderTopicRecs();
       }
-      const rawCase = CASES.find(c => c.id === hit.caseId) || state.active;
-      if (rawCase) state.active = rawCase;
-      const payload = { ...(isEn ? hit.en : hit.zh) };
-      if (payload.pathB) {
-        payload.target = `${payload.target} vs ${payload.pathB}`;
-        delete payload.pathB;
-      }
-      state.slots = { ...state.slots, ...payload };
-    } else {
-      state.nlRuleKey = '';
+    };
+
+    const applyLocalRegexParse = () => {
       const horMatch = raw.match(/(\d+\s*(?:天|周|个月|月|年|days?|weeks?|months?|years?))/i);
       const parts = raw.split(/还是|vs|VS|or|或者/);
       const ev = raw.replace(/[？?。!！]+$/, '').slice(0, 32);
@@ -1250,13 +1252,73 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
         metric: isEn ? 'net outcome & win odds' : '净收益与胜率对比',
         horizon: horMatch ? horMatch[1] : (isEn ? '12 months' : '12 个月'),
       };
+    };
+
+    if (hit) {
+      state.nlRuleKey = hit.key;
+      const targetScope = hit.scope === 'org' ? 'world' : hit.scope;
+      applyScopeUi(targetScope);
+      const rawCase = CASES.find(c => c.id === hit.caseId) || state.active;
+      if (rawCase) state.active = rawCase;
+      const payload = { ...(isEn ? hit.en : hit.zh) };
+      if (payload.pathB) {
+        payload.target = `${payload.target} vs ${payload.pathB}`;
+        delete payload.pathB;
+      }
+      state.slots = { ...state.slots, ...payload };
+    } else {
+      state.nlRuleKey = '';
+      if (isLoggedIn()) {
+        const btn = q('btnNlParse');
+        state.parsingNl = true;
+        if (btn) {
+          btn.disabled = true;
+          btn.textContent = isEn ? 'Parsing…' : '正在 AI 拆解…';
+        }
+        try {
+          const parsed = await parseNaturalQuestionApi(raw, state.uiLang);
+          if (parsed && parsed.slots && typeof parsed.slots === 'object') {
+            if (parsed.scope === 'personal' || parsed.scope === 'world') {
+              applyScopeUi(parsed.scope);
+            }
+            applyLocalRegexParse();
+            state.slots = {
+              ...state.slots,
+              event: String(parsed.slots.event || '').trim() || state.slots.event,
+              target: String(parsed.slots.target || '').trim() || state.slots.target,
+              metric: String(parsed.slots.metric || '').trim() || state.slots.metric,
+              horizon: String(parsed.slots.horizon || '').trim() || state.slots.horizon,
+            };
+            usedAi = true;
+          } else {
+            applyLocalRegexParse();
+          }
+        } catch (err) {
+          console.warn('[v2] parseNaturalQuestionApi fallback:', err);
+          applyLocalRegexParse();
+        } finally {
+          state.parsingNl = false;
+          if (btn) {
+            btn.disabled = false;
+            btn.textContent = state.uiLang === 'en' ? 'Smart-fill slots →' : '智能拆解填入 →';
+          }
+        }
+      } else {
+        applyLocalRegexParse();
+      }
     }
     state.blueprint = null;
+    state.aiBlueprint = null;
+    state.currentQuestion = '';
     setInputMode('slots');
     syncSlots(true);
-    toast(isEn
-      ? 'Parsed into slots — click "Build Simulation Plan →" to review audience & numbers'
-      : '已智能拆解填入，点「生成推演方案 →」查看人群与前提');
+    toast(usedAi
+      ? (isEn
+          ? 'AI-parsed into slots — click "Build Simulation Plan →" to draft your blueprint'
+          : '已通过 AI 拆解填入，点「生成推演方案 →」生成专属实验单')
+      : (isEn
+          ? 'Parsed into slots — click "Build Simulation Plan →" to review audience & numbers'
+          : '已智能拆解填入，点「生成推演方案 →」查看人群与前提'));
   }
 
   function syncDualInputI18n() {
@@ -1304,6 +1366,8 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     state.nlRuleKey = '';
     state.rawNlPrompt = '';
     state.blueprint = null;
+    state.aiBlueprint = null;
+    state.currentQuestion = '';
     state.active = raw;
     state.slots = { ...item.slots };
     state.extraPlans = [];
@@ -1736,6 +1800,8 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     state.nlRuleKey = '';
     state.rawNlPrompt = '';
     state.blueprint = null;
+    state.aiBlueprint = null;
+    state.currentQuestion = '';
     if (raw._isReal && raw.projectId) {
       await openRealProject(raw.projectId, raw.shareToken || null);
       return;
@@ -1841,6 +1907,8 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     state.nlRuleKey = '';
     state.rawNlPrompt = '';
     state.blueprint = null;
+    state.aiBlueprint = null;
+    state.currentQuestion = '';
     state.extraPlans = Array.isArray(c.slots?.extraPlans) ? [...c.slots.extraPlans] : [];
     root.querySelectorAll('[data-ref="scopeTabs"] .scope-btn').forEach(b => {
       b.classList.toggle('active', b.dataset.scope === targetScope);
@@ -1915,6 +1983,9 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     state.analyzedCohorts = null;
     state.topicAnalysis = null;
     state.blueprint = null;
+    state.aiBlueprint = null;
+    const question = slotsToQuestion(state.slots, state.uiLang, state.scope, state.extraPlans);
+    state.currentQuestion = question;
     state.comparison = comparisonSetup(state.slots, state.scope);
     // The additional assumptions appear in public reports. Keep this control
     // visible during comparisons and restore the prior preference elsewhere.
@@ -1933,9 +2004,35 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     goScreen(2);
 
     if (isLoggedIn()) {
-      const question = slotsToQuestion(state.slots, state.uiLang, state.scope, state.extraPlans);
-      try {
-        const res = await analyzeV2Scenario(question, state.uiLang);
+      const snapScope = state.scope;
+      const snapLang = state.uiLang;
+      const snapSlots = { ...state.slots };
+      const snapDocText = buildCombinedDocText();
+
+      const draftPromise = draftBlueprintApi({
+        question,
+        scope: snapScope,
+        slots: snapSlots,
+        lang: snapLang,
+        docText: snapDocText,
+      }).then((bpData) => {
+        if (bpData && state.screen === 2 && analysisId === state.analysisId) {
+          state.aiBlueprint = {
+            question,
+            scope: snapScope,
+            lang: snapLang,
+            data: bpData,
+          };
+          if (!state.blueprint || !state.blueprint.dirty) {
+            buildBlueprint(state, { forceRebuild: false });
+            renderBlueprintUI();
+          }
+        }
+      }).catch((err) => {
+        console.warn('[v2] draftBlueprintApi skipped:', err);
+      });
+
+      const analyzePromise = analyzeV2Scenario(question, snapLang).then((res) => {
         if (state.screen === 2 && analysisId === state.analysisId) {
           state.analyzedInsts = res.inst && res.inst.length ? res.inst : null;
           state.analyzedCohorts = res.cohorts && res.cohorts.length ? res.cohorts : null;
@@ -1944,8 +2041,12 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
             buildBlueprint(state, { forceRebuild: false, hydrateFromAnalysis: true });
           }
         }
-      } catch (err) {
+      }).catch((err) => {
         console.warn('[v2] analyzeV2Scenario skipped:', err);
+      });
+
+      try {
+        await Promise.allSettled([draftPromise, analyzePromise]);
       } finally {
         if (analysisId === state.analysisId) {
           state.analyzingTopic = false;
@@ -2241,7 +2342,9 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
       : cohorts.map(c => `${c.name}: ${c.d}`);
     const customCohortNames = bpAudiences.filter(a => a.custom).map(a => a.name).filter(Boolean);
     const baseDocText = buildCombinedDocText();
-    const bpCtx = (bp && (bp.dirty || state.rawNlPrompt)) ? formatBlueprintContextBlock(bp, state) : '';
+    const bpCtx = (bp && (bp.dirty || bp._hydratedFromAiBlueprint || state.rawNlPrompt))
+      ? formatBlueprintContextBlock(bp, state)
+      : '';
     const combinedDocText = [baseDocText, bpCtx].filter(Boolean).join('\n\n');
     const cleanSlots = { ...state.slots };
     if (state.scope === 'org') {
@@ -2852,14 +2955,74 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     </aside>`;
   }
 
+  function buildPubArticleData(c) {
+    const en = state.uiLang === 'en';
+    const art = c && !c.historical_warning && c.article && typeof c.article === 'object' ? c.article : null;
+    const rawSections = Array.isArray(art?.sections) ? art.sections : [];
+    const sections = rawSections
+      .filter(s => s && typeof s === 'object')
+      .map(s => ({
+        heading: String(s.heading ?? s.h ?? s.title ?? '').trim(),
+        body: String(s.body ?? s.b ?? s.text ?? '').trim(),
+        bullets: Array.isArray(s.bullets)
+          ? s.bullets.map(x => String(x || '').trim()).filter(Boolean)
+          : [],
+      }))
+      .filter(s => s.body || s.bullets.length);
+
+    if (art && sections.length) {
+      const title = stripMdHeadingPrefix(art.title || c.title);
+      const lead = String(art.lead || '').trim();
+      const hook = String(art.hook || art.closing || '').trim();
+      const label = art.source === 'brief' ? (en ? 'BRIEF' : '简报') : (en ? 'ARTICLE' : '文章');
+      const view = metricView(c, state.uiLang);
+      const qualifier = view.conditional ? view.caption : '';
+      const evidence = evidenceView(
+        (art.sources || art.source_note) ? art : c.report6?.sec2_metrics,
+        state.uiLang,
+      );
+      const plain = [
+        title,
+        qualifier,
+        lead,
+        ...sections.flatMap(s => [
+          s.heading,
+          s.body,
+          s.bullets.length ? s.bullets.map(b => `• ${b}`).join('\n') : '',
+        ]),
+        hook,
+        evidence.plain,
+      ].filter(Boolean).join('\n\n');
+      return {
+        title,
+        label,
+        qualifier,
+        lead,
+        sections,
+        hook,
+        closing: hook,
+        plain,
+        evidence,
+        authored: true,
+      };
+    }
+
+    const pub = buildPublication(c, state.uiLang);
+    return {
+      ...pub,
+      hook: pub.closing || '',
+    };
+  }
+
   function renderPubArticle() {
     const card = q('pubArticleCard');
     if (!card || !state.active) return;
     const c = lc(state.active);
     const en = state.uiLang === 'en';
-    const { title, label, qualifier, lead, sections, closing, authored, evidence } = buildPublication(c, state.uiLang);
+    const { title, label, qualifier, lead, sections, hook, closing, authored, evidence } = buildPubArticleData(c);
+    const tailHook = hook || closing;
     const image = c.historical_warning ? '' : renderVerdictDataUrl(state.active);
-    const brief = authored && c.article.source === 'brief';
+    const brief = authored && c.article?.source === 'brief';
     q('paAsideTitle').textContent = label;
     q('paAsideNote').textContent = brief
       ? (en ? 'This brief summarizes the available evidence. See the report for assumptions and limitations.' : '简报概括现有依据，完整报告列出了假设和局限。')
@@ -2867,6 +3030,12 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
         (en ? 'Read the full report for the original tables and context.' : '原始表格和上下文请见完整报告。');
     q('btnCopyArticle').textContent = brief ? (en ? 'Copy brief' : '复制简报')
       : authored ? tr('copyArticle') : (en ? 'Copy excerpt' : '复制摘录');
+    const renderBodyParas = (body) => String(body || '')
+      .split(/\n{2,}/)
+      .map(p => p.trim())
+      .filter(Boolean)
+      .map(p => `<p>${esc(p)}</p>`)
+      .join('');
     card.innerHTML = `
       <div class="pa-eyebrow">${esc(label)} · #${esc(c.id)}</div>
       <h3 class="pa-title">${esc(title)}</h3>
@@ -2876,16 +3045,17 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
       ${sections.map(s => `
         <div class="pa-sec">
           ${s.heading ? `<h5>${esc(s.heading)}</h5>` : ''}
-          <p>${esc(s.body)}</p>
+          ${renderBodyParas(s.body)}
+          ${Array.isArray(s.bullets) && s.bullets.length ? `<ul class="pa-steps">${s.bullets.map(b => `<li>${esc(b)}</li>`).join('')}</ul>` : ''}
         </div>`).join('')}
-      ${closing ? `<div class="pa-hook">${esc(closing)}</div>` : ''}
+      ${tailHook ? `<div class="pa-hook">${esc(tailHook)}</div>` : ''}
       ${renderEvidence(evidence)}
     `;
   }
 
   async function copyPubArticle() {
     if (!state.active) return;
-    const { plain } = buildPublication(lc(state.active), state.uiLang);
+    const { plain } = buildPubArticleData(lc(state.active));
     try {
       await navigator.clipboard.writeText(plain);
       toast(tr('copiedArticle'));
@@ -2913,7 +3083,7 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
 
     if (c.historical_warning) return withUrl(`${c.title}\n\n${c.historical_warning}`);
     if (pubType === 'article') {
-      const { title, qualifier, lead, plain } = buildPublication(c, state.uiLang);
+      const { title, qualifier, lead, plain } = buildPubArticleData(c);
       return withUrl(plat === 'x' ? [title, qualifier, lead].filter(Boolean).join('\n\n') : plain);
     }
 
@@ -5318,7 +5488,30 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     syncSlots(false);
     renderCatTabs();
     renderPlaza();
-    if (state.screen === 2) renderSandbox();
+    if (state.screen === 2) {
+      renderSandbox();
+      if (prev !== lang && isLoggedIn() && state.aiBlueprint && state.aiBlueprint.lang !== lang && (!state.blueprint || !state.blueprint.dirty)) {
+        const refreshId = state.analysisId = (state.analysisId || 0) + 1;
+        const nextQ = slotsToQuestion(state.slots, lang, state.scope, state.extraPlans);
+        state.currentQuestion = nextQ;
+        const snapScope = state.scope;
+        draftBlueprintApi({
+          question: nextQ,
+          scope: snapScope,
+          slots: { ...state.slots },
+          lang,
+          docText: buildCombinedDocText(),
+        }).then((bpData) => {
+          if (bpData && state.screen === 2 && refreshId === state.analysisId && state.uiLang === lang) {
+            state.aiBlueprint = { question: nextQ, scope: snapScope, lang, data: bpData };
+            if (!state.blueprint || !state.blueprint.dirty) {
+              buildBlueprint(state, { forceRebuild: false });
+              renderBlueprintUI();
+            }
+          }
+        }).catch(() => {});
+      }
+    }
     if (state.screen === 3) {
       renderResult();
       if (state.rTab === 'replay') arena.loadCase(state.active, { autoStartLoop: true });

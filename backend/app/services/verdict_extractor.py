@@ -1862,6 +1862,9 @@ def render_v2_report_markdown(verdict: Dict[str, Any], lang: str = "zh") -> str:
     pack = verdict.get("zh" if is_zh else "en")
     if not isinstance(pack, dict):
         pack = verdict
+    if pack.get("content_version") == 4 or verdict.get("content_version") == 4:
+        from .v2_truth_ledger import render_truth_ledger_markdown
+        return render_truth_ledger_markdown(verdict, lang="zh" if is_zh else "en")
     if pack.get("content_version") == 3:
         from .v2_publication import markdown
         return markdown(pack, "zh" if is_zh else "en")

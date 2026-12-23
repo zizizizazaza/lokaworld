@@ -3388,8 +3388,112 @@ def _v2_artifact(ctx: NodeContext, key: str, filename: str) -> Dict[str, Any]:
     raise RuntimeError(f"{key} missing — expected {filename} from upstream V2 node")
 
 
+def _use_truth_ledger_v2() -> bool:
+    """Feature gate for the 3-Stage Single-Truth-Ledger V2 engine.
+
+    Default ON (`truth_ledger`). Set `LOKA_V2_ENGINE=legacy` to roll back
+    instantly to the legacy v2_engine + verdict_extractor pipeline.
+    """
+    return (os.environ.get("LOKA_V2_ENGINE") or "truth_ledger").strip().lower() not in (
+        "legacy", "v2_legacy", "old", "0", "false", "off",
+    )
+
+
+def _resolve_v2_lang(ctx: NodeContext) -> str:
+    import re as _re
+    if _re.search(r"[\u4e00-\u9fff]", ctx.requirement or ""):
+        return "zh"
+    return "en" if str(ctx.locale or "").lower().startswith("en") else "zh"
+
+
+def _extract_v2_blueprint(ctx: NodeContext) -> Dict[str, Any]:
+    """Assemble the structured Blueprint passed by V22 Screen 2 + slots."""
+    ta = getattr(ctx, "topic_analysis", None)
+    raw_bp = (ta.get("blueprint") if isinstance(ta, dict) else None)
+    bp: Dict[str, Any] = dict(raw_bp) if isinstance(raw_bp, dict) else {}
+    if ctx.slots and isinstance(ctx.slots, dict):
+        for k in ("event", "target", "metric", "horizon", "pathB", "planA", "planB", "extraPlans", "currency", "plans"):
+            if ctx.slots.get(k) and k not in bp:
+                bp[k] = ctx.slots[k]
+    if ctx.time_horizon and "time_horizon" not in bp:
+        bp["time_horizon"] = ctx.time_horizon
+    if ctx.scope and "scope" not in bp:
+        bp["scope"] = ctx.scope
+    return bp
+
+
+def _mint_v2_project_id(ctx: NodeContext, node_id: str, summary: str = "") -> str:
+    import uuid as _uuid
+    if ctx.project_id:
+        return ctx.project_id
+    try:
+        from ..models.project import ProjectManager
+        _proj = ProjectManager.create_project(name=(ctx.requirement or "Loka V2")[:60])
+        _proj.simulation_requirement = ctx.requirement or ""
+        _txt = "\n".join(filter(None, [ctx.requirement or "", summary]))
+        _proj.total_text_length = len(_txt)
+        ProjectManager.save_project(_proj)
+        ProjectManager.save_extracted_text(_proj.project_id, _txt or "v2")
+        ctx.project_id = _proj.project_id
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"{node_id} ProjectManager create skipped, minting local id: {e}")
+        ctx.project_id = f"proj_v2_{_uuid.uuid4().hex[:10]}"
+    return ctx.project_id
+
+
 def handle_v2_world_setup(ctx: NodeContext, node: WorkflowNode) -> None:
-    """Stage 1 of sim_kind='v2': Build structured world_spec + mint project_id."""
+    """Stage 1 of sim_kind='v2': Truth Ledger dual-perspective research (or legacy world_spec)."""
+    if _use_truth_ledger_v2():
+        from . import v2_truth_ledger as tl
+
+        lang = _resolve_v2_lang(ctx)
+        scope = ctx.scope or "personal"
+        bp = _extract_v2_blueprint(ctx)
+        ctx.emit(
+            node.id, 12,
+            "正在双视角拆解问题与核算真账…" if lang == "zh" else "Running dual-perspective analysis & unit math...",
+        )
+        ctx.check_cancel()
+
+        s1 = tl.run_stage1_research(
+            question=ctx.requirement,
+            scope=scope,
+            blueprint=bp,
+            doc_text=ctx.doc_text or "",
+            llm_fn=tl.make_truth_llm_fn(max_tokens=6500),
+            lang=lang,
+        )
+        ctx.check_cancel()
+        s1["blueprint"] = bp
+        ctx.save("00_tl_stage1.json", s1)
+        ctx.artifacts["tl_stage1"] = s1
+
+        world_stub = {
+            "engine": "truth_ledger",
+            "question": ctx.requirement,
+            "scope": scope,
+            "lang": lang,
+            "summary_zh": s1["proponent_memo"][:240],
+            "summary_en": s1["proponent_memo"][:240],
+            "web_sources": s1["sources"],
+        }
+        ctx.save("00_world.json", world_stub)
+        ctx.artifacts["v2_world"] = world_stub
+        _mint_v2_project_id(ctx, node.id, s1["proponent_memo"][:400])
+
+        ctx.emit_event("world_built", {
+            "engine": "truth_ledger",
+            "summary": world_stub["summary_zh"],
+            "scope": scope,
+            "web_sources": len(s1["sources"]),
+        })
+        ctx.emit(
+            node.id, 100,
+            f"双视角研究完成 · {len(s1['sources'])} 条公开来源" if lang == "zh"
+            else f"Dual-perspective research ready · {len(s1['sources'])} web sources",
+        )
+        return
+
     import uuid as _uuid
     from . import v2_engine
 
@@ -3453,7 +3557,59 @@ def handle_v2_world_setup(ctx: NodeContext, node: WorkflowNode) -> None:
 
 
 def handle_v2_quant_models(ctx: NodeContext, node: WorkflowNode) -> None:
-    """Stage 2 checks whether the requested outcome has a usable model and inputs."""
+    """Stage 2: Truth Ledger Synthesizer + AST math verification (or legacy quant stage)."""
+    if _use_truth_ledger_v2():
+        from . import v2_truth_ledger as tl
+
+        s1 = _v2_artifact(ctx, "tl_stage1", "00_tl_stage1.json")
+        lang = s1.get("lang") or _resolve_v2_lang(ctx)
+        bp = s1.get("blueprint") or _extract_v2_blueprint(ctx)
+        ctx.emit(
+            node.id, 20,
+            "正在合成单一真相账本并执行 Python 算式核验…" if lang == "zh" else "Synthesizing verified Truth Ledger & AST math checks...",
+        )
+        ctx.check_cancel()
+
+        s2 = tl.run_stage2_ledger(
+            stage1=s1,
+            question=ctx.requirement,
+            scope=ctx.scope or "personal",
+            blueprint=bp,
+            llm_fn=tl.make_truth_llm_fn(max_tokens=6500),
+        )
+        ctx.check_cancel()
+        ledger = s2["ledger"]
+        ctx.save("04b_truth_ledger.json", s2)
+        ctx.artifacts["tl_stage2"] = s2
+
+        verified_cnt = sum(1 for c in (ledger.get("calculations") or []) if c.get("verified"))
+        quant_summary = {
+            "engine": "truth_ledger",
+            "models_used": ["truth_ledger", "ast_math"],
+            "headline_formatted": ledger.get(f"headline_stat_{lang}") or ledger.get("headline_stat_zh", ""),
+            "tone": ledger.get("tone", "blue"),
+            "calculations": ledger.get("calculations") or [],
+            "verified_count": verified_cnt,
+            "sensitivity_axis": ledger.get(f"sensitivity_axis_{lang}"),
+            "sensitivity_grid": ledger.get(f"sensitivity_{lang}") or [],
+        }
+        ctx.save("04b_econ_quant.json", quant_summary)
+        ctx.artifacts["v2_quant"] = quant_summary
+
+        ctx.emit_event("quant_ready", {
+            "engine": "truth_ledger",
+            "models_used": ["truth_ledger", "ast_math"],
+            "headline_formatted": quant_summary["headline_formatted"],
+            "tone": quant_summary["tone"],
+            "verified_calculations": verified_cnt,
+        })
+        ctx.emit(
+            node.id, 100,
+            f"真相账本就绪 · {quant_summary['headline_formatted']}（{verified_cnt} 条算式已核验）" if lang == "zh"
+            else f"Truth Ledger verified · {quant_summary['headline_formatted']} ({verified_cnt} checks)",
+        )
+        return
+
     from . import v2_engine
 
     world_spec = _v2_artifact(ctx, "v2_world", "00_world.json")
@@ -3496,7 +3652,59 @@ def handle_v2_quant_models(ctx: NodeContext, node: WorkflowNode) -> None:
 
 
 def handle_v2_agent_sim(ctx: NodeContext, node: WorkflowNode) -> None:
-    """Stage 3 of sim_kind='v2': Pure-Python multi-round bilingual agent simulation."""
+    """Stage 3 of sim_kind='v2': Parallel Editorial Writer + Stakeholder Roundtable (or legacy sim)."""
+    if _use_truth_ledger_v2():
+        from . import v2_truth_ledger as tl
+
+        s1 = _v2_artifact(ctx, "tl_stage1", "00_tl_stage1.json")
+        s2 = _v2_artifact(ctx, "tl_stage2", "04b_truth_ledger.json")
+        lang = s1.get("lang") or _resolve_v2_lang(ctx)
+        bp = s1.get("blueprint") or _extract_v2_blueprint(ctx)
+        ctx.emit(
+            node.id, 20,
+            "正在并行撰写 6 章报告、独立长文与利益方圆桌辩论…" if lang == "zh"
+            else "Writing 6-chapter report, editorial article & stakeholder roundtable in parallel...",
+        )
+        ctx.check_cancel()
+
+        s3 = tl.run_stage3_writers(
+            stage1=s1,
+            ledger=s2["ledger"],
+            question=ctx.requirement,
+            blueprint=bp,
+            llm_fn=tl.make_truth_llm_fn(max_tokens=6500),
+            agent_count=ctx.agent_count,
+            max_rounds=ctx.max_rounds,
+        )
+        ctx.check_cancel()
+        ctx.save("04c_tl_stage3.json", s3)
+        ctx.artifacts["tl_stage3"] = s3
+
+        rt = s3["roundtable"]
+        debates = rt.get(f"debates_{lang}") or []
+        traj_stub = {
+            "engine": "truth_ledger",
+            "agent_count": ctx.agent_count,
+            "rounds": ctx.max_rounds,
+            "total_actions": len(debates),
+            "overall_sentiment": rt.get("sent", [40, 25, 35]),
+        }
+        ctx.save("04c_v2_trajectory.json", traj_stub)
+        ctx.artifacts["v2_trajectory"] = traj_stub
+
+        ctx.emit_event("agents_done", {
+            "agent_count": ctx.agent_count,
+            "rounds": ctx.max_rounds,
+            "total_actions": len(debates),
+            "overall_sentiment": rt.get("sent", [40, 25, 35]),
+        })
+        ctx.emit(
+            node.id, 100,
+            f"长文与圆桌生成完成 · {len(debates)} 轮交锋" if lang == "zh"
+            else f"Editorial & roundtable ready · {len(debates)} exchanges",
+        )
+        return
+
     from . import v2_engine
 
     world_spec = _v2_artifact(ctx, "v2_world", "00_world.json")
@@ -3537,8 +3745,106 @@ def handle_v2_agent_sim(ctx: NodeContext, node: WorkflowNode) -> None:
 
 
 def handle_v2_verdict_report(ctx: NodeContext, node: WorkflowNode) -> None:
-    """Stage 4 of sim_kind='v2': Generate bilingual V2 verdict (05f_verdict.json),
-    6-section markdown report (05c_report.md), 05b_report.json, and optional PDF."""
+    """Stage 4 of sim_kind='v2': Assemble 05f_verdict.json, 05c_report.md, 05b_report.json, and PDF."""
+    if _use_truth_ledger_v2():
+        from tempfile import NamedTemporaryFile
+        from . import v2_truth_ledger as tl
+        from . import verdict_extractor
+
+        s1 = _v2_artifact(ctx, "tl_stage1", "00_tl_stage1.json")
+        s2 = _v2_artifact(ctx, "tl_stage2", "04b_truth_ledger.json")
+        s3 = _v2_artifact(ctx, "tl_stage3", "04c_tl_stage3.json")
+        lang = s1.get("lang") or _resolve_v2_lang(ctx)
+        ctx.emit(
+            node.id, 25,
+            "正在封装结构化结论、Markdown 与 PDF…" if lang == "zh" else "Finalizing verdict bundle, Markdown & PDF...",
+        )
+        ctx.check_cancel()
+
+        project_id = ctx.project_id or ctx.run_dir.name
+        engine_result = {
+            "question": ctx.requirement,
+            "scope": ctx.scope or "personal",
+            "lang": lang,
+            "agent_count": ctx.agent_count,
+            "max_rounds": ctx.max_rounds,
+            "due": s3["due"],
+            "blueprint": s1.get("blueprint") or {},
+            "slots": ctx.slots or {},
+            "seed_label": ctx.seed_label or "",
+            "research": {
+                "proponent_memo": s1.get("proponent_memo", ""),
+                "critic_memo": s1.get("critic_memo", ""),
+                "web_sources": s1.get("sources") or [],
+            },
+            "ledger": s2["ledger"],
+            "editorial": s3["editorial"],
+            "roundtable": s3["roundtable"],
+            "metrics": {
+                "total_s": round(float(s1.get("stage1_s", 0)) + float(s2.get("stage2_s", 0)) + float(s3.get("stage3_s", 0)), 3),
+                "stage1_s": s1.get("stage1_s", 0.0),
+                "stage2_s": s2.get("stage2_s", 0.0),
+                "stage3_s": s3.get("stage3_s", 0.0),
+                "llm_calls": int(s1.get("llm_calls", 2)) + int(s2.get("llm_calls", 1)) + int(s3.get("llm_calls", 2)),
+                "fallbacks": {
+                    "stage2": bool(s2.get("stage2_fallback")),
+                    "editorial": bool(s3.get("ed_fallback")),
+                    "roundtable": bool(s3.get("rt_fallback")),
+                },
+            },
+        }
+        verdict = tl.truth_ledger_to_v2_verdict(engine_result, project_id=project_id)
+
+        # Atomic write to 05f_verdict.json
+        ctx.run_dir.mkdir(parents=True, exist_ok=True)
+        with NamedTemporaryFile(dir=ctx.run_dir, prefix=".verdict-", suffix=".tmp", delete=False) as handle:
+            staged = Path(handle.name)
+        try:
+            staged.write_text(json.dumps(verdict, ensure_ascii=False, allow_nan=False, indent=2), encoding="utf-8")
+            staged.replace(ctx.run_dir / verdict_extractor.CACHE_FILENAME)
+        finally:
+            staged.unlink(missing_ok=True)
+
+        ctx.artifacts["v2_verdict"] = verdict
+        ctx.emit(node.id, 70, "正在渲染报告 Markdown 与 PDF…" if lang == "zh" else "Rendering structured Markdown & PDF...")
+
+        md_zh = verdict_extractor.render_v2_report_markdown(verdict, lang="zh")
+        md_en = verdict_extractor.render_v2_report_markdown(verdict, lang="en")
+        (ctx.run_dir / "05c_report.md").write_text(md_zh if lang == "zh" else md_en, encoding="utf-8")
+        (ctx.run_dir / "05c_report.en.md").write_text(md_en, encoding="utf-8")
+        ctx.save("05b_report.json", {
+            "outline": {
+                "title": verdict.get("title", ""),
+                "summary": verdict.get("insight", ""),
+            },
+            "markdown_content": md_zh if lang == "zh" else md_en,
+            "sim_kind": "v2",
+            "engine": "truth_ledger",
+            "content_version": 4,
+            "version": 2,
+            "models_used": verdict.get("models_used", ["truth_ledger", "ast_math"]),
+            "video_ratio": ctx.video_ratio or "16:9",
+            "sub_lang": ctx.sub_lang or "bi",
+        })
+        ctx.report_markdown = md_zh if lang == "zh" else md_en
+
+        try:
+            from .report_pdf import ensure_report_pdf
+            ensure_report_pdf(ctx.run_dir)
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"{node.id} report pdf pre-generation skipped: {e}")
+
+        ctx.emit_event("report_ready", {
+            "title": verdict.get("title", ""),
+            "summary": verdict.get("insight", ""),
+            "stat": verdict.get("stat", ""),
+            "content_version": 4,
+            "engine": "truth_ledger",
+            "version": 2,
+        })
+        ctx.emit(node.id, 100, "推演结论与深度报告已就绪" if lang == "zh" else "Truth Ledger verdict & report ready")
+        return
+
     from . import verdict_extractor
 
     world_spec = _v2_artifact(ctx, "v2_world", "00_world.json")
