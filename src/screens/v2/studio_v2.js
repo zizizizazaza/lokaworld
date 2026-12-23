@@ -68,6 +68,7 @@ import {
   cleanReplyTarget,
 } from './v2_adapter.js';
 import { markdownToHtml } from '../../lib/project_client.js';
+import { encodeQrMatrix } from '../../lib/qrcode.js';
 import { authFetch } from '../../lib/api.js';
 import { isLoggedIn, getUser, getUserDisplay, logout } from '../../lib/auth.js';
 import { openLoginModal } from '../../components/login_modal.js';
@@ -103,14 +104,19 @@ function normalizeUrlInput(str) {
 function readUrlProjectAndShare() {
   try {
     const u = new URL(window.location.href);
-    const hashM = (window.location.hash || '').match(/project=([^&]+)/);
+    const hash = window.location.hash || '';
+    const hashM = hash.match(/project=([^&]+)/);
     const projectId = (hashM && hashM[1] ? decodeURIComponent(hashM[1]) : null)
       || (u.searchParams.get('project') || '').trim()
       || null;
+    const caseM = hash.match(/case=([^&]+)/);
+    const caseId = (caseM && caseM[1] ? decodeURIComponent(caseM[1]) : null)
+      || (u.searchParams.get('case') || '').trim()
+      || null;
     const shareToken = (u.searchParams.get('share') || '').trim() || getShareToken() || null;
-    return { projectId, shareToken };
+    return { projectId, caseId, shareToken };
   } catch {
-    return { projectId: null, shareToken: null };
+    return { projectId: null, caseId: null, shareToken: null };
   }
 }
 
@@ -520,6 +526,15 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
                         <button type="button" data-vsublang="en">EN</button>
                       </div>
                     </div>
+                    <div class="video-voice-group">
+                      <span data-ref="lblVideoVoice">音色</span>
+                      <select class="video-voice-select" data-ref="videoVoiceSelect" aria-label="Voiceover voice">
+                        <option value="male_calm">沉稳男声（云希）</option>
+                        <option value="female_warm">知性女声（晓晓）</option>
+                        <option value="male_anchor">播音男声（云扬）</option>
+                        <option value="female_bright">轻快女声（晓伊）</option>
+                      </select>
+                    </div>
                   </div>
                 </div>
 
@@ -732,6 +747,7 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     tier: 'std',
     ratio: '9:16',
     subLang: 'bi',
+    videoVoice: 'male_calm',
     fromRun: false,
     // Running simulation state
     isSimRunning: false,
@@ -1798,6 +1814,7 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
       q('resultWrap')?.classList.remove('hidden');
       syncStudioUrl(caseObj.projectId || projectId);
       renderResult();
+      ensurePosterShareLink(caseObj);
       checkRealVideoStatus(caseObj);
     } catch (err) {
       if (state.loadingProjectId !== projectId) return;
@@ -2316,6 +2333,7 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
         state.plazaRealCases = [caseObj, ...state.plazaRealCases.filter(x => x.projectId !== caseObj.projectId)];
       }
       goScreen(3);
+      ensurePosterShareLink(caseObj);
       checkRealVideoStatus(caseObj);
     } catch (err) {
       state.isSimRunning = false;
@@ -2470,11 +2488,17 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
 
   function getLiveShareUrl(raw) {
     const item = raw || state.active;
-    if (!item) return 'https://world.loka.global';
+    const origin = (typeof window !== 'undefined' && window.location && /^https?:/i.test(window.location.origin))
+      ? window.location.origin
+      : 'https://world.loka.global';
+    if (!item) return origin;
     if (item._isReal && item.projectId && item.shareToken) {
-      return `${window.location.origin}/?share=${encodeURIComponent(item.shareToken)}#studio?project=${encodeURIComponent(item.projectId)}`;
+      return `${origin}/?share=${encodeURIComponent(item.shareToken)}#studio?project=${encodeURIComponent(item.projectId)}`;
     }
-    return `https://world.loka.global/l/${encodeURIComponent(item.id || 'LW-021')}`;
+    if (item._isReal && item.projectId) {
+      return `${origin}/#studio?project=${encodeURIComponent(item.projectId)}`;
+    }
+    return `${origin}/#studio?case=${encodeURIComponent(item.id || 'LW-021')}`;
   }
 
   function getDisplayShareUrl(raw) {
@@ -2483,7 +2507,34 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     if (item._isReal && item.projectId && item.shareToken) {
       return `world.loka.global/?share=${String(item.shareToken).slice(0, 8)}…`;
     }
-    return `https://world.loka.global/l/${item.id || 'LW-021'}`;
+    if (item._isReal && item.projectId) {
+      return `world.loka.global/#studio?project=${item.id || item.projectId}`;
+    }
+    return `world.loka.global/#studio?case=${item.id || 'LW-021'}`;
+  }
+
+  async function ensurePosterShareLink(caseObj) {
+    if (!caseObj || !caseObj._isReal || !caseObj.projectId || caseObj.shareToken || !isLoggedIn()) return;
+    if (caseObj._mintingShare) return;
+    caseObj._mintingShare = true;
+    try {
+      const minted = await mintShareLink(caseObj.projectId);
+      if (minted && minted.token) {
+        caseObj.shareToken = minted.token;
+        if (state.active && state.active.projectId === caseObj.projectId && state.screen === 3) {
+          renderVerdictCard();
+          if (state.pubType === 'article') renderPubArticle();
+          const smModal = q('shareModal');
+          if (smModal && !smModal.classList.contains('hidden')) {
+            syncShareModalUI({ preserveText: state.shareTextTouched });
+          }
+        }
+      }
+    } catch {
+      // Non-owner or offline: keep direct project URL cleanly
+    } finally {
+      caseObj._mintingShare = false;
+    }
   }
 
   function extractReplaySeries(c) {
@@ -2566,66 +2617,21 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
   }
 
   function buildQrMatrix(seedStr) {
-    const N = 21;
-    const m = Array.from({ length: N }, () => Array(N).fill(0));
-    const reserved = Array.from({ length: N }, () => Array(N).fill(false));
-
-    function putFinder(r0, c0) {
-      for (let r = -1; r <= 7; r++) {
-        for (let c = -1; c <= 7; c++) {
-          const rr = r0 + r;
-          const cc = c0 + c;
-          if (rr < 0 || rr >= N || cc < 0 || cc >= N) continue;
-          reserved[rr][cc] = true;
-          if (r < 0 || r > 6 || c < 0 || c > 6) {
-            m[rr][cc] = 0;
-            continue;
-          }
-          const border = r === 0 || r === 6 || c === 0 || c === 6;
-          const inner = r >= 2 && r <= 4 && c >= 2 && c <= 4;
-          m[rr][cc] = (border || inner) ? 1 : 0;
-        }
-      }
-    }
-    putFinder(0, 0);
-    putFinder(0, N - 7);
-    putFinder(N - 7, 0);
-
-    for (let i = 8; i < N - 8; i++) {
-      reserved[6][i] = true;
-      m[6][i] = (i % 2 === 0) ? 1 : 0;
-      reserved[i][6] = true;
-      m[i][6] = (i % 2 === 0) ? 1 : 0;
-    }
-    reserved[N - 8][8] = true;
-    m[N - 8][8] = 1;
-
-    let h = 2166136261 >>> 0;
-    const s = String(seedStr || 'https://world.loka.global');
-    for (let i = 0; i < s.length; i++) {
-      h ^= s.charCodeAt(i);
-      h = Math.imul(h, 16777619) >>> 0;
-    }
-    for (let r = 0; r < N; r++) {
-      for (let c = 0; c < N; c++) {
-        if (reserved[r][c]) continue;
-        h = (Math.imul(h ^ (r * 31 + c * 17), 16777619) + 1013904223) >>> 0;
-        m[r][c] = ((h >>> 15) & 1);
-      }
-    }
-    return m;
+    return encodeQrMatrix(seedStr || 'https://world.loka.global');
   }
 
   function renderQrSvg(seedStr) {
     const m = buildQrMatrix(seedStr);
     const N = m.length;
-    let rects = '';
+    const qz = 2;
+    const total = N + qz * 2;
+    let rects = `<rect x="0" y="0" width="${total}" height="${total}" fill="#ffffff"/>`;
     for (let r = 0; r < N; r++) {
       for (let c = 0; c < N; c++) {
-        if (m[r][c]) rects += `<rect x="${c}" y="${r}" width="1.02" height="1.02"/>`;
+        if (m[r][c]) rects += `<rect x="${c + qz}" y="${r + qz}" width="1.02" height="1.02"/>`;
       }
     }
-    return `<svg viewBox="0 0 ${N} ${N}" shape-rendering="crispEdges" fill="#111214" aria-hidden="true">${rects}</svg>`;
+    return `<svg viewBox="0 0 ${total} ${total}" shape-rendering="crispEdges" fill="#111214" aria-label="QR Code">${rects}</svg>`;
   }
 
   function getPosterHookCopy(raw, isEn) {
@@ -3236,6 +3242,31 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     `;
   }
 
+  function syncVideoVoiceSelectUI() {
+    const sel = q('videoVoiceSelect');
+    if (!sel) return;
+    const isEn = state.uiLang === 'en';
+    const labels = isEn
+      ? {
+          male_calm: 'Calm Male (Andrew)',
+          female_warm: 'Warm Female (Ava)',
+          male_anchor: 'Anchor Male (Brian)',
+          female_bright: 'Bright Female (Emma)',
+        }
+      : {
+          male_calm: '沉稳男声（云希）',
+          female_warm: '知性女声（晓晓）',
+          male_anchor: '播音男声（云扬）',
+          female_bright: '轻快女声（晓伊）',
+        };
+    [...sel.options].forEach(opt => {
+      if (labels[opt.value]) opt.textContent = labels[opt.value];
+    });
+    sel.value = state.videoVoice || 'male_calm';
+    const lbl = q('lblVideoVoice');
+    if (lbl) lbl.textContent = isEn ? 'Voice' : '音色';
+  }
+
   async function checkRealVideoStatus(caseObj) {
     if (!caseObj || !caseObj._isReal || !caseObj.projectId || caseObj.historical_warning) return;
     stopVideoPoll();
@@ -3243,6 +3274,10 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
       const st = await getVideoStatus(caseObj.projectId, caseObj.shareToken || null);
       if (!state.active || state.active.projectId !== caseObj.projectId || state.screen !== 3) return;
       state.realVideoStatus = st;
+      if (st && st.voice_profile && !state.videoVoiceTouched) {
+        state.videoVoice = st.voice_profile;
+        syncVideoVoiceSelectUI();
+      }
       if (st && (st.status === 'done' || st.status === 'ready' || st.status === 'completed' || st.has_video)) {
         if (!state.realVideoUrl && !state.realVideoLoading) {
           state.realVideoLoading = true;
@@ -3293,6 +3328,7 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
       const st = await triggerVideoGeneration(c.projectId, {
         aspect: state.vRatio,
         subLang: state.subLang,
+        voice: state.videoVoice || 'male_calm',
         bonusQuotes: getSelectedBonusQuotes(),
         force,
       });
@@ -3578,12 +3614,13 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     ctx.stroke();
 
     const mat = buildQrMatrix(hk.url);
-    const cell = (qrSize - qrPad * 2) / mat.length;
+    const qz = 2;
+    const cell = (qrSize - qrPad * 2) / (mat.length + qz * 2);
     ctx.fillStyle = '#111111';
     for (let r = 0; r < mat.length; r++) {
       for (let col = 0; col < mat.length; col++) {
         if (mat[r][col]) {
-          ctx.fillRect(qrX + qrPad + col * cell, qrY + qrPad + r * cell, cell + 0.35, cell + 0.35);
+          ctx.fillRect(qrX + qrPad + (col + qz) * cell, qrY + qrPad + (r + qz) * cell, cell + 0.35, cell + 0.35);
         }
       }
     }
@@ -5195,6 +5232,7 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     const vlBtns = root.querySelectorAll('[data-ref="videoSubLangSwitch"] button');
     if (vlBtns[0]) vlBtns[0].textContent = d.bi;
     if (vlBtns[1]) vlBtns[1].textContent = d.zh;
+    syncVideoVoiceSelectUI();
     setT('lblIO', d.io);
     setT('lblCGE', d.cge);
     setT('lblMC', d.mc);
@@ -6122,6 +6160,19 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
     }
   });
 
+  root.addEventListener('change', (e) => {
+    const t = e.target;
+    if (t.matches('[data-ref="videoVoiceSelect"]')) {
+      state.videoVoice = t.value || 'male_calm';
+      state.videoVoiceTouched = true;
+      if (state.realVideoUrl) {
+        toast(state.uiLang === 'en'
+          ? 'Voice updated — click "Regenerate MP4" to apply'
+          : '已切换音色，点击「重新生成 MP4」即可应用新音色');
+      }
+    }
+  });
+
   // Real File upload change + drag & drop (Seed Drawer + Org Project Context)
   const seedFileInput = q('seedFileInput');
   if (seedFileInput) {
@@ -6297,11 +6348,18 @@ export function createStudioV2({ onHome, onDashboard, onAdmin, onLegacy, onResea
       }
     }).catch(() => {});
 
-    // Check URL for direct ?project= or ?share= deep link
-    const { projectId, shareToken } = readUrlProjectAndShare();
+    // Check URL for direct ?project= or ?case= or ?share= deep link
+    const { projectId, caseId, shareToken } = readUrlProjectAndShare();
     if (projectId) {
       await openRealProject(projectId, shareToken);
       return;
+    }
+    if (caseId) {
+      const matched = findCaseById(caseId);
+      if (matched) {
+        await openCase(matched.id);
+        return;
+      }
     }
 
     // Check for in-flight active run to resume polling seamlessly

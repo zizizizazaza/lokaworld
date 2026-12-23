@@ -1481,12 +1481,13 @@ export async function getVideoStatus(projectId, shareToken = null) {
  */
 export async function triggerVideoGeneration(
   projectId,
-  { aspect = '9:16', subLang = 'bi', bonusQuotes = [], force = false } = {},
+  { aspect = '9:16', subLang = 'bi', voice = 'male_calm', bonusQuotes = [], force = false } = {},
 ) {
   if (!projectId) throw new Error('projectId is required');
   const scriptPayload = {
     aspect,
     sub_lang: subLang,
+    voice,
     bonus_quotes: Array.isArray(bonusQuotes) ? bonusQuotes : [],
     force: Boolean(force),
   };
@@ -1505,6 +1506,7 @@ export async function triggerVideoGeneration(
     storyboard: scriptBody.data || undefined,
     aspect,
     sub_lang: subLang,
+    voice,
     bonus_quotes: Array.isArray(bonusQuotes) ? bonusQuotes : [],
     force: Boolean(force),
   };

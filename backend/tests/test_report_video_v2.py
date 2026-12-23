@@ -378,5 +378,43 @@ def test_v3_vertical_916_chrome_and_product_snapshots(tmp_path: Path):
     assert any("根本不会买单" in p["quote"] for p in posts)
 
 
+def test_editorial_42_voice_profiles_and_request_option_parsing():
+    from editorial_video_42 import VOICE_PROFILES, normalize_voice_profile
+
+    assert normalize_voice_profile(None) == "male_calm"
+    assert normalize_voice_profile("female_warm") == "female_warm"
+    assert normalize_voice_profile("male_anchor") == "male_anchor"
+    assert normalize_voice_profile("female_bright") == "female_bright"
+    assert normalize_voice_profile("invalid_voice_drop_table") == "male_calm"
+
+    for key in ("male_calm", "female_warm", "male_anchor", "female_bright"):
+        assert key in VOICE_PROFILES
+        assert VOICE_PROFILES[key]["zh"]["primary"].startswith("zh-CN-")
+        assert VOICE_PROFILES[key]["en"]["primary"].startswith("en-US-")
+
+    # Verify _parse_video_request_options in project.py without importing full LLM deps
+    import ast
+    proj_src = (Path(__file__).resolve().parents[1] / "app" / "api" / "project.py").read_text(encoding="utf-8")
+    tree = ast.parse(proj_src)
+    fn_node = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "_parse_video_request_options")
+    ns = {}
+    exec(compile(ast.Module(body=[fn_node], type_ignores=[]), "project.py", "exec"), ns)
+    parse_fn = ns["_parse_video_request_options"]
+
+    aspect, sub_lang, bonus, voice = parse_fn({
+        "aspect": "9:16",
+        "sub_lang": "bi",
+        "voice": "female_warm",
+    })
+    assert aspect == "9:16"
+    assert sub_lang == "bi"
+    assert bonus is None
+    assert voice == "female_warm"
+
+    _, _, _, bad_voice = parse_fn({"voice": "../../etc/passwd"})
+    assert bad_voice is None
+
+
+
 
 

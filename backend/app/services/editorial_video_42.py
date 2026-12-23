@@ -57,6 +57,48 @@ VOICE_SPEC = {
     },
 }
 
+VOICE_PROFILES: Dict[str, Dict[str, Dict[str, str]]] = {
+    "male_calm": VOICE_SPEC,
+    "female_warm": {
+        "zh": {
+            "primary": "zh-CN-XiaoxiaoNeural",
+            "fallback": "zh-CN-XiaoyiNeural",
+            "rate": "+12%",
+        },
+        "en": {
+            "primary": "en-US-AvaNeural",
+            "fallback": "en-US-AvaMultilingualNeural",
+            "rate": "+8%",
+        },
+    },
+    "male_anchor": {
+        "zh": {
+            "primary": "zh-CN-YunyangNeural",
+            "fallback": "zh-CN-YunxiNeural",
+            "rate": "+10%",
+        },
+        "en": {
+            "primary": "en-US-BrianNeural",
+            "fallback": "en-US-BrianMultilingualNeural",
+            "rate": "+8%",
+        },
+    },
+    "female_bright": {
+        "zh": {
+            "primary": "zh-CN-XiaoyiNeural",
+            "fallback": "zh-CN-XiaoxiaoNeural",
+            "rate": "+12%",
+        },
+        "en": {
+            "primary": "en-US-EmmaNeural",
+            "fallback": "en-US-EmmaMultilingualNeural",
+            "rate": "+8%",
+        },
+    },
+}
+
+DEFAULT_VOICE_PROFILE = "male_calm"
+
 ProgressFn = Callable[[int, str], None]
 
 _EXHIBIT_RE = re.compile(r"\[\[exhibit\]\]\s*(\{.*?\})\s*\[\[/exhibit\]\]", re.S)
@@ -71,6 +113,11 @@ def normalize_aspect(aspect: Optional[str]) -> str:
 def normalize_sub_lang(sub_lang: Optional[str]) -> str:
     v = str(sub_lang or "").strip().lower()
     return v if v in ("bi", "zh", "en") else "bi"
+
+
+def normalize_voice_profile(voice: Optional[str]) -> str:
+    v = str(voice or "").strip().lower()
+    return v if v in VOICE_PROFILES else DEFAULT_VOICE_PROFILE
 
 
 def get_42_dimensions(aspect: Optional[str] = "9:16") -> Tuple[int, int]:
@@ -561,6 +608,7 @@ def synthesize_42_audio(
     work_dir: Path,
     *,
     sub_lang: Optional[str] = None,
+    voice_profile: Optional[str] = None,
     seed_int: Optional[int] = None,
     progress_cb: Optional[ProgressFn] = None,
 ) -> Tuple[Dict[str, Any], Path]:
@@ -576,16 +624,14 @@ def synthesize_42_audio(
     seg_dir.mkdir(parents=True, exist_ok=True)
 
     eff_sub = normalize_sub_lang(sub_lang or (spec.get("meta") or {}).get("sub_lang") or "bi")
+    eff_voice_profile = normalize_voice_profile(voice_profile)
+    voice_map = VOICE_PROFILES[eff_voice_profile]
     raw_segments = list(spec.get("segments") or [])
     if not raw_segments:
         raise ValueError("4.2 spec contains no spoken segments")
 
-    # Select voice spec: zh / bi -> zh-CN-YunxiNeural +14% (fallback YunyangNeural),
-    # en -> en-US-AndrewNeural +10% (fallback AndrewMultilingualNeural).
-    # If bi mode has purely English spoken segments (e.g., user edited EN-only script),
-    # switch voice cleanly per-language so TTS reads naturally.
     default_voice_key = "en" if eff_sub == "en" else "zh"
-    primary_cfg = VOICE_SPEC[default_voice_key]
+    primary_cfg = voice_map[default_voice_key]
     used_voice = primary_cfg["primary"]
     used_rate = primary_cfg["rate"]
 
@@ -600,7 +646,7 @@ def synthesize_42_audio(
             seg_lang = default_voice_key
             if eff_sub == "bi" and not _is_mostly_chinese(text):
                 seg_lang = "en"
-            cfg = VOICE_SPEC[seg_lang]
+            cfg = voice_map[seg_lang]
             mp3_path = seg_dir / f"seg_{idx:02d}.mp3"
             wav_path = seg_dir / f"seg_{idx:02d}.wav"
 
@@ -3241,6 +3287,7 @@ def render_42_video(
     *,
     aspect: str = "9:16",
     sub_lang: str = "bi",
+    voice_profile: Optional[str] = None,
     bonus_quotes: Optional[List[Dict[str, Any]]] = None,
     storyboard: Optional[Dict[str, Any]] = None,
     progress_cb: Optional[ProgressFn] = None,
@@ -3250,6 +3297,7 @@ def render_42_video(
     """
     eff_aspect = normalize_aspect(aspect)
     eff_sub = normalize_sub_lang(sub_lang)
+    eff_voice_profile = normalize_voice_profile(voice_profile)
     vid_w, vid_h = get_42_dimensions(eff_aspect)
 
     if progress_cb:
@@ -3269,6 +3317,7 @@ def render_42_video(
             spec,
             work,
             sub_lang=eff_sub,
+            voice_profile=eff_voice_profile,
             progress_cb=progress_cb,
         )
 
@@ -3300,6 +3349,7 @@ def render_42_video(
         "height": vid_h,
         "fps": FPS,
         "voice": timings["voice"],
+        "voice_profile": eff_voice_profile,
         "rate": timings["rate"],
         "duration_s": float(timings["total_duration"]),
         "speech_end_s": float(timings["speech_end"]),

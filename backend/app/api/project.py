@@ -1175,7 +1175,7 @@ def project_report_pdf(project_id: str):
 
 
 def _parse_video_request_options(body: dict):
-    """Extract optional aspect ('16:9'|'9:16'), sub_lang ('bi'|'zh'|'en'), and bonus_quotes (<=6 dicts)."""
+    """Extract optional aspect ('16:9'|'9:16'), sub_lang ('bi'|'zh'|'en'), voice, and bonus_quotes (<=6 dicts)."""
     raw_aspect = body.get("aspect")
     aspect = None
     if isinstance(raw_aspect, str) and raw_aspect.strip() in ("16:9", "9:16"):
@@ -1186,6 +1186,11 @@ def _parse_video_request_options(body: dict):
     if isinstance(raw_sub, str) and raw_sub.strip().lower() in ("bi", "zh", "en"):
         sub_lang = raw_sub.strip().lower()
 
+    raw_voice = body.get("voice")
+    voice = None
+    if isinstance(raw_voice, str) and raw_voice.strip().lower() in ("male_calm", "female_warm", "male_anchor", "female_bright"):
+        voice = raw_voice.strip().lower()
+
     raw_bonus = body.get("bonus_quotes")
     bonus_quotes = None
     if isinstance(raw_bonus, list):
@@ -1193,7 +1198,7 @@ def _parse_video_request_options(body: dict):
         if filtered:
             bonus_quotes = filtered
 
-    return aspect, sub_lang, bonus_quotes
+    return aspect, sub_lang, bonus_quotes, voice
 
 
 @project_bp.route('/<project_id>/report/video/script', methods=['GET', 'POST'])
@@ -1219,7 +1224,7 @@ def project_report_video_script(project_id: str):
         saved = load_saved_script(d)
         return jsonify({"success": True, "data": saved})
     body = request.get_json(silent=True) or {}
-    aspect, sub_lang, bonus_quotes = _parse_video_request_options(body)
+    aspect, sub_lang, bonus_quotes, _voice = _parse_video_request_options(body)
     instruction = str(body.get("instruction") or "").strip()
     tone = str(body.get("tone") or "").strip()
     if body.get("action") == "rewrite" or instruction or tone:
@@ -1279,7 +1284,7 @@ def project_report_video_start(project_id: str):
     if not (d / "05c_report.md").exists():
         return jsonify({"success": False, "error": "no report yet"}), 404
     body = request.get_json(silent=True) or {}
-    aspect, sub_lang, bonus_quotes = _parse_video_request_options(body)
+    aspect, sub_lang, bonus_quotes, voice = _parse_video_request_options(body)
     force = bool(body.get("force")) or request.args.get("force") == "1"
     storyboard = body.get("storyboard") if isinstance(body.get("storyboard"), dict) else None
     from ..services.report_video import start_video_job
@@ -1291,6 +1296,7 @@ def project_report_video_start(project_id: str):
             storyboard=storyboard,
             aspect=aspect,
             sub_lang=sub_lang,
+            voice=voice,
             bonus_quotes=bonus_quotes,
         )
     except ValueError as e:

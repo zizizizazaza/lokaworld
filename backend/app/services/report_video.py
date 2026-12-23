@@ -57,6 +57,7 @@ try:
         ENGINE_ID as EDITORIAL_42_ENGINE,
         build_42_storyboard,
         get_42_dimensions,
+        normalize_voice_profile,
         render_42_video,
     )
     from .video_audio import mix_master_audio
@@ -66,6 +67,7 @@ except ImportError:
         ENGINE_ID as EDITORIAL_42_ENGINE,
         build_42_storyboard,
         get_42_dimensions,
+        normalize_voice_profile,
         render_42_video,
     )
     from video_assets import (  # type: ignore[no-redef]
@@ -2529,6 +2531,7 @@ def generate_report_video(project_dir: Path, *, force: bool = False,
                           storyboard: Optional[Dict[str, Any]] = None,
                           aspect: Optional[str] = None,
                           sub_lang: Optional[str] = None,
+                          voice: Optional[str] = None,
                           bonus_quotes: Optional[List[Dict[str, Any]]] = None,
                           complete_fn: Optional[CompleteFn] = None,
                           progress_cb: Optional[ProgressFn] = None) -> Dict[str, Any]:
@@ -2536,6 +2539,7 @@ def generate_report_video(project_dir: Path, *, force: bool = False,
     meta_path = project_dir / META_FILENAME
     req_aspect = _sanitize_aspect(aspect) if aspect is not None else None
     req_sub_lang = _sanitize_sub_lang(sub_lang) if sub_lang is not None else None
+    req_voice = normalize_voice_profile(voice) if voice is not None else None
     clean_bonus = _sanitize_bonus_quotes(bonus_quotes) if bonus_quotes else None
 
     if _current_artifact(project_dir, out_mp4) and not force and storyboard is None and not clean_bonus and meta_path.exists():
@@ -2544,9 +2548,11 @@ def generate_report_video(project_dir: Path, *, force: bool = False,
             if meta.get("status") == "done" and meta.get("engine") == EDITORIAL_42_ENGINE:
                 meta_aspect = _sanitize_aspect(meta.get("aspect"))
                 meta_sub = _sanitize_sub_lang(meta.get("sub_lang") or meta.get("lang") or "zh")
+                meta_voice = normalize_voice_profile(meta.get("voice_profile"))
                 aspect_ok = req_aspect is None or meta_aspect == req_aspect
                 sub_ok = req_sub_lang is None or meta_sub == req_sub_lang
-                if aspect_ok and sub_ok:
+                voice_ok = req_voice is None or meta_voice == req_voice
+                if aspect_ok and sub_ok and voice_ok:
                     return meta
         except Exception:
             pass
@@ -2590,6 +2596,7 @@ def generate_report_video(project_dir: Path, *, force: bool = False,
 
     eff_aspect = _sanitize_aspect(req_aspect or sb.get("aspect"))
     eff_sub_lang = _sanitize_sub_lang(req_sub_lang or sb.get("sub_lang") or "bi")
+    eff_voice = normalize_voice_profile(req_voice or sb.get("voice"))
     eff_bonus = clean_bonus or _sanitize_bonus_quotes(sb.get("bonus_quotes"))
     vid_w, vid_h = get_42_dimensions(eff_aspect)
 
@@ -2598,6 +2605,7 @@ def generate_report_video(project_dir: Path, *, force: bool = False,
         out_mp4,
         aspect=eff_aspect,
         sub_lang=eff_sub_lang,
+        voice_profile=eff_voice,
         bonus_quotes=eff_bonus,
         storyboard=user_edited_sb,
         progress_cb=progress_cb,
@@ -2617,6 +2625,7 @@ def generate_report_video(project_dir: Path, *, force: bool = False,
         "fps": render_info.get("fps", 20),
         "engine": EDITORIAL_42_ENGINE,
         "voice": render_info.get("voice"),
+        "voice_profile": render_info.get("voice_profile", eff_voice),
         "rate": render_info.get("rate"),
         "bgm": True,
         "duration_s": render_info.get("duration_s", 0.0),
@@ -2674,6 +2683,7 @@ def start_video_job(
     storyboard: Optional[Dict[str, Any]] = None,
     aspect: Optional[str] = None,
     sub_lang: Optional[str] = None,
+    voice: Optional[str] = None,
     bonus_quotes: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     ok, err = check_dependencies()
@@ -2682,6 +2692,7 @@ def start_video_job(
 
     req_aspect = _sanitize_aspect(aspect) if aspect is not None else None
     req_sub_lang = _sanitize_sub_lang(sub_lang) if sub_lang is not None else None
+    req_voice = normalize_voice_profile(voice) if voice is not None else None
     clean_bonus = _sanitize_bonus_quotes(bonus_quotes) if bonus_quotes else None
 
     if storyboard is not None:
@@ -2690,6 +2701,8 @@ def start_video_job(
             sb_in["aspect"] = req_aspect
         if req_sub_lang is not None:
             sb_in["sub_lang"] = req_sub_lang
+        if req_voice is not None:
+            sb_in["voice"] = req_voice
         if clean_bonus:
             sb_in["bonus_quotes"] = clean_bonus
         # Validate & persist user's edited script immediately before queueing
@@ -2708,9 +2721,11 @@ def start_video_job(
         if cur.get("status") == "done":
             cur_aspect = _sanitize_aspect(cur.get("aspect"))
             cur_sub = _sanitize_sub_lang(cur.get("sub_lang") or cur.get("lang") or "zh")
+            cur_voice = normalize_voice_profile(cur.get("voice_profile"))
             aspect_mismatch = req_aspect is not None and cur_aspect != req_aspect
             sub_mismatch = req_sub_lang is not None and cur_sub != req_sub_lang
-            if aspect_mismatch or sub_mismatch or clean_bonus:
+            voice_mismatch = req_voice is not None and cur_voice != req_voice
+            if aspect_mismatch or sub_mismatch or voice_mismatch or clean_bonus:
                 force = True
             else:
                 return cur
@@ -2725,6 +2740,7 @@ def start_video_job(
             "stage": "Queued for rendering...",
             **({"aspect": req_aspect} if req_aspect else {}),
             **({"sub_lang": req_sub_lang} if req_sub_lang else {}),
+            **({"voice_profile": req_voice} if req_voice else {}),
         }
         _JOBS[project_id] = state
 
@@ -2735,6 +2751,8 @@ def start_video_job(
                 d["aspect"] = req_aspect
             if req_sub_lang:
                 d["sub_lang"] = req_sub_lang
+            if req_voice:
+                d["voice_profile"] = req_voice
             if extra:
                 d.update(extra)
             _JOBS[project_id] = d
@@ -2749,6 +2767,7 @@ def start_video_job(
                     storyboard=storyboard,
                     aspect=req_aspect,
                     sub_lang=req_sub_lang,
+                    voice=req_voice,
                     bonus_quotes=clean_bonus,
                     progress_cb=lambda pct, st: _update(pct, st),
                 )

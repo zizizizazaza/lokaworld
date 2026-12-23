@@ -4433,6 +4433,35 @@ html:has(.run-compare[open]) {
   font-size: 12px;
   color: var(--ink-3);
 }
+.loka-v2-root .video-voice-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--ink-3);
+}
+.loka-v2-root .video-voice-select {
+  appearance: none;
+  background: var(--bg-soft, #f3f2ed);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 4px 24px 4px 10px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink);
+  cursor: pointer;
+  outline: none;
+  background-image: linear-gradient(45deg, transparent 50%, var(--ink-3) 50%), linear-gradient(135deg, var(--ink-3) 50%, transparent 50%);
+  background-position: calc(100% - 13px) 52%, calc(100% - 8px) 52%;
+  background-size: 5px 5px, 5px 5px;
+  background-repeat: no-repeat;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+.loka-v2-root .video-voice-select:hover,
+.loka-v2-root .video-voice-select:focus {
+  border-color: var(--line-strong);
+  background-color: var(--surface);
+}
 
 .loka-v2-root .video-sublang-switch {
   display: inline-flex;
